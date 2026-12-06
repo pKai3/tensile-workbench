@@ -316,18 +316,27 @@ def render_considere(engine, models, *, title, region, color_map, name_overrides
             transform=ax.transAxes, fontsize=9, va='bottom')
     handles, labels = ax.get_legend_handles_labels()
     if specimen_group is None:
+        from matplotlib import rcParams
+        from matplotlib.font_manager import FontProperties
         from matplotlib.textpath import TextPath
         labels = [' '.join(label.splitlines()) for label in labels]
         columns = max(1, (len(labels) + 1) // 2)
-        longest = max((TextPath((0, 0), label, size=1).get_extents().width for label in labels), default=0)
-        point_width = fig.get_figwidth() * 72 * .80
-        font_size = min(9, point_width / columns / (longest + 5))
+        font = FontProperties(size=rcParams['legend.fontsize'])
+        size = font.get_size_in_points()
+        widths = [TextPath((0, 0), label, prop=font).get_extents().width for label in labels]
+        point_width = fig.get_figwidth() * 72 * .86
+        widths_by_column = [max(chunk) for chunk in np.array_split(widths, columns)]
+        if sum(widths_by_column) + size * (3.8 * columns - 1) > point_width:
+            # Keep the standard font readable even for unusually long labels.
+            available = (point_width / columns) - size * 3.8
+            labels = [fill(label, width=max(12, int(available / max(size*.35, width/max(len(label), 1)))))
+                      if width > available else label for label, width in zip(labels, widths)]
         ax.legend(handles, labels, loc='upper left', bbox_to_anchor=(0, -.15, 1, 0),
-                  mode='expand', ncol=columns, fontsize=font_size)
+                  mode='expand', ncol=columns, columnspacing=1, borderaxespad=.25)
     else:
         ax.legend(handles, [fill(label, width=39) for label in labels],
                   loc='upper center', bbox_to_anchor=(.5, -.15),
-                  ncol=min(2, len(labels)), fontsize='small')
+                  ncol=min(2, len(labels)))
     ax.grid(True, linestyle='--', alpha=.4)
     fig.tight_layout()
     if region == 'inset':

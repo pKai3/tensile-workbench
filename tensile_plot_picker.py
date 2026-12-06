@@ -203,14 +203,15 @@ def review_selector_css(scope='tw-group-view-switch', families=('review_measured
 
 
 class PlotPicker:
-    def __init__(self, w, boxes, settings, on_settings_open=None):
+    def __init__(self, w, boxes, settings, on_settings_open=None, on_settings_close=None):
         self.boxes, self.settings, self.cards = boxes, settings, {}
         self.on_settings_open = on_settings_open
+        self.on_settings_close = on_settings_close
         self.status = w.HTML()
         self.clicks = CardClicks(layout=w.Layout(display='none'))
         self.popup = SettingsPopup(w, on_close=self._settings_closed, width='960px')
         self.settings_title, self.settings_close = self.popup.title, self.popup.done
-        self.settings_close.tooltip = 'Close settings. Changes save automatically.'
+        self.settings_close.tooltip = 'Apply changes and close. Plots update once after closing.'
         self.settings_body, self.settings_overlay = self.popup.body, self.popup.overlay
         self.settings_buttons = {}
         self._settings_family = None
@@ -279,5 +280,12 @@ class PlotPicker:
     def close_settings(self):
         self.popup.close()
 
+    @property
+    def settings_open(self):
+        return self._settings_family is not None
+
     def _settings_closed(self):
+        was_open = self.settings_open
         self._settings_family = None
+        if was_open and self.on_settings_close:
+            self.on_settings_close()

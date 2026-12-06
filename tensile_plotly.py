@@ -270,12 +270,11 @@ def resize_chart(chart, width, *, focused=False, viewport_height=None):
         legend_columns = max(1, (len(labels) + 1) // 2)
         longest = max((TextPath((0, 0), label, size=1).get_extents().width for label in labels), default=0)
         legend_pixels = (width - right - 10) / legend_columns - 10
-        legend_font = min(12, (legend_pixels - 40) / max(1, longest))
-        single_line = width >= 540 and legend_font >= 6
+        single_line = width >= 540 and longest * legend_font + 40 <= legend_pixels
         if single_line:
             legend_x = (10 - left) / (width - left - right)
         else:
-            legend_font, legend_columns = 12, 1 if width - left - right < 240 else 2
+            legend_columns = 1 if width - left - right < 240 else 2
             label_columns = max(4, int(((width - left - right) / legend_columns - 55) / 6.5))
     axis_footer = 76
     with chart.batch_update():

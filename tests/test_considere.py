@@ -81,6 +81,37 @@ class ConsidereNumerics(unittest.TestCase):
 
 
 class ConsidereIntegration(unittest.TestCase):
+    def test_plot_settings_apply_once_on_close_with_or_without_live_preview(self):
+        from unittest.mock import patch
+        for live in (False, True):
+            with self.subTest(live=live), tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):
+                root = Path(directory)
+                make_fixture(root)
+                app = TensileWorkbench(root)
+                app.family_boxes[FAMILY].value = True
+                app.controls['live_update'].value = live
+                picker = app.plot_picker
+                with patch.object(app, 'update') as update, patch.object(
+                        app, 'save_current', wraps=app.save_current) as save, patch.object(
+                        app, '_refresh_properties') as tables:
+                    picker.open_settings(FAMILY)
+                    app.title_inputs[FAMILY].value = 'First draft'
+                    app.controls['considere_necking_auto'].value = False
+                    self.assertFalse(app.controls['considere_necking_min'].disabled)
+                    app.title_inputs[FAMILY].value = 'Final title'
+                    update.assert_not_called()
+                    save.assert_not_called()
+                    tables.assert_not_called()
+                    picker.settings_close.click()
+                    self.assertFalse(picker.settings_open)
+                    save.assert_called_once_with()
+                    update.assert_called_once_with(save=False)
+                    self.assertEqual(app._current()['definition']['workbench_titles'][FAMILY], 'Final title')
+                    picker.open_settings(FAMILY)
+                    picker.close_settings()
+                    self.assertEqual(update.call_count, 1)
+                    self.assertEqual(save.call_count, 1)
+
     def test_workbench_picker_views_groups_and_export(self):
         with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):
             root = Path(directory)
@@ -271,10 +302,15 @@ class ConsidereIntegration(unittest.TestCase):
         self.addCleanup(tensile_core.plt.close, fig)
         self.assertGreater(fig.axes[0].get_position().width, .8)
         legend = fig.axes[0].get_legend()
-        self.assertTrue(all('\n' not in label.get_text() for label in legend.get_texts()))
+        from matplotlib.legend import Legend
+        standard_size = Legend(fig.axes[0], [], []).prop.get_size_in_points()
+        self.assertTrue(all(label.get_fontsize() == standard_size for label in legend.get_texts()))
         fig.canvas.draw()
         self.assertEqual(len({round(label.get_window_extent().y0) for label in legend.get_texts()}), 2)
-        chart = figure_to_plotly(fig, width=760)
+        narrow = figure_to_plotly(fig, width=640)
+        self.assertEqual(narrow.layout.legend.font.size, 12)
+        chart = figure_to_plotly(fig, width=1200)
+        self.assertEqual(chart.layout.legend.font.size, 12)
         self.assertEqual(chart.layout.legend.entrywidthmode, 'pixels')
         self.assertTrue(all('<br>' not in trace.name for trace in chart.data if trace.showlegend))
 

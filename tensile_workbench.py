@@ -1153,6 +1153,7 @@ class TensileWorkbench:
         self._paused, self._busy = True, False
         self._results, self._signature = [], None
         self._pending_delete = None
+        self._plot_settings_pending = False
         self.controls, self.axes, self.title_inputs = {}, {}, {}
         self.graph = w.Dropdown(description="Analysis:", style={'description_width': '65px'},
                                 layout=w.Layout(width='460px', max_width='100%'))
@@ -1579,7 +1580,8 @@ class TensileWorkbench:
             settings.set_title(0, "Settings")
             self.plot_settings[family] = settings
         self.plot_picker = PlotPicker(w, self.family_boxes, self.plot_settings,
-            on_settings_open=self._refresh_considere_axis_readouts)
+            on_settings_open=self._refresh_considere_axis_readouts,
+            on_settings_close=self._apply_closed_plot_settings)
         self.plot_selectors = self.plot_picker.cards
         self.plot_options = self.plot_picker.ui
         self._add_control_help()
@@ -1996,9 +1998,16 @@ class TensileWorkbench:
                 'individuals' if self.controls['show_individuals'].value else 'groups')
         finally:
             self._paused = old
-        self._sync_property_title()
         self.palette_swatches.value = palette_preview(self.controls['color_palette'].value,
             self.session.engine.plt.rcParams['axes.prop_cycle'].by_key()['color'])
+        self._sync_plot_controls()
+        self.controls["show_individuals"].disabled = self.controls["show_both_versions"].value
+        self.viewer.apply_layout()
+        for family, settings in self.plot_settings.items():
+            settings.layout.display = "" if self.family_boxes[family].value else "none"
+
+    def _sync_plot_controls(self):
+        self._sync_property_title()
         for auto, lo, hi, _ in self.axes.values():
             lo.disabled = hi.disabled = auto.value
         active_wh = any(box.value and family.startswith("work_hardening") for family, box in self.family_boxes.items())
@@ -2006,10 +2015,6 @@ class TensileWorkbench:
             self.controls[parent].disabled = not active_wh
             for key in children:
                 self.controls[key].disabled = not active_wh or not self.controls[parent].value
-        self.controls["show_individuals"].disabled = self.controls["show_both_versions"].value
-        self.viewer.apply_layout()
-        for family, settings in self.plot_settings.items():
-            settings.layout.display = "" if self.family_boxes[family].value else "none"
 
     def _individual_display_changed(self, change):
         if self._paused:
@@ -2151,25 +2156,39 @@ class TensileWorkbench:
             self.export_button.disabled = True
             return False
 
-    @busy('Updating selected samples…')
     def _changed(self, _=None):
         if self._paused:
             return
+        if self.plot_picker.settings_open:
+            self._plot_settings_pending = True
+            self.export_button.disabled = True
+            self._sync_plot_controls()
+            self._refresh_considere_axis_readouts(self.plot_picker._settings_family)
+            return
+        self._apply_analysis_changes()
+
+    def _apply_closed_plot_settings(self):
+        pending, self._plot_settings_pending = self._plot_settings_pending, False
+        if pending and not self._paused:
+            self._apply_analysis_changes(refresh_on_close=True)
+
+    @busy('Applying analysis settings…')
+    def _apply_analysis_changes(self, *, refresh_on_close=False):
         self._sync_display_order()
         self._sync_group_labels()
-        self._sync_property_title()
         self.group_variables.refresh(self.controls['groups'].value, order=self._display_order)
         self._refresh_specimen_variables()
         self._cancel_delete_graph()
         self._sync_disabled()
-        self._refresh_considere_axis_readouts(self.plot_picker._settings_family)
         self.export_button.disabled = True
         if not self.save_current():
             return
-        self._refresh_properties()
-        if self.controls["live_update"].value:
+        if refresh_on_close and self._results and self._signature == self._current_signature():
+            self.export_button.disabled = False
+        elif refresh_on_close or self.controls["live_update"].value:
             self.update(save=False)
         else:
+            self._refresh_properties()
             self.status.value = "Settings saved. Click <b>Update plots</b>; displayed plots may reflect previous settings."
 
     def _sync_automatic_color(self):

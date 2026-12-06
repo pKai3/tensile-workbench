@@ -10,7 +10,15 @@ class PopupEvents(anywidget.AnyWidget):
       const overlay=()=>root()?.querySelector('.tw-settings-overlay');
       let wasOpen=false,previousFocus,shell,home,backdropPress=false,blankPress=false,locked=[];
       const isOpen=()=>overlay() && getComputedStyle(overlay()).display!=='none';
-      const close=()=>model.send({action:'close'});
+      const close=()=>{
+        // Commit widgets that only sync on blur (notably when pressing Escape).
+        const focused=document.activeElement;
+        if(overlay()?.contains(focused) && focused.matches('input,textarea,select')){
+          focused.dispatchEvent(new Event('change', {bubbles:true}));
+          focused.blur();
+        }
+        model.send({action:'close'});
+      };
       // A tab can change height between pointer-down and click. Dismiss only
       // when the press and release are both outside the popup's active image.
       const outsideMedia=target=>root()?.classList.contains('tw-dismiss-outside-media') &&
