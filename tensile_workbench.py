@@ -16,7 +16,7 @@ from time import perf_counter
 from workbench_project import ProjectStore, ProjectConflict, validate_project
 from tensile_plot_view import DualPlotView, GroupCheckboxes
 from tensile_considere import (FAMILY as CONSIDERE, SPECIMEN_FAMILY as CONSIDERE_SPECIMEN,
-    FAMILIES as CONSIDERE_FAMILIES, LAYOUTS as CONSIDERE_LAYOUTS, LAYOUT_LABELS as CONSIDERE_LABELS, metric_columns as considere_columns, render_considere, specimen_models, summary_html)
+    FAMILIES as CONSIDERE_FAMILIES, LAYOUTS as CONSIDERE_LAYOUTS, LAYOUT_LABELS as CONSIDERE_LABELS, metric_columns as considere_columns, render_considere, selected_layouts, specimen_models, summary_html)
 from tensile_plot_picker import PlotPicker, review_selector_css, compact_button_css
 from tensile_popup import SettingsPopup
 from tensile_help import help_html, help_widget, control_row, notice_widget, HelpTooltips
@@ -392,7 +392,7 @@ class PreviewSession:
         for key, value in {**PROPERTY_DEFAULTS, **GROUP_DEFAULTS}.items():
             result.setdefault(key, deepcopy(value))
         result.setdefault("considere_min_true_strain", 0.0)
-        result.setdefault("considere_layout", "full")
+        result["considere_layouts"] = selected_layouts(result)
         result["graph_index"] = graph_index
         result["family"] = result["families"][0] if result["families"] else "landmark"
         return result
@@ -726,8 +726,8 @@ class PreviewSession:
         for key in ("min_plastic_strain", "tail_setback"):
             if not math.isfinite(state[key]) or state[key] < 0:
                 raise ValueError(f"{key} must be finite and nonnegative.")
-        if state.get('considere_layout', 'full') not in CONSIDERE_LABELS:
-            raise ValueError("Choose a valid Considère layout.")
+        if state["family"] in CONSIDERE_FAMILIES:
+            selected_layouts(state)
         display_min = state.get("considere_min_true_strain", 0.0)
         if isinstance(display_min, bool) or not isinstance(display_min, (int, float)) or not math.isfinite(display_min) or display_min < 0:
             raise ValueError("Minimum total true strain must be finite and nonnegative.")
@@ -744,12 +744,13 @@ class PreviewSession:
         state.pop('properties_by_group_order', None)
         self._validate(state)
         if state['family'] in CONSIDERE_FAMILIES and 'considere_region' not in state:
-            state = {**state, 'considere_region': state.get('considere_layout', 'full')}
+            state = {**state, 'considere_region': selected_layouts(state)[0]}
         key_state = deepcopy(state)
         for key in ("families", "show_both_versions", "graph_index", VARIANTS_KEY, SPECIMEN_VARIANTS_KEY, *VIEW_ONLY_SETTINGS):
             key_state.pop(key, None)
         family = state["family"]
-        key_state.pop("considere_layout", None)  # Region already selects the actual figure.
+        for setting in ("considere_layout", "considere_layouts"):
+            key_state.pop(setting, None)  # Region already selects the actual figure.
         if family not in CONSIDERE_FAMILIES or state.get('considere_region') == 'necking':
             key_state.pop('considere_min_true_strain', None)
         for key in PROPERTY_DEFAULTS:
@@ -919,7 +920,7 @@ class PreviewSession:
                 elif family == "work_hardening_landmark":
                     fig = e.render_landmark_work_hardening_plot(models, curves, **common, **wh)
                 elif family in CONSIDERE_FAMILIES:
-                    region = state.get('considere_region', state.get('considere_layout', 'full'))
+                    region = state['considere_region']
                     title += ' · ' + CONSIDERE_LABELS[region]
                     specimen_group = None
                     colors, order = common['color_map'], common['group_order']
@@ -1256,8 +1257,35 @@ class TensileWorkbench:
             ("tail_window", "Tail fit window (pp)", .1, 10, .1, False),
             ("tail_setback", "Tail setback (pp)", 0, 2, .01, False),
         )
-        self.controls['considere_layout'] = w.Dropdown(options=CONSIDERE_LAYOUTS, value='full',
-            description='Plot layout', style={'description_width': 'initial'}, layout=w.Layout(width='min(100%, 420px)'))
+        layouts = self.controls['considere_layouts'] = w.SelectMultiple(options=CONSIDERE_LAYOUTS, value=('full',))
+        layout_boxes = {key: w.Checkbox(description=label, value=key in layouts.value,
+                                        indent=False, layout=w.Layout(width='auto'))
+                        for label, key in CONSIDERE_LAYOUTS}
+        def sync_layout_boxes(change):
+            for key, box in layout_boxes.items():
+                box.value = key in change['new']
+                box.disabled = box.value and len(change['new']) == 1
+        def select_layout(change, key):
+            if syncing_layouts:
+                return
+            selected = set(layouts.value)
+            (selected.add if change['new'] else selected.discard)(key)
+            if selected:
+                layouts.value = tuple(value for value in CONSIDERE_LABELS if value in selected)
+        for key, box in layout_boxes.items():
+            box.observe(lambda change, key=key: select_layout(change, key), names='value')
+        syncing_layouts = False
+        def restore_all(change):
+            nonlocal syncing_layouts
+            syncing_layouts = True
+            try:
+                sync_layout_boxes(change)
+            finally:
+                syncing_layouts = False
+        layouts.observe(restore_all, names='value')
+        restore_all({'new': layouts.value})
+        self.considere_layout_boxes = layout_boxes
+        self.considere_layout_options = w.VBox([w.HTML('<b>Plot layouts</b>'), *layout_boxes.values()])
         for key, label, low, high, step, integer in sliders:
             cls = w.IntSlider if integer else w.FloatSlider
             kwargs = {} if integer else {"readout_format": ".2f"}
@@ -1422,7 +1450,7 @@ class TensileWorkbench:
                 basis = 'each selected group’s eligible specimens' if family == CONSIDERE_SPECIMEN else 'the included group averages'
                 local += [w.HTML(f'Plots {basis}. The necking window is 4–8% total true strain. '
                                  'The minimum below only changes the overview axis; 0 shows its full range.'),
-                          self.controls['considere_layout'], self.controls['considere_min_true_strain']]
+                          self.considere_layout_options, self.controls['considere_min_true_strain']]
             else:
                 local.append(axes)
             if family == GROUP_FAMILY:
@@ -1832,9 +1860,11 @@ class TensileWorkbench:
             self._refresh_group_choices(state['groups'])
             self._variable_options(state.get('properties_by_group_x_variable', ''))
             for key, control in self.controls.items():
-                value = state.get(key, {"color_palette": DEFAULT_PALETTE, "export_tables": False, "live_update": False, "plot_width": 640, "renderer": "static", "considere_min_true_strain": 0.0, "considere_layout": "full", **PROPERTY_DEFAULTS, **GROUP_DEFAULTS}.get(key, control.value))
+                value = state.get(key, {"color_palette": DEFAULT_PALETTE, "export_tables": False, "live_update": False, "plot_width": 640, "renderer": "static", "considere_min_true_strain": 0.0, **PROPERTY_DEFAULTS, **GROUP_DEFAULTS}.get(key, control.value))
                 if key == "groups":
                     value = tuple(self.session.visible_groups(value))
+                if key == 'considere_layouts':
+                    value = selected_layouts(state)
                 if isinstance(control, (self.w.IntSlider, self.w.FloatSlider)):
                     control.min = min(control.min, value)
                     control.max = max(control.max, value)
@@ -2904,7 +2934,7 @@ class TensileWorkbench:
             for family, chart, group in charts:
                 chart_state = {**state, **chart['settings']} if chart else state
                 individual_chart = family == SPECIMEN_FAMILY
-                plot_variants = ([(False, state['considere_layout'])] if family in CONSIDERE_FAMILIES else
+                plot_variants = ([(False, region) for region in selected_layouts(state)] if family in CONSIDERE_FAMILIES else
                                  [(v, None) for v in ([True] if individual_chart else variants)])
                 for individuals, region in plot_variants:
                     label = dict((value, label) for label, value in FAMILIES)[family]
@@ -2931,7 +2961,7 @@ class TensileWorkbench:
                         result = self.session.render({**chart_state, "graph_index": self._index(), "family": family, "show_individuals": individuals})
                         if chart:
                             item['warning'] = getattr(result['figure'], '_tensile_variable_warning', '')
-                        if region:
+                        if region and region == selected_layouts(state)[0]:
                             item['summary_html'] = summary_html(result['figure']._considere_rows, family == CONSIDERE_SPECIMEN)
                         self._results.append(result)
                         items.append({**item, "result": result})

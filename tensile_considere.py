@@ -12,12 +12,23 @@ LAYOUTS = (('Full range', 'full'), ('Necking region only', 'necking'), ('Full ra
 LAYOUT_LABELS = {key: label for label, key in LAYOUTS}
 NECKING_WINDOW = (4, 8)
 INSET = (.52, .49, .45, .43)
+DETAIL_INK = '#566473'
+DETAIL_TITLE = 'DETAIL A · TRUE STRAIN (%)'
 METRICS = (
     ('group', 'Group'), ('modulus_gpa', 'E (GPa)'), ('uts_strain', 'True strain at UTS (%)'),
     ('uts_stress', 'True stress at UTS (MPa)'), ('uts_rate', 'Hardening at UTS (MPa)'),
     ('uts_residual', 'Residual at UTS (MPa)'), ('intersection', 'Predicted necking strain (%)'),
     ('derivative_mae', 'Median derivative difference (MPa)'), ('status', 'Status'),
 )
+
+
+def selected_layouts(state):
+    """Preserve the earlier single layout when reading a saved analysis."""
+    saved = state.get('considere_layouts', (state.get('considere_layout', 'full'),))
+    if not isinstance(saved, (list, tuple)) or not saved or any(
+            not isinstance(key, str) or key not in LAYOUT_LABELS for key in saved):
+        raise ValueError('Choose at least one valid Considère layout.')
+    return tuple(key for key in LAYOUT_LABELS if key in saved)
 
 
 def first_necking_crossing(x, residual):
@@ -159,6 +170,30 @@ def fit_window(ax, data, window):
         ax.text(.5, .5, 'No data in the displayed strain window', transform=ax.transAxes, ha='center')
 
 
+def detail_bounds(inset_x, inset_y, overview_x, overview_y):
+    """The visible part of the inset's data rectangle on the parent plot."""
+    left, right = max(inset_x[0], overview_x[0]), min(inset_x[1], overview_x[1])
+    bottom, top = max(inset_y[0], overview_y[0]), min(inset_y[1], overview_y[1])
+    return (left, bottom, right, top) if left < right and bottom < top else None
+
+
+def draw_detail_callout(ax, inset):
+    from matplotlib.patches import ConnectionPatch, Rectangle
+
+    bounds = detail_bounds(inset.get_xlim(), inset.get_ylim(), ax.get_xlim(), ax.get_ylim())
+    if bounds is None:
+        return
+    left, bottom, right, top = bounds
+    ax.add_artist(Rectangle((left, bottom), right-left, top-bottom, fill=False, edgecolor=DETAIL_INK,
+                           linewidth=.8, linestyle=(0, (4, 3)), zorder=2.3))
+    for x, corner in ((left, 0), (right, 1)):
+        ax.add_artist(ConnectionPatch((x, top), (corner, 0), 'data', 'axes fraction', axesA=ax, axesB=inset,
+                                      color=DETAIL_INK, linewidth=.65, zorder=1.8))
+    ax.annotate('A', xy=(left, top), xytext=(3, -3), textcoords='offset points', va='top',
+                fontsize=8, fontweight='bold', color=DETAIL_INK, zorder=3,
+                bbox={'boxstyle': 'square,pad=.14', 'fc': 'white', 'ec': 'none', 'alpha': .9})
+
+
 def render_considere(engine, models, *, title, region, color_map, name_overrides=None, group_order=(),
                      specimen_group=None, display_min=0.0,
                      youngs_modulus_mpa, youngs_modulus_overrides=None, min_plastic_strain_percent,
@@ -201,14 +236,19 @@ def render_considere(engine, models, *, title, region, color_map, name_overrides
         inset.set(xlabel='Total true strain (%)', ylabel='Stress and hardening rate (MPa)')
         inset.xaxis.label.set_visible(False)
         inset.yaxis.label.set_visible(False)
-        inset.set_title('Necking region · true strain (%)', fontsize=8, pad=3)
+        inset.set_title(DETAIL_TITLE, fontsize=8, fontweight='bold', loc='left', pad=4)
+        for spine in inset.spines.values():
+            spine.set(color=DETAIL_INK, linewidth=.8)
+        draw_detail_callout(ax, inset)
         inset.set_xticks([4, 5, 6, 7, 8])
         inset.tick_params(labelsize=7, length=2)
         inset.locator_params(axis='y', nbins=4)
         inset.grid(True, linestyle='--', alpha=.4)
         fig._considere_inset = inset
-    ax.set(title=title, xlabel='Total true strain (%)', ylabel='Stress and hardening rate (MPa)')
-    ax.set_title('Solid: true stress   ·   Dashed: hardening   ·   ▲: measured UTS', loc='left', fontsize=9)
+    ax.set(xlabel='Total true strain (%)', ylabel='Stress and hardening rate (MPa)')
+    ax.set_title(title, pad=22)
+    ax.text(0, 1.015, 'Solid: true stress   ·   Dashed: hardening   ·   ▲: measured UTS',
+            transform=ax.transAxes, fontsize=9, va='bottom')
     legend_layout = ({'loc': 'upper center', 'bbox_to_anchor': (.5, -.15),
                       'ncol': min(3, len(data))} if region == 'inset' else
                      {'ncol': 2 if specimen_group and len(data) > 8 else 1})

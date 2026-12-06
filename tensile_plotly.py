@@ -7,7 +7,7 @@ from matplotlib.colors import to_hex
 from matplotlib.container import ErrorbarContainer, BarContainer
 from tensile_display import preview_indices
 from tensile_plot_theme import apply_plot_theme, dark_color, DARK_BACKGROUND
-from tensile_considere import INSET as CONSIDERE_INSET
+from tensile_considere import DETAIL_INK, DETAIL_TITLE, INSET as CONSIDERE_INSET, detail_bounds
 from tensile_popup import SettingsPopup
 
 
@@ -423,8 +423,51 @@ def _add_considere_inset(chart, inset, width):
     chart.update_layout(
         xaxis2={**axis, 'anchor': 'y2', 'domain': [x, x+w], 'range': [xl, xh], 'dtick': 1},
         yaxis2={**axis, 'anchor': 'x2', 'domain': [y, y+h], 'range': [yl, yh], 'nticks': 4})
-    chart.add_annotation(x=x+w/2, y=y+h, xref='paper', yref='paper', text='Necking region · true strain (%)',
-                         showarrow=False, yanchor='bottom', yshift=4, font={'size': 10})
+    chart.add_annotation(x=x, y=y+h, xref='paper', yref='paper', text='<b>' + DETAIL_TITLE + '</b>',
+                         showarrow=False, xanchor='left', yanchor='bottom', yshift=4,
+                         font={'size': 10, 'color': DETAIL_INK})
+    basic = {'xref': 'x', 'yref': 'y', 'x0': 0, 'x1': 0, 'y0': 0, 'y1': 0}
+    chart.add_shape(**basic, type='rect', name='Detail A source',
+                    line={'color': DETAIL_INK, 'width': 1, 'dash': 'dash'})
+    for side in ('left', 'right'):
+        chart.add_shape(**basic, type='line', name=f'Detail A leader {side}', layer='between',
+                        line={'color': DETAIL_INK, 'width': 1})
+    chart.add_annotation(x=0, y=0, xref='x', yref='y', name='Detail A reference', text='<b>A</b>',
+                         xshift=4, yshift=-4, showarrow=False, xanchor='left', yanchor='top',
+                         font={'size': 10, 'color': DETAIL_INK})
+    _position_detail_callout(chart.layout, chart.layout.xaxis.range, chart.layout.yaxis.range)
+
+
+def _position_detail_callout(layout, view_x, view_y):
+    box, *leaders = [shape for shape in layout.shapes if (shape.name or '').startswith('Detail A ')]
+    label = next(a for a in layout.annotations if a.name == 'Detail A reference')
+    bounds = detail_bounds(layout.xaxis2.range, layout.yaxis2.range, view_x, view_y)
+    box.visible = label.visible = bounds is not None
+    for leader in leaders:
+        leader.visible = bounds is not None
+    if bounds is None:
+        return
+    left, bottom, right, top = bounds
+    box.update(x0=left, x1=right, y0=bottom, y1=top)
+    label.update(x=left, y=top)
+    height = view_y[1] - view_y[0]
+    width = view_x[1] - view_x[0]
+    for leader, source_x, target_x in zip(leaders, (left, right), layout.xaxis2.domain):
+        leader.update(x0=source_x, y0=top, x1=view_x[0] + target_x * width,
+                      y1=view_y[0] + layout.yaxis2.domain[0] * height)
+
+
+def _track_detail_callout(chart):
+    layout = chart.layout
+    if not any(shape.name == 'Detail A source' for shape in layout.shapes):
+        return
+    original_x, original_y = layout.xaxis.range, layout.yaxis.range
+
+    def reposition(layout, x, y, auto_x, auto_y):
+        with chart.batch_update():
+            _position_detail_callout(layout, original_x if auto_x or not x else x, original_y if auto_y or not y else y)
+
+    layout.on_change(reposition, 'xaxis.range', 'yaxis.range', 'xaxis.autorange', 'yaxis.autorange')
 
 
 def _axis_to_plotly(ax, *, width=640, allow_empty=False):
@@ -683,6 +726,7 @@ class PlotlyView:
             figure = item['result']['figure']
             base = figure_to_plotly(figure, width=self.plot_width.value)
             chart = go.FigureWidget(base)
+            _track_detail_callout(chart)
             chart._config = {**chart._config, 'displaylogo': False, 'scrollZoom': True,
                              'responsive': True, 'modeBarButtonsToRemove': ['toImage', 'select2d', 'lasso2d']}
             self._charts[key] = chart
@@ -746,6 +790,7 @@ class PlotlyView:
         gallery = self._charts[key]
         base = self._base_figures[key]
         chart = go.FigureWidget(base)
+        _track_detail_callout(chart)
         chart._config = {**chart._config, 'displaylogo': False, 'scrollZoom': True,
                          'responsive': True, 'modeBarButtonsToRemove': ['toImage', 'select2d', 'lasso2d']}
         # Copy interactive view choices, but use the original explicit artist

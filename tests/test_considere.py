@@ -90,19 +90,34 @@ class ConsidereIntegration(unittest.TestCase):
             for column in ('strain', 'stress', 'rate'):
                 np.testing.assert_array_equal(cropped['figure']._considere_data[group][column],
                                               full['figure']._considere_data[group][column])
-            app.controls['considere_layout'].value = 'necking'
+            app.controls['considere_layouts'].value = ('necking',)
             app.update(save=False)
             zoom, = app._results
             self.assertEqual(zoom['figure'].axes[0].get_xlim(), (4, 8))
             self.assertEqual(zoom['figure']._considere_rows, full['figure']._considere_rows)
             self.assertIn('Residual at UTS', app.viewer.summary.value)
-            app.controls['considere_layout'].value = 'inset'
+            app.controls['considere_layouts'].value = ('inset',)
             app.update(save=False)
             combined, = app._results
             self.assertEqual(combined['figure'].axes[0].get_xlim()[0], 1)
             self.assertEqual(combined['figure']._considere_inset.get_xlim(), (4, 8))
             inset_chart = figure_to_plotly(combined['figure'])
             self.assertEqual(tuple(inset_chart.layout.xaxis2.range), (4, 8))
+            box, *leaders = inset_chart.layout.shapes
+            self.assertEqual(box.name, 'Detail A source')
+            self.assertEqual(box.x0, 4)
+            self.assertEqual(box.x1, min(8, inset_chart.layout.xaxis.range[1]))
+            self.assertEqual(len(leaders), 2)
+            self.assertGreater(leaders[0].y1, leaders[0].y0)
+            self.assertIn('DETAIL A', combined['figure']._considere_inset.get_title(loc='left'))
+            self.assertEqual(len(combined['figure'].axes[0].patches), 3)
+            from tensile_plotly import _track_detail_callout
+            _track_detail_callout(inset_chart)
+            inset_chart.layout.xaxis.range = (1, 3)
+            self.assertFalse(box.visible)
+            inset_chart.layout.xaxis.range = (2, 7)
+            self.assertTrue(box.visible)
+            self.assertEqual(box.x1, 7)
             self.assertEqual(sum(bool(trace.showlegend) for trace in inset_chart.data), 1)
             self.assertEqual({trace.legendgroup for trace in inset_chart.data if trace.mode != 'none'}, {group})
             self.assertIn('Residual at UTS', app.viewer.summary.value)
@@ -124,8 +139,19 @@ class ConsidereIntegration(unittest.TestCase):
 
             self.assertTrue(app.save_current())
             reopened = TensileWorkbench(root)
-            self.assertEqual(reopened.controls['considere_layout'].value, 'inset')
+            self.assertEqual(reopened.controls['considere_layouts'].value, ('inset',))
             self.assertEqual(reopened.controls['considere_min_true_strain'].value, 1)
+
+            app.considere_layout_boxes['full'].value = True
+            app.update(save=False)
+            self.assertEqual([r['state']['considere_region'] for r in app._results], ['full', 'inset'])
+            app.considere_layout_boxes['necking'].value = True
+            app.update(save=False)
+            self.assertEqual([r['state']['considere_region'] for r in app._results], ['full', 'necking', 'inset'])
+            self.assertEqual(app.viewer.summary.value.count('<caption>Considère results</caption>'), 1)
+            all_dest = app.session.export(app._results, include_tables=True)
+            self.assertEqual(len(list(all_dest.glob('*considere*.png'))), 3)
+            self.assertEqual(len(list(all_dest.glob('*_considere.csv'))), 1)
 
             # Shape exclusion keeps the specimen's valid landmark properties.
             project = deepcopy(app.session.project)

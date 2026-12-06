@@ -140,9 +140,9 @@ Research exclusions use file paths relative to the data folder, not absolute mac
 **Landmark plot counts:** the tensile legend uses `(n=8)` only when shape and all landmark-coordinate counts agree. Otherwise it distinguishes the populations, for example `(shape n=6; YS/UTS/EL n=8/8/7)`. The YS and UTS counts refer to strength; EL refers to failure elongation. Hover over a tensile landmark in Plotly (including the aligned group-review view) for its separate **Strain n** and **Stress n**; these govern the corresponding means and SD bars. The curve workbook already retains these counts in **Curve checks**. Landmark-derived WH legends show only `(shape n=6)`: the number of specimens contributing to the pre-peak shape. YS/UTS/UE are input anchors, not plotted WH points; their counts remain in the calculation log and curve export, not the WH legend. No YS/UTS error bars are added to WH plots. Pointwise-only plot counts are unchanged.
 
 **Considère criterion:** select this card under **Work hardening**, then
-**Update plots**. Under **Plot layout**, choose the full pre-UTS response,
-the 4–8% total true-strain region on its own, or the full plot with that
-region enlarged in an inset. In either Considère card’s **Settings**, set
+**Update plots**. Under **Plot layouts**, choose any combination: full
+pre-UTS response, 4–8% total true strain on its own, and full range with that
+region enlarged in a boxed **Detail A** inset. In either Considère card’s **Settings**, set
 **Minimum total true strain (%)** to crop the overview x-axis independently
 of the plastic-strain calculation cutoff. Zero shows the full range. The
 4–8% view, metrics and curve data are unchanged. For each selected group,
@@ -155,9 +155,9 @@ and rate at UTS, the residual and the first descending crossing where both
 curves are supported. A nonzero UTS residual can result from smoothing and
 landmark averaging. The median derivative difference is a check against the
 unsmoothed true stress curve, not an uncertainty estimate. Export plots to
-save the selected layout and the metrics CSV; include tables to export the plotted
+save the selected layouts and the metrics CSV; include tables to export the plotted
 curves too. **Considère by specimen** instead gives each selected group its
-own plot in the selected layout, with a colour per specimen and its own measured UTS.
+own plots in the selected layouts, with a colour per specimen and its own measured UTS.
 It uses measured pre-peak curves eligible for work hardening and leaves
 the group averages unchanged. Its metrics CSV and curve worksheet are separate.
 
