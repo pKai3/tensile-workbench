@@ -79,9 +79,32 @@ class ConsidereIntegration(unittest.TestCase):
             app.family_boxes[FAMILY].value = True
             app.controls['show_both_versions'].value = True
             app.update(save=False)
-            self.assertEqual(len(app._results), 2, app.details.value)
-            full, zoom = app._results
+            self.assertEqual(len(app._results), 1, app.details.value)
+            full, = app._results
+            self.assertLess(full['figure'].axes[0].get_xlim()[0], 1)
+            app.controls['considere_min_true_strain'].value = 1
+            app.update(save=False)
+            cropped, = app._results
+            self.assertEqual(cropped['figure'].axes[0].get_xlim()[0], 1)
+            self.assertEqual(cropped['figure']._considere_rows, full['figure']._considere_rows)
+            for column in ('strain', 'stress', 'rate'):
+                np.testing.assert_array_equal(cropped['figure']._considere_data[group][column],
+                                              full['figure']._considere_data[group][column])
+            app.controls['considere_layout'].value = 'necking'
+            app.update(save=False)
+            zoom, = app._results
             self.assertEqual(zoom['figure'].axes[0].get_xlim(), (4, 8))
+            self.assertEqual(zoom['figure']._considere_rows, full['figure']._considere_rows)
+            self.assertIn('Residual at UTS', app.viewer.summary.value)
+            app.controls['considere_layout'].value = 'inset'
+            app.update(save=False)
+            combined, = app._results
+            self.assertEqual(combined['figure'].axes[0].get_xlim()[0], 1)
+            self.assertEqual(combined['figure']._considere_inset.get_xlim(), (4, 8))
+            inset_chart = figure_to_plotly(combined['figure'])
+            self.assertEqual(tuple(inset_chart.layout.xaxis2.range), (4, 8))
+            self.assertEqual(sum(bool(trace.showlegend) for trace in inset_chart.data), 1)
+            self.assertEqual({trace.legendgroup for trace in inset_chart.data if trace.mode != 'none'}, {group})
             self.assertIn('Residual at UTS', app.viewer.summary.value)
             self.assertIn('Alloy A', app.viewer.summary.value)
             self.assertEqual(full['export_models'][group]['landmark']['shape_n'], 3)
@@ -90,7 +113,7 @@ class ConsidereIntegration(unittest.TestCase):
             self.assertEqual({trace.legendgroup for trace in chart.data}, {group})
             self.assertEqual(sum(bool(trace.showlegend) for trace in chart.data), 1)
             dest = app.session.export(app._results, include_tables=True)
-            self.assertEqual(len(list(dest.glob('*considere*.png'))), 2)
+            self.assertEqual(len(list(dest.glob('*considere*inset.png'))), 1)
             with next(dest.glob('*_considere.csv')).open(encoding='utf-8-sig') as file:
                 rows = list(csv.DictReader(file))
             self.assertEqual([row['Group'] for row in rows], [group])
@@ -98,6 +121,11 @@ class ConsidereIntegration(unittest.TestCase):
             with next(dest.glob('*_curves.xlsx')).open('rb') as file:
                 sheet = load_workbook(file, read_only=True)['Considère curves']
                 self.assertIn(group + ' · total true strain (%)', [cell.value for cell in next(sheet.rows)])
+
+            self.assertTrue(app.save_current())
+            reopened = TensileWorkbench(root)
+            self.assertEqual(reopened.controls['considere_layout'].value, 'inset')
+            self.assertEqual(reopened.controls['considere_min_true_strain'].value, 1)
 
             # Shape exclusion keeps the specimen's valid landmark properties.
             project = deepcopy(app.session.project)
@@ -125,7 +153,7 @@ class ConsidereIntegration(unittest.TestCase):
             app.session.set_project(project)
             app.update(save=False)
             self.assertEqual(app.controls['groups'].value, ('Alloy A', 'Alloy B'))
-            self.assertEqual(len(app._results), 4, app.details.value)
+            self.assertEqual(len(app._results), 2, app.details.value)
             by_group = {view['state']['groups'][0]: view['figure'] for view in app._results
                         if view['state']['considere_region'] == 'full'}
             self.assertEqual(list(by_group), ['Alloy A', 'Alloy B'])
@@ -137,7 +165,7 @@ class ConsidereIntegration(unittest.TestCase):
             chart = figure_to_plotly(by_group['Alloy A'])
             self.assertEqual(sum(bool(trace.showlegend) for trace in chart.data), 2)
             dest = app.session.export(app._results, include_tables=True)
-            self.assertEqual(len(list(dest.glob('*considere*.png'))), 4)
+            self.assertEqual(len(list(dest.glob('*considere*.png'))), 2)
             with next(dest.glob('*_considere_specimens.csv')).open(encoding='utf-8-sig') as file:
                 self.assertEqual(len(list(csv.DictReader(file))), 4)
             with next(dest.glob('*_curves.xlsx')).open('rb') as file:

@@ -107,7 +107,10 @@ def apply_plot_theme(figure, theme):
             if hasattr(trace, 'textfont'):
                 _ink(trace.textfont, 'color', dark, default=DARK_TEXT)
             if hasattr(trace, 'fillcolor'):
-                _ink(trace, 'fillcolor', dark)
+                if isinstance(trace.meta, dict) and trace.meta.get('inset_background'):
+                    _surface(trace, 'fillcolor', DARK_BACKGROUND, dark)
+                else:
+                    _ink(trace, 'fillcolor', dark)
         for shape in layout.shapes:
             _ink(shape.line, 'color', dark, default=DARK_TEXT)
             _ink(shape, 'fillcolor', dark)

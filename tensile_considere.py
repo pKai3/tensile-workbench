@@ -8,6 +8,10 @@ from tensile_order import ordered_groups
 FAMILY = 'work_hardening_considere'
 SPECIMEN_FAMILY = 'work_hardening_considere_specimen'
 FAMILIES = (FAMILY, SPECIMEN_FAMILY)
+LAYOUTS = (('Full range', 'full'), ('Necking region only', 'necking'), ('Full range with necking inset', 'inset'))
+LAYOUT_LABELS = {key: label for label, key in LAYOUTS}
+NECKING_WINDOW = (4, 8)
+INSET = (.52, .49, .45, .43)
 METRICS = (
     ('group', 'Group'), ('modulus_gpa', 'E (GPa)'), ('uts_strain', 'True strain at UTS (%)'),
     ('uts_stress', 'True stress at UTS (MPa)'), ('uts_rate', 'Hardening at UTS (MPa)'),
@@ -124,8 +128,39 @@ def specimen_models(engine, records, group_label, swatches):
     return models, colors
 
 
+def plot_response(ax, group, label, result, color):
+    solid, = ax.plot(result['strain'], result['stress'], color=color, lw=1.8, label=label)
+    dashed, = ax.plot(result['strain'], result['rate'], color=color, lw=1.6, ls='--')
+    peak_marker, = ax.plot(result['uts_strain'], result['uts_stress'], '^', color=color, ms=6)
+    for artist, quantity in ((solid, 'True stress'), (dashed, 'Hardening rate'), (peak_marker, 'Measured UTS landmark')):
+        artist._tensile_group = group
+        artist._tensile_series_key = group
+        artist._tensile_hover_label = f'{label} · {quantity}'
+
+
+def fit_window(ax, data, window):
+    left, right = window
+    ax.set_xlim(left, right)
+    visible = []
+    for curve in data.values():
+        x = curve['strain']
+        inside = (x >= left) & (x <= right)
+        for series in (curve['stress'], curve['rate']):
+            # Include the line at the window edges for y-autoscaling,
+            # without changing the plotted or exported arrays.
+            visible.extend(series[inside & np.isfinite(series)])
+            edges = np.interp(window, x, series, left=np.nan, right=np.nan)
+            visible.extend(edges[np.isfinite(edges)])
+    if visible:
+        lo, hi = min(visible), max(visible)
+        pad = max(25, (hi - lo) * .08)
+        ax.set_ylim(lo - pad, hi + pad)
+    else:
+        ax.text(.5, .5, 'No data in the displayed strain window', transform=ax.transAxes, ha='center')
+
+
 def render_considere(engine, models, *, title, region, color_map, name_overrides=None, group_order=(),
-                     specimen_group=None,
+                     specimen_group=None, display_min=0.0,
                      youngs_modulus_mpa, youngs_modulus_overrides=None, min_plastic_strain_percent,
                      num_points, wh_filter_settings):
     fig, ax = engine.plt.subplots(figsize=engine.PLOT_FIGSIZE)
@@ -146,31 +181,38 @@ def render_considere(engine, models, *, title, region, color_map, name_overrides
             continue
         data[group] = {**result, 'export_label': f"{identity['group']} · {label}" if specimen_group else group}
         rows.append({**{key: result[key] for key, _ in METRICS if key != 'group'}, **identity})
-        color = color_map[group]
-        solid, = ax.plot(result['strain'], result['stress'], color=color, lw=1.8, label=label)
-        dashed, = ax.plot(result['strain'], result['rate'], color=color, lw=1.6, ls='--')
-        peak_marker, = ax.plot(result['uts_strain'], result['uts_stress'], '^', color=color, ms=6)
-        for artist, quantity in ((solid, 'True stress'), (dashed, 'Hardening rate'), (peak_marker, 'Measured UTS landmark')):
-            artist._tensile_group = group
-            artist._tensile_series_key = group
-            artist._tensile_hover_label = f'{label} · {quantity}'
+        plot_response(ax, group, label, result, color_map[group])
     if not data:
         engine.plt.close(fig)
         detail = '; '.join(f"{row.get('specimen', row['group'])}: {row['status']}" for row in rows)
         raise ValueError('No usable pre-UTS curves.' + (' ' + detail if detail else ''))
-    if region == 'necking':
-        ax.set_xlim(4, 8)
-        visible = np.concatenate([series[(r['strain'] >= 4) & (r['strain'] <= 8) & np.isfinite(series)]
-                                  for r in data.values() for series in (r['stress'], r['rate'])])
-        if len(visible):
-            lo, hi = min(visible), max(visible)
-            pad = max(25, (hi - lo) * .08)
-            ax.set_ylim(lo - pad, hi + pad)
-        else:
-            ax.text(.5, .5, 'No data in the 4–8% strain window', transform=ax.transAxes, ha='center')
+    window = NECKING_WINDOW if region == 'necking' else None
+    if window is None and display_min > 0:
+        auto_right = ax.get_xlim()[1]
+        window = (display_min, auto_right if auto_right > display_min else display_min + 1)
+    if window is not None:
+        fit_window(ax, data, window)
+    if region == 'inset':
+        inset = ax.inset_axes(INSET, zorder=6, facecolor='white')
+        for group, result in data.items():
+            label = models[group].get('label') or engine.get_display_name(group, name_overrides or {})
+            plot_response(inset, group, label, result, color_map[group])
+        fit_window(inset, data, NECKING_WINDOW)
+        inset.set(xlabel='Total true strain (%)', ylabel='Stress and hardening rate (MPa)')
+        inset.xaxis.label.set_visible(False)
+        inset.yaxis.label.set_visible(False)
+        inset.set_title('Necking region · true strain (%)', fontsize=8, pad=3)
+        inset.set_xticks([4, 5, 6, 7, 8])
+        inset.tick_params(labelsize=7, length=2)
+        inset.locator_params(axis='y', nbins=4)
+        inset.grid(True, linestyle='--', alpha=.4)
+        fig._considere_inset = inset
     ax.set(title=title, xlabel='Total true strain (%)', ylabel='Stress and hardening rate (MPa)')
     ax.set_title('Solid: true stress   ·   Dashed: hardening   ·   ▲: measured UTS', loc='left', fontsize=9)
-    ax.legend(ncol=2 if specimen_group and len(data) > 8 else 1, fontsize='small' if specimen_group else None)
+    legend_layout = ({'loc': 'upper center', 'bbox_to_anchor': (.5, -.15),
+                      'ncol': min(3, len(data))} if region == 'inset' else
+                     {'ncol': 2 if specimen_group and len(data) > 8 else 1})
+    ax.legend(fontsize='small' if specimen_group else None, **legend_layout)
     ax.grid(True, linestyle='--', alpha=.4)
     fig.tight_layout()
     fig._considere_rows, fig._considere_data = rows, data

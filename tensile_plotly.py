@@ -6,7 +6,8 @@ import numpy as np
 from matplotlib.colors import to_hex
 from matplotlib.container import ErrorbarContainer, BarContainer
 from tensile_display import preview_indices
-from tensile_plot_theme import apply_plot_theme, dark_color
+from tensile_plot_theme import apply_plot_theme, dark_color, DARK_BACKGROUND
+from tensile_considere import INSET as CONSIDERE_INSET
 from tensile_popup import SettingsPopup
 
 
@@ -352,7 +353,12 @@ def rendered_trace_colors(chart, *, theme='light'):
                 if value is None:
                     break
             if isinstance(value, str):
-                colors[path] = dark_color(value) if theme == 'dark' else value
+                if theme != 'dark':
+                    colors[path] = value
+                elif path == 'fillcolor' and isinstance(trace.meta, dict) and trace.meta.get('inset_background'):
+                    colors[path] = DARK_BACKGROUND
+                else:
+                    colors[path] = dark_color(value)
             elif isinstance(value, (list, tuple, np.ndarray)) and all(isinstance(color, str) for color in value):
                 colors[path] = dark_color(value) if theme == 'dark' else list(value)
         result.append(colors)
@@ -378,7 +384,11 @@ def figure_to_plotly(figure, *, width=640):
     never modify the canonical figure, analysis settings or exported data.
     """
     if len(figure.axes) == 1:
-        return _axis_to_plotly(figure.axes[0], width=width)
+        result = _axis_to_plotly(figure.axes[0], width=width)
+        inset = getattr(figure, '_considere_inset', None)
+        if inset is not None:
+            _add_considere_inset(result, inset, width)
+        return result
     if len(figure.axes) != 2 or not getattr(figure, '_tensile_group_plot', False):
         raise ValueError('Unsupported multi-axis figure; use Static plots.')
     result = _axis_to_plotly(figure.axes[0], width=width, allow_empty=True)
@@ -392,6 +402,29 @@ def figure_to_plotly(figure, *, width=640):
     result.update_layout(yaxis2=right_axis, yaxis_mirror=False)
     resize_chart(result, width)
     return result
+
+
+def _add_considere_inset(chart, inset, width):
+    from plotly import graph_objects as go
+
+    secondary = _axis_to_plotly(inset, width=width)
+    x, y, w, h = CONSIDERE_INSET
+    xl, xh = inset.get_xlim()
+    yl, yh = inset.get_ylim()
+    # An opaque panel in the inset subplot keeps the main traces from showing
+    # through; higher z-order data stays interactive above it.
+    chart.add_trace(go.Scatter(x=[xl, xh, xh, xl, xl], y=[yl, yl, yh, yh, yl],
+        xaxis='x2', yaxis='y2', mode='none', fill='toself', fillcolor='#ffffff',
+        showlegend=False, hoverinfo='skip', zorder=1, meta={'inset_background': True}))
+    for trace in secondary.data:
+        trace.update(xaxis='x2', yaxis='y2', showlegend=False, zorder=2)
+        chart.add_trace(trace)
+    axis = dict(showline=True, mirror=True, zeroline=False, fixedrange=True, tickfont={'size': 9})
+    chart.update_layout(
+        xaxis2={**axis, 'anchor': 'y2', 'domain': [x, x+w], 'range': [xl, xh], 'dtick': 1},
+        yaxis2={**axis, 'anchor': 'x2', 'domain': [y, y+h], 'range': [yl, yh], 'nticks': 4})
+    chart.add_annotation(x=x+w/2, y=y+h, xref='paper', yref='paper', text='Necking region · true strain (%)',
+                         showarrow=False, yanchor='bottom', yshift=4, font={'size': 10})
 
 
 def _axis_to_plotly(ax, *, width=640, allow_empty=False):
