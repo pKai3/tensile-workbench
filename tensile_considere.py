@@ -227,7 +227,7 @@ def inset_geometry(curves, overview_x, overview_y, aspect):
                      & (np.maximum(ya, yb) >= bottom) & (np.minimum(ya, yb) <= top+.025))
         return np.count_nonzero(collision)
 
-    candidates = [(w, h) for w in (.53, .49, .45, .40, .35, .31) for h in (.49, .44, .39, .34, .29, .24)]
+    candidates = [(w, h) for w in (.58, .53, .49, .45, .40, .35, .31) for h in (.54, .49, .44, .39, .34, .29, .24)]
     candidates.sort(key=lambda size: -size[0]*size[1])
     best = candidates[0]
     count = float('inf')

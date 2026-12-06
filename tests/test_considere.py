@@ -72,6 +72,7 @@ class ConsidereNumerics(unittest.TestCase):
         from tensile_considere import inset_geometry
         empty, _ = inset_geometry([], (0, 10), (0, 10), 1.5)
         crowded, _ = inset_geometry([([0, 10], [6, 6])], (0, 10), (0, 10), 1.5)
+        self.assertEqual(empty[2:], (.58, .54))
         self.assertLess(empty[1], .6)  # Largest frame would cross the curve.
         self.assertGreater(crowded[1], .6)
         self.assertLess(crowded[3], empty[3])
