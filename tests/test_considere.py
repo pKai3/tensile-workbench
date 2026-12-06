@@ -93,6 +93,7 @@ class ConsidereIntegration(unittest.TestCase):
             self.assertEqual(len(app._results), 1, app.details.value)
             full, = app._results
             self.assertLess(full['figure'].axes[0].get_xlim()[0], 1)
+            app.considere_overview_x_min_auto.value = False
             app.controls['considere_min_true_strain'].value = 1
             app.update(save=False)
             cropped, = app._results
@@ -158,17 +159,20 @@ class ConsidereIntegration(unittest.TestCase):
             self.assertEqual(inset_chart.layout.xaxis2.layer, 'above traces')
             self.assertEqual(inset_chart.layout.margin.r, 25)
             self.assertTrue(all(trace.zorder in (None, 0) for trace in inset_chart.data))
-            settings = app.plot_settings[FAMILY].children[0].children
-            limits = next(w for w in settings if 'tw-axis-popover-host' in w._dom_classes)
-            trigger, menu = limits.children
-            self.assertEqual(trigger.description, 'Axis limits')
-            self.assertIn('tw-axis-popover', menu._dom_classes)
+            tabs = app.plot_settings[FAMILY]
+            general, limits = tabs.children
+            settings = general.children
+            self.assertEqual(tuple(tabs.titles), ('General', 'Axis limits'))
+            self.assertIn('tw-considere-axis-grid', limits._dom_classes)
+            overview, necking = limits.children
             app._refresh_considere_axis_readouts(FAMILY)
-            automatic_max, = app._considere_axis_readouts['overview_x']
+            automatic_min, automatic_max = app._considere_axis_readouts['overview_x']
             self.assertTrue(automatic_max.disabled)
             self.assertAlmostEqual(float(automatic_max.value), full['figure']._considere_auto_base[0][1], places=3)
-            controls = menu.children
-            self.assertIs(controls[0], app.considere_overview_x_options)
+            self.assertEqual(overview.children[1:], (app.considere_overview_x_options,
+                                                     app.axes['considere_overview_ylim'][3]))
+            self.assertEqual(necking.children[1:], (app.considere_necking_options,
+                                                    app.axes['considere_necking_ylim'][3]))
             maximum = app.controls['considere_max_true_strain']
             self.assertTrue(maximum.disabled)
             app.considere_overview_x_auto.value = False
@@ -178,12 +182,14 @@ class ConsidereIntegration(unittest.TestCase):
             app.considere_overview_x_auto.value = True
             self.assertEqual(app.state()['considere_max_true_strain'], 0)
             self.assertEqual(app.state()['considere_manual_max_true_strain'], 7.25)
-            necking_x = controls.index(app.considere_necking_options)
-            self.assertIs(controls[necking_x + 1], app.axes['considere_necking_ylim'][3])
+            for row in (overview.children[1].children[-1], overview.children[2].children[-1], necking.children[1].children[-1],
+                        necking.children[2].children[-1]):
+                self.assertIn('tw-considere-axis-fields', row._dom_classes)
+                self.assertEqual([field.description for field in row.children], ['Min:', 'Max:'])
             self.assertNotIn(app.considere_necking_options, settings)
             plastic = settings.index(app.controls['min_plastic_strain'])
             self.assertIn('(for calculation)', settings[plastic].description)
-            self.assertIs(settings[plastic+1], app.controls['considere_min_true_strain'])
+            self.assertNotIn(app.controls['considere_min_true_strain'], settings)
             static_inset = combined['figure']._considere_inset
             self.assertFalse(static_inset.get_title(loc='left'))
             self.assertTrue(all(line.get_visible() for line in static_inset.get_xgridlines()))
@@ -192,6 +198,8 @@ class ConsidereIntegration(unittest.TestCase):
                       'considere_necking_ylim': [720, 1400]}
             custom = app.session.render({**combined['state'], **bounds})['figure']
             self.assertEqual(custom.axes[0].get_xlim(), (1, 7.25))
+            zero = app.session.render({**combined['state'], **bounds, 'considere_min_true_strain': 0})['figure']
+            self.assertEqual(zero.axes[0].get_xlim(), (0, 7.25))
             self.assertEqual(custom.axes[0].get_ylim(), (600, 4000))
             self.assertEqual(custom._considere_inset.get_ylim(), (720, 1400))
             self.assertEqual(tuple(figure_to_plotly(custom).layout.yaxis2.range), (720, 1400))

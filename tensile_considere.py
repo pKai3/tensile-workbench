@@ -267,7 +267,7 @@ def draw_detail_callout(ax, inset, frame):
 
 def render_considere(engine, models, *, title, region, color_map, name_overrides=None, group_order=(),
                      specimen_group=None, display_min=0.0, display_max=0.0, necking_window=None,
-                     overview_ylim=None, necking_ylim=None,
+                     overview_ylim=None, necking_ylim=None, overview_min_auto=None,
                      youngs_modulus_mpa, youngs_modulus_overrides=None, min_plastic_strain_percent,
                      num_points, wh_filter_settings):
     fig, ax = engine.plt.subplots(figsize=engine.PLOT_FIGSIZE)
@@ -298,10 +298,12 @@ def render_considere(engine, models, *, title, region, color_map, name_overrides
     window = detail_window if region == 'necking' else None
     if region != 'necking':
         left, right = ax.get_xlim()
-        left = display_min if display_min > 0 else left
+        min_is_auto = display_min <= 0 if overview_min_auto is None else overview_min_auto
+        if not min_is_auto:
+            left = display_min
         if display_max > 0:
             right = display_max
-        if display_min > 0 or display_max > 0:
+        if not min_is_auto or display_max > 0:
             window = (left, right if right > left else left + 1)
     if window is not None:
         fit_window(ax, data, window)

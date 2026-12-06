@@ -253,7 +253,8 @@ class PlotPicker:
         card = self.cards[family]
         (card.add_class if self.boxes[family].value else card.remove_class)('tw-plot-selected')
         if not self.boxes[family].value:
-            self.settings[family].selected_index = None
+            self.settings[family].selected_index = (
+                0 if family in (CONSIDERE, CONSIDERE_SPECIMEN) else None)
             if self._settings_family == family:
                 self.close_settings()
         self.settings_buttons[family].disabled = not self.boxes[family].value
@@ -269,7 +270,11 @@ class PlotPicker:
         self._settings_family = family
         if self.on_settings_open:
             self.on_settings_open(family)
-        self.popup.open(self.boxes[family].description, self.settings[family].children)
+        settings = self.settings[family]
+        if family in (CONSIDERE, CONSIDERE_SPECIMEN):
+            self.popup.open(self.boxes[family].description, [settings], height='min(640px, 88vh)')
+        else:
+            self.popup.open(self.boxes[family].description, settings.children)
 
     def close_settings(self):
         self.popup.close()

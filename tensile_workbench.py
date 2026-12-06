@@ -18,7 +18,7 @@ from tensile_plot_view import DualPlotView, GroupCheckboxes
 from tensile_considere import (FAMILY as CONSIDERE, SPECIMEN_FAMILY as CONSIDERE_SPECIMEN,
     FAMILIES as CONSIDERE_FAMILIES, LAYOUTS as CONSIDERE_LAYOUTS, LAYOUT_LABELS as CONSIDERE_LABELS, NECKING_DEFAULTS, metric_columns as considere_columns, render_considere, selected_layouts, specimen_models, summary_html, automatic_necking_window, window_y_limits)
 from tensile_plot_picker import PlotPicker, review_selector_css, compact_button_css
-from tensile_popup import SettingsPopup, axis_limits_dropdown
+from tensile_popup import SettingsPopup
 from tensile_help import help_html, help_widget, control_row, notice_widget, HelpTooltips
 from tensile_move_review import MoveReview
 from tensile_overrides import clear_disabled
@@ -758,13 +758,14 @@ class PreviewSession:
             state = {**state, 'considere_region': selected_layouts(state)[0]}
         key_state = deepcopy(state)
         key_state.pop('considere_manual_max_true_strain', None)
+        key_state.pop('considere_manual_min_true_strain', None)
         for key in ("families", "show_both_versions", "graph_index", VARIANTS_KEY, SPECIMEN_VARIANTS_KEY, *VIEW_ONLY_SETTINGS):
             key_state.pop(key, None)
         family = state["family"]
         for setting in ("considere_layout", "considere_layouts"):
             key_state.pop(setting, None)  # Region already selects the actual figure.
         if family not in CONSIDERE_FAMILIES or state.get('considere_region') == 'necking':
-            for key in ('considere_min_true_strain', 'considere_max_true_strain', 'considere_overview_ylim'):
+            for key in ('considere_min_true_strain', 'considere_max_true_strain', 'considere_overview_ylim', 'considere_overview_x_min_auto'):
                 key_state.pop(key, None)
         if family not in CONSIDERE_FAMILIES or state.get('considere_region') == 'full':
             for key in (*NECKING_DEFAULTS, 'considere_necking_ylim'):
@@ -955,6 +956,7 @@ class PreviewSession:
                         color_map=colors, name_overrides=common['name_overrides'], group_order=order,
                         specimen_group=specimen_group, display_min=state.get('considere_min_true_strain', 0.0),
                         display_max=state.get('considere_max_true_strain', 0.0),
+                        overview_min_auto=state.get('considere_overview_x_min_auto'),
                         overview_ylim=state.get('considere_overview_ylim'), necking_ylim=state.get('considere_necking_ylim'),
                         necking_window=None if state.get('considere_necking_auto', True) else tuple(
                             state.get(k, NECKING_DEFAULTS[k]) for k in ('considere_necking_min', 'considere_necking_max')),
@@ -1269,7 +1271,6 @@ class TensileWorkbench:
             ("wh_points", "WH grid points", 100, 4000, 100, True),
             ("modulus_gpa", "WH modulus (GPa)", 20, 250, 1, False),
             ("min_plastic_strain", "Minimum plastic strain (%) (for calculation)", 0, 2, .01, False),
-            ("considere_min_true_strain", "Minimum total true strain (%)", 0, 10, .05, False),
             ("despike_window", "Hampel window (pp)", .01, 3, .01, False),
             ("despike_sigma", "Hampel robust SD cutoff", 1, 10, .25, False),
             ("median_window", "Median window (pp)", .01, 3, .01, False),
@@ -1279,29 +1280,38 @@ class TensileWorkbench:
         )
         overview_max = self.controls['considere_max_true_strain'] = w.BoundedFloatText(
             value=10, min=0.000001, max=1000, step=.1, continuous_update=False, disabled=True,
-            description='Maximum total true strain (%)', style={'description_width': 'initial'},
-            layout=w.Layout(width='min(100%, 480px)'))
-        self.considere_overview_x_auto = w.Checkbox(description='Automatic', value=True, indent=False)
-        def sync_overview_max(change):
-            overview_max.disabled = change['new']
-            self._changed(change)
-        self.considere_overview_x_auto.observe(sync_overview_max, names='value')
+            description='Max:', style={'description_width': 'initial'})
+        overview_min = self.controls['considere_min_true_strain'] = w.BoundedFloatText(
+            value=1, min=0, max=1000, step=.1, continuous_update=False, disabled=True,
+            description='Min:', style={'description_width': 'initial'})
+        min_auto = self.considere_overview_x_min_auto = w.Checkbox(
+            description='Auto min', value=True, indent=False)
+        max_auto = self.considere_overview_x_auto = w.Checkbox(
+            description='Auto max', value=True, indent=False)
         self._considere_axis_readouts = {}
+        def sync_overview_bound(change, field):
+            field.disabled = change['new']
+            self._changed(change)
+        for auto, field in ((min_auto, overview_min), (max_auto, overview_max)):
+            auto.observe(lambda change, field=field: sync_overview_bound(change, field), names='value')
+        switches = w.Box([min_auto, max_auto])
+        switches.add_class('tw-considere-axis-fields')
         self.considere_overview_x_options = w.VBox([
-            w.HTML('<b>Overview X-axis (%)</b>'), self.considere_overview_x_auto,
-            self._considere_axis_fields('overview_x', self.considere_overview_x_auto, [overview_max])])
+            w.HTML('<b>X-axis · true strain (%)</b>'), switches,
+            self._considere_axis_fields('overview_x', [min_auto, max_auto], [overview_min, overview_max])])
         neck_auto = self.controls['considere_necking_auto'] = w.Checkbox(
             description='Automatic necking window', value=True, indent=False)
         neck_controls = []
-        for key, label in [('considere_necking_min', 'From true strain (%)'), ('considere_necking_max', 'To true strain (%)')]:
+        for key, label in [('considere_necking_min', 'Min:'), ('considere_necking_max', 'Max:')]:
             control = self.controls[key] = w.FloatText(description=label, value=NECKING_DEFAULTS[key], disabled=True,
-                style={'description_width': 'initial'}, layout=w.Layout(width='auto', min_width='225px', max_width='100%'))
+                style={'description_width': 'initial'})
             neck_controls.append(control)
         def sync_necking_controls(change):
             for control in neck_controls:
                 control.disabled = change['new']
         neck_auto.observe(sync_necking_controls, names='value')
-        self.considere_necking_options = w.VBox([neck_auto, self._considere_axis_fields('necking_x', neck_auto, neck_controls)])
+        self.considere_necking_options = w.VBox([w.HTML('<b>X-axis · true strain (%)</b>'), neck_auto,
+            self._considere_axis_fields('necking_x', neck_auto, neck_controls)])
         layouts = self.controls['considere_layouts'] = w.SelectMultiple(options=CONSIDERE_LAYOUTS, value=('full',))
         layout_boxes = {key: w.Checkbox(description=label, value=key in layouts.value,
                                         indent=False, layout=w.Layout(width='auto'))
@@ -1343,8 +1353,8 @@ class TensileWorkbench:
         self.controls["poly_order"] = w.Dropdown(options=[1,2,3,4,5], description="Order:")
         for key, title in (("tensile_xlim", "Tensile strain (%)"), ("tensile_ylim", "Tensile stress (MPa)"),
                            ("wh_xlim", "WH plastic strain (%)"), ("wh_ylim", "WH rate (MPa)"),
-                           ("considere_overview_ylim", "Overview Y-axis (MPa)"),
-                           ("considere_necking_ylim", "Necking Y-axis (MPa)"),
+                           ("considere_overview_ylim", "Y-axis · MPa"),
+                           ("considere_necking_ylim", "Y-axis · MPa"),
                            ("ys_vs_el_xlim", "Elongation at failure (%)"), ("ys_vs_el_ylim", "0.2% YS (MPa)"),
                            ("uts_vs_el_xlim", "Elongation at failure (%)"), ("uts_vs_el_ylim", "UTS (MPa)"),
                            ('properties_by_group_xlim', 'X-axis · numeric variables only'),
@@ -1496,14 +1506,17 @@ class TensileWorkbench:
             axes = w.Accordion(children=[w.VBox([self.axes[key][3] for key in axis_keys])], selected_index=None)
             axes.set_title(0, 'Axes · this plot' if property_plot or family == GROUP_FAMILY else "Axes · linked across " + ("WH plots" if wh else "tensile plots"))
             if family in CONSIDERE_FAMILIES:
-                limits = axis_limits_dropdown(w, [
-                    self.considere_overview_x_options, self.axes['considere_overview_ylim'][3],
-                    w.HTML('<b>Necking region</b> · These limits apply to the small plot and inset.'),
-                    self.considere_necking_options, self.axes['considere_necking_ylim'][3],
-                ])
+                overview = w.VBox([w.HTML('<h4>Overview</h4>'), self.considere_overview_x_options,
+                                   self.axes['considere_overview_ylim'][3]])
+                necking = w.VBox([w.HTML('<h4>Necking region</h4>'), self.considere_necking_options,
+                                  self.axes['considere_necking_ylim'][3]])
+                for column in (overview, necking):
+                    column.add_class('tw-considere-axis-column')
+                limits = w.Box([overview, necking])
+                limits.add_class('tw-considere-axis-grid')
                 basis = 'each selected group’s eligible specimens' if family == CONSIDERE_SPECIMEN else 'the included group averages'
-                local += [w.HTML(f'Plots {basis}. A total true-strain minimum of 0 shows the full overview.'),
-                          self.considere_layout_options, limits]
+                local += [w.HTML(f'Plots {basis}.'),
+                          self.considere_layout_options]
             else:
                 local.append(axes)
             if family == GROUP_FAMILY:
@@ -1545,8 +1558,6 @@ class TensileWorkbench:
                 local.append(tail)
             if wh:
                 local += [self.controls[k] for k in ("wh_points", "modulus_gpa", "respect_modulus_overrides", "min_plastic_strain")]
-                if family in CONSIDERE_FAMILIES:
-                    local.append(self.controls['considere_min_true_strain'])
                 filters = w.Accordion(children=[w.VBox([
                     w.HTML("Filter windows are full widths in plastic-strain percentage points. WH settings are shared across the work-hardening plots and Considère criterion."),
                     *[self.controls[k] for k in ("despike", "despike_window", "despike_sigma", "median", "median_window", "smooth", "smooth_window", "poly_order")]
@@ -1557,6 +1568,13 @@ class TensileWorkbench:
                 local += [filters, modulus]
             if family == "representative":
                 local += [self.override_group, self.override_rep, self.override_button]
+            if family in CONSIDERE_FAMILIES:
+                settings = w.Tab(children=[w.VBox(local), limits], selected_index=0)
+                settings.set_title(0, 'General')
+                settings.set_title(1, 'Axis limits')
+                settings.add_class('tw-considere-settings-tabs')
+                self.plot_settings[family] = settings
+                continue
             settings = w.Accordion(children=[w.VBox(local)], selected_index=None)
             settings.set_title(0, "Settings")
             self.plot_settings[family] = settings
@@ -1751,6 +1769,10 @@ class TensileWorkbench:
     def state(self):
         state = {key: control.value for key, control in self.controls.items()}
         state['considere_manual_max_true_strain'] = state['considere_max_true_strain']
+        state['considere_manual_min_true_strain'] = state['considere_min_true_strain']
+        state['considere_overview_x_min_auto'] = self.considere_overview_x_min_auto.value
+        if self.considere_overview_x_min_auto.value:
+            state['considere_min_true_strain'] = 0.0
         if self.considere_overview_x_auto.value:
             state['considere_max_true_strain'] = 0.0
         state["groups"] = list(state["groups"])
@@ -1919,10 +1941,14 @@ class TensileWorkbench:
             self._refresh_group_choices(state['groups'])
             self._variable_options(state.get('properties_by_group_x_variable', ''))
             self.considere_overview_x_auto.value = not state.get('considere_max_true_strain', 0)
+            self.considere_overview_x_min_auto.value = state.get(
+                'considere_overview_x_min_auto', not state.get('considere_min_true_strain', 0))
             for key, control in self.controls.items():
                 value = state.get(key, {"color_palette": DEFAULT_PALETTE, "export_tables": False, "live_update": False, "plot_width": 640, "renderer": "static", "considere_min_true_strain": 0.0, "considere_max_true_strain": 0.0, **NECKING_DEFAULTS, **PROPERTY_DEFAULTS, **GROUP_DEFAULTS}.get(key, control.value))
                 if key == "groups":
                     value = tuple(self.session.visible_groups(value))
+                if key == 'considere_min_true_strain' and self.considere_overview_x_min_auto.value:
+                    value = state.get('considere_manual_min_true_strain', 1.0)
                 if key == 'considere_max_true_strain':
                     value = value or state.get('considere_manual_max_true_strain') or 10.0
                 if key == 'considere_layouts':
@@ -2965,16 +2991,20 @@ class TensileWorkbench:
 
     def _considere_axis_fields(self, key, auto, manual):
         w = self.w
+        for field in manual:
+            field.style.description_width = 'initial'
         readouts = [w.Text(description=field.description, disabled=True, value='—',
-                           style={'description_width': field.style.description_width},
-                           layout=w.Layout(**field.layout.get_state(drop_defaults=True)))
-                    for field in manual]
+                           style={'description_width': 'initial'}) for field in manual]
         self._considere_axis_readouts[key] = readouts
-        row = self._row(manual)
-        def toggle(change):
-            row.children = tuple(readouts if change['new'] else manual)
-        auto.observe(toggle, names='value')
-        toggle({'new': auto.value})
+        row = w.Box(manual)
+        row.add_class('tw-considere-axis-fields')
+        switches = list(auto) if isinstance(auto, (tuple, list)) else [auto] * len(manual)
+        def toggle(change=None):
+            row.children = tuple(readout if switch.value else field
+                                 for switch, readout, field in zip(switches, readouts, manual))
+        for switch in dict.fromkeys(switches):
+            switch.observe(toggle, names='value')
+        toggle()
         return row
 
     def _refresh_considere_axis_readouts(self, family):
@@ -2988,12 +3018,13 @@ class TensileWorkbench:
             fig = result['figure']
             data = fig._considere_data
             (xlo, xhi), y_base = fig._considere_auto_base
-            overview_min = self.controls['considere_min_true_strain'].value
+            overview_min = (xlo if self.considere_overview_x_min_auto.value else
+                            self.controls['considere_min_true_strain'].value)
             overview_max = (xhi if self.considere_overview_x_auto.value else
                             self.controls['considere_max_true_strain'].value)
-            values['overview_x'].append((xhi,))
-            if overview_min > 0 or not self.considere_overview_x_auto.value:
-                window = (overview_min or xlo, overview_max)
+            values['overview_x'].append((xlo, xhi))
+            if not (self.considere_overview_x_min_auto.value and self.considere_overview_x_auto.value):
+                window = (overview_min, overview_max)
                 y_overview = window_y_limits(data, window) if window[0] < window[1] else None
             else:
                 y_overview = y_base

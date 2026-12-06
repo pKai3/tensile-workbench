@@ -17,32 +17,7 @@ class PopupEvents(anywidget.AnyWidget):
         overlay()?.querySelector('.tw-media-dialog')?.contains(target) &&
         !target.closest?.('img,.js-plotly-plot,button,.widget-dropdown,select,input,option,label');
       const down=event=>{backdropPress=event.target===overlay();blankPress=!!outsideMedia(event.target);};
-      let axisMenu, axisTrigger;
-      const axisOpen=()=>axisMenu?.matches(':popover-open');
-      const placeAxisMenu=()=>{
-        if(!axisOpen())return;
-        const button=axisTrigger.getBoundingClientRect(), gutter=12, gap=6;
-        const below=innerHeight-button.bottom-gutter-gap, above=button.top-gutter-gap;
-        const opensUp=below<Math.min(axisMenu.scrollHeight,380) && above>below;
-        axisMenu.style.maxHeight=Math.max(0,opensUp ? above : below)+'px';
-        axisMenu.style.left=Math.min(Math.max(gutter,button.left),innerWidth-axisMenu.offsetWidth-gutter)+'px';
-        axisMenu.style.top=(opensUp ? button.top-gap-axisMenu.offsetHeight : button.bottom+gap)+'px';
-      };
-      const hideAxisMenu=()=>{if(axisOpen())axisMenu.hidePopover();};
-      const click=event=>{
-        const trigger=event.target.closest?.('.tw-axis-popover-trigger');
-        if(trigger && overlay()?.contains(trigger)){
-          const panel=trigger.closest('.tw-axis-popover-host').querySelector('.tw-axis-popover');
-          if(axisOpen() && axisMenu===panel){hideAxisMenu();return;}
-          hideAxisMenu();
-          axisMenu=panel;axisTrigger=trigger;
-          panel.setAttribute('popover','auto');
-          panel.ontoggle=()=>trigger.setAttribute('aria-expanded',String(panel.matches(':popover-open')));
-          panel.showPopover({source:trigger});
-          placeAxisMenu();
-          return;
-        }
-        if((backdropPress && event.target===overlay()) ||
+      const click=event=>{if((backdropPress && event.target===overlay()) ||
         (blankPress && outsideMedia(event.target)))close();backdropPress=blankPress=false;};
       const unlock=()=>{for(const [node,property,value,priority] of locked){
         if(value)node.style.setProperty(property,value,priority);else node.style.removeProperty(property);
@@ -54,12 +29,7 @@ class PopupEvents(anywidget.AnyWidget):
       const dismiss=event=>{event.preventDefault();close();};
       const key=event=>{
         if(!isOpen())return;
-        if(event.key==='Escape'){
-          event.preventDefault();event.stopPropagation();
-          if(axisOpen()){hideAxisMenu();axisTrigger.focus({preventScroll:true});}
-          else close();
-          return;
-        }
+        if(event.key==='Escape'){event.preventDefault();event.stopPropagation();close();return;}
         if(event.key!=='Tab')return;
         const items=[...overlay().querySelectorAll('button,input,select,textarea,[tabindex="0"],summary')]
           .filter(node=>!node.disabled && node.getClientRects().length);
@@ -95,18 +65,14 @@ class PopupEvents(anywidget.AnyWidget):
             }
             shell.showModal();panel.querySelector('button')?.focus({preventScroll:true});
           }}
-        else if(wasOpen){hideAxisMenu();shell.close();unlock();previousFocus?.focus({preventScroll:true});}
+        else if(wasOpen){shell.close();unlock();previousFocus?.focus({preventScroll:true});}
         wasOpen=open;
       };
       const observer=new MutationObserver(sync);
       observer.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['style']});
       document.addEventListener('pointerdown',down,true);document.addEventListener('click',click);document.addEventListener('keydown',key);
-      window.addEventListener('resize',placeAxisMenu);
-      document.addEventListener('scroll',placeAxisMenu,true);
       sync();
-      return ()=>{observer.disconnect();hideAxisMenu();unlock();
-        window.removeEventListener('resize',placeAxisMenu);
-        document.removeEventListener('scroll',placeAxisMenu,true);
+      return ()=>{observer.disconnect();unlock();
         if(shell){shell.close();shell.removeEventListener('cancel',dismiss);if(home?.isConnected)home.append(...shell.children);shell.remove();}
         document.removeEventListener('pointerdown',down,true);document.removeEventListener('click',click);document.removeEventListener('keydown',key);};
     }};
@@ -145,14 +111,3 @@ class SettingsPopup:
         self.body.children = ()
         if self.on_close:
             self.on_close()
-
-
-def axis_limits_dropdown(w, controls):
-    trigger = w.Button(description='Axis limits', icon='caret-down',
-                       layout=w.Layout(width='auto', align_self='flex-start'))
-    trigger.add_class('tw-axis-popover-trigger')
-    menu = w.VBox(controls)
-    menu.add_class('tw-axis-popover')
-    host = w.VBox([trigger, menu])
-    host.add_class('tw-axis-popover-host')
-    return host

@@ -145,12 +145,11 @@ pre-UTS response, the necking region on its own, and full range with that
 region enlarged in a framed inset. The window follows the measured UTS
 points by default. In **Axis limits**, untick **Automatic necking window**
 to set both bounds.
-**Axis limits** opens a dropdown with independent automatic/manual controls
-for the overview X maximum, overview Y limits and necking window and Y limits.
-These settings do not change the calculations. In either Considère card’s **Settings**, set
-**Minimum total true strain (%)** to crop the overview x-axis independently
-of the plastic-strain calculation cutoff. Zero shows the full range. The
-necking window, metrics and curve data are unchanged. For each selected group,
+The **Axis limits** tab puts Overview and Necking region side by side. Each section
+has X and Y Min/Max fields. The overview X minimum and maximum can be set
+independently. Axis limits crop the display only; the minimum plastic strain in
+General still controls the hardening calculation.
+For each selected group,
 solid is true stress, dashed is hardening per unit total true strain, and
 the triangle is the UTS landmark. The plot uses
 the same pre-peak population, elastic modulus, group modulus overrides and

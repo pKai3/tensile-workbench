@@ -369,13 +369,19 @@ html[data-tw-theme="dark"] :is(.tw-webapp,.tw-workbench,.tw-launcher) .tw-summar
   background-color:#2b465b!important;border-color:var(--tw-control-border,#39495c);
 }
 
-/* Axis limits floats above the settings instead of resizing its scroll area. */
-.tw-axis-popover:not(:popover-open) {display:none!important;}
-.tw-axis-popover:popover-open {
-  position:fixed;inset:auto;margin:0;box-sizing:border-box;
-  width:min(510px,calc(100vw - 24px));min-width:0;padding:12px;
-  overflow:auto;overscroll-behavior:contain;
-  background:var(--tw-panel-bg,#fff);color:var(--tw-text,#203650);
-  border:1px solid var(--tw-border,#dce3e9);border-radius:8px;
-  box-shadow:0 6px 24px #0005;
+/* One settings surface; narrow windows stack the two axis sections. */
+.tw-considere-settings-tabs {flex:0 0 auto;}
+.tw-considere-axis-grid {
+  display:grid!important;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));
+  align-items:start;gap:14px;padding:12px 4px;
 }
+.tw-considere-axis-column {
+  min-width:0;padding:12px;border:1px solid var(--tw-border,#dce3e9);
+  border-radius:8px;gap:10px;
+}
+.tw-considere-axis-column h4 {margin:0;}
+.tw-considere-axis-fields {
+  display:grid!important;grid-template-columns:repeat(auto-fit,minmax(92px, 110px));gap:8px;
+}
+.tw-considere-axis-fields > :is(.widget-inline-hbox,.widget-checkbox) {width:100%;min-width:0;}
+.tw-considere-axis-fields > .widget-inline-hbox > input {min-width:0;}
