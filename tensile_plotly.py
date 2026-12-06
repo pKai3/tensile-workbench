@@ -255,7 +255,8 @@ def wrapped(text, width=75):
 def resize_chart(chart, width, *, focused=False, viewport_height=None):
     """Reserve actual pixel space for the axes and every wrapped legend row."""
     width = max(200, int(width))
-    left, right, top = 85, (85 if 'yaxis2' in chart.layout else 25), 20
+    right_axis = 'yaxis2' in chart.layout and chart.layout.yaxis2.overlaying == 'y'
+    left, right, top = 85, (85 if right_axis else 25), 20
     plot_height = 500 if focused else max(260, int(width * 2 / 3) - 85)
     legend_columns = 2 if width - left - right >= 240 else 1
     label_columns = max(4, int(((width - left - right) / legend_columns - 55) / 6.5))
@@ -411,22 +412,24 @@ def _add_considere_inset(chart, inset, width):
     x, y, w, h = CONSIDERE_INSET
     xl, xh = inset.get_xlim()
     yl, yh = inset.get_ylim()
-    # Cover the full outer frame, including the tick gutters. The mask belongs
-    # to the parent plot so it can sit between the overview and detail traces.
-    chart.add_trace(go.Scatter(x=[], y=[], mode='none', fill='toself', fillcolor='#ffffff',
-        showlegend=False, hoverinfo='skip', zorder=1, meta={'inset_background': True}))
+    # Draw the inset on its own subplot, in the normal axes layer. A
+    # raised trace on the overview can cover both subplots' tick labels.
+    chart.add_trace(go.Scatter(x=[xl, xh, xh, xl, xl], y=[yl, yl, yh, yh, yl],
+        xaxis='x2', yaxis='y2', mode='none', fill='toself', fillcolor='#ffffff',
+        showlegend=False, hoverinfo='skip', meta={'inset_background': True}))
     for trace in secondary.data:
-        trace.update(xaxis='x2', yaxis='y2', showlegend=False, zorder=2)
+        trace.update(xaxis='x2', yaxis='y2', showlegend=False)
         chart.add_trace(trace)
     xticks = [float(t) for t in inset.get_xticks() if xl <= t <= xh]
     yticks = [float(t) for t in inset.get_yticks() if yl <= t <= yh]
     axis = dict(showline=True, mirror=True, zeroline=False, fixedrange=True, showgrid=False,
+                layer='above traces',
                 ticks='outside', ticklen=3, tickfont={'size': 9})
     chart.update_layout(
         xaxis2={**axis, 'anchor': 'y2', 'domain': [x, x+w], 'range': [xl, xh], 'tickvals': xticks},
         yaxis2={**axis, 'anchor': 'x2', 'domain': [y, y+h], 'range': [yl, yh], 'tickvals': yticks})
     # A translucent grid above the opaque inset background remains visible.
-    grid = dict(color='#8190a0', width=1, dash='dash')
+    grid = dict(color='#8190a0', width=1, dash='solid')
     for direction in ('xaxis', 'yaxis'):
         chart.layout[direction].update(showgrid=True, gridcolor='rgba(129,144,160,.35)', griddash=grid['dash'])
     segments = [f'M {t},{yl} L {t},{yh}' for t in xticks if xl < t < xh]
@@ -435,6 +438,8 @@ def _add_considere_inset(chart, inset, width):
         chart.add_shape(type='path', path=' '.join(segments), xref='x2', yref='y2',
                         name='Inset grid', opacity=.35, line=grid)
     fx, fy, fw, fh = INSET_FRAME
+    chart.add_shape(type='rect', name='Inset surround', xref='paper', yref='paper', layer='between',
+                    x0=fx, x1=fx+fw, y0=fy, y1=fy+fh, fillcolor='#ffffff', line={'width': 0})
     chart.add_shape(type='rect', name='Inset frame', xref='paper', yref='paper',
                     x0=fx, x1=fx+fw, y0=fy, y1=fy+fh, line={'color': DETAIL_INK, 'width': 1.25})
     basic = {'xref': 'x', 'yref': 'y', 'x0': 0, 'x1': 0, 'y0': 0, 'y1': 0}
@@ -450,11 +455,9 @@ def _position_detail_callout(chart, view_x, view_y):
     layout = chart.layout
     height = view_y[1] - view_y[0]
     width = view_x[1] - view_x[0]
-    fx, fy, fw, fh = INSET_FRAME
+    fx, fy, fw, _ = INSET_FRAME
     a, b = view_x[0] + fx * width, view_x[0] + (fx+fw) * width
-    c, d = view_y[0] + fy * height, view_y[0] + (fy+fh) * height
-    mask = next(trace for trace in chart.data if isinstance(trace.meta, dict) and trace.meta.get('inset_background'))
-    mask.update(x=[a, b, b, a, a], y=[c, c, d, d, c])
+    c = view_y[0] + fy * height
     box, *leaders = [shape for shape in layout.shapes if (shape.name or '').startswith('Callout ')]
     bounds = detail_bounds(layout.xaxis2.range, layout.yaxis2.range, view_x, view_y)
     box.visible = bounds is not None

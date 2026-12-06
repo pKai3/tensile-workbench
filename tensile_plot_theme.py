@@ -113,7 +113,10 @@ def apply_plot_theme(figure, theme):
                     _ink(trace, 'fillcolor', dark)
         for shape in layout.shapes:
             _ink(shape.line, 'color', dark, default=DARK_TEXT)
-            _ink(shape, 'fillcolor', dark)
+            if shape.name == 'Inset surround':
+                _surface(shape, 'fillcolor', DARK_BACKGROUND, dark)
+            else:
+                _ink(shape, 'fillcolor', dark)
         for annotation in layout.annotations:
             _ink(annotation.font, 'color', dark, default=DARK_TEXT)
             _ink(annotation, 'arrowcolor', dark, default=DARK_TEXT)

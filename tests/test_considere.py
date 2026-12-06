@@ -92,6 +92,14 @@ class ConsidereIntegration(unittest.TestCase):
                                               full['figure']._considere_data[group][column])
             app.controls['considere_layouts'].value = ('necking',)
             app.update(save=False)
+            automatic, = app._results
+            left, right = automatic['figure'].axes[0].get_xlim()
+            self.assertLess(left, automatic['figure']._considere_rows[0]['uts_strain'])
+            self.assertGreater(right, automatic['figure']._considere_rows[0]['uts_strain'])
+            self.assertNotEqual((left, right), (4, 8))
+            app.controls['considere_necking_auto'].value = False
+            self.assertFalse(app.controls['considere_necking_min'].disabled)
+            app.update(save=False)
             zoom, = app._results
             self.assertEqual(zoom['figure'].axes[0].get_xlim(), (4, 8))
             self.assertEqual(zoom['figure']._considere_rows, full['figure']._considere_rows)
@@ -121,6 +129,13 @@ class ConsidereIntegration(unittest.TestCase):
                 self.assertAlmostEqual(leader.x1, xlow + frame_x * (xhigh-xlow))
                 self.assertAlmostEqual(leader.y1, ylow + frame.y0 * (yhigh-ylow))
             self.assertFalse(inset_chart.layout.annotations)
+            self.assertEqual(inset_chart.layout.xaxis2.layer, 'above traces')
+            self.assertEqual(inset_chart.layout.margin.r, 25)
+            self.assertTrue(all(trace.zorder in (None, 0) for trace in inset_chart.data))
+            settings = app.plot_settings[FAMILY].children[0].children
+            plastic = settings.index(app.controls['min_plastic_strain'])
+            self.assertIn('(for calculation)', settings[plastic].description)
+            self.assertIs(settings[plastic+1], app.controls['considere_min_true_strain'])
             static_inset = combined['figure']._considere_inset
             self.assertFalse(static_inset.get_title(loc='left'))
             self.assertTrue(all(line.get_visible() for line in static_inset.get_xgridlines()))
@@ -155,6 +170,7 @@ class ConsidereIntegration(unittest.TestCase):
             reopened = TensileWorkbench(root)
             self.assertEqual(reopened.controls['considere_layouts'].value, ('inset',))
             self.assertEqual(reopened.controls['considere_min_true_strain'].value, 1)
+            self.assertFalse(reopened.controls['considere_necking_auto'].value)
 
             app.considere_layout_boxes['full'].value = True
             app.update(save=False)
@@ -175,6 +191,19 @@ class ConsidereIntegration(unittest.TestCase):
             revised = app.session.render(full['state'])['export_models'][group]['landmark']
             self.assertEqual(revised['shape_n'], 2)
             self.assertEqual(revised['property_counts']['UTS (MPa)'], 3)
+
+    def test_long_static_legend_labels_do_not_squeeze_the_plot(self):
+        from tensile_considere import render_considere
+        landmark = ConsidereNumerics.landmark()
+        models = {str(i): {'landmark': landmark,
+                           'label': f'Group {i}: Long heat-treatment label with temperatures and duration (500 °C, 2 h, AC)'}
+                  for i in range(4)}
+        fig = render_considere(tensile_core, models, title='Considère', region='inset',
+            color_map={group: 'tab:blue' for group in models}, youngs_modulus_mpa=115000,
+            min_plastic_strain_percent=.2, num_points=100, wh_filter_settings={})
+        self.addCleanup(tensile_core.plt.close, fig)
+        self.assertGreater(fig.axes[0].get_position().width, .8)
+        self.assertTrue(all('\n' in label.get_text() for label in fig.axes[0].get_legend().get_texts()))
 
     def test_specimen_plots_are_per_group_and_keep_distinct_measured_peaks(self):
         with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):

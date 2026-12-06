@@ -141,11 +141,12 @@ Research exclusions use file paths relative to the data folder, not absolute mac
 
 **Considère criterion:** select this card under **Work hardening**, then
 **Update plots**. Under **Plot layouts**, choose any combination: full
-pre-UTS response, 4–8% total true strain on its own, and full range with that
-region enlarged in a framed inset. In either Considère card’s **Settings**, set
+pre-UTS response, the necking region on its own, and full range with that
+region enlarged in a framed inset. The window follows the measured UTS
+points by default; untick **Automatic necking window** to set both bounds. In either Considère card’s **Settings**, set
 **Minimum total true strain (%)** to crop the overview x-axis independently
 of the plastic-strain calculation cutoff. Zero shows the full range. The
-4–8% view, metrics and curve data are unchanged. For each selected group,
+necking window, metrics and curve data are unchanged. For each selected group,
 solid is true stress, dashed is hardening per unit total true strain, and
 the triangle is the UTS landmark. The plot uses
 the same pre-peak population, elastic modulus, group modulus overrides and

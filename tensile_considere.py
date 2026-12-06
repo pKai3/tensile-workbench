@@ -1,5 +1,6 @@
 """Considère diagnostic of the measured pre-peak landmark mean."""
 from html import escape
+from textwrap import fill
 
 import numpy as np
 
@@ -10,7 +11,9 @@ SPECIMEN_FAMILY = 'work_hardening_considere_specimen'
 FAMILIES = (FAMILY, SPECIMEN_FAMILY)
 LAYOUTS = (('Full range', 'full'), ('Necking region only', 'necking'), ('Full range with necking inset', 'inset'))
 LAYOUT_LABELS = {key: label for label, key in LAYOUTS}
-NECKING_WINDOW = (4, 8)
+NECKING_DEFAULTS = {
+    'considere_necking_auto': True, 'considere_necking_min': 4.0, 'considere_necking_max': 8.0,
+}
 INSET = (.52, .49, .45, .43)
 DETAIL_INK = '#566473'
 # The outer perimeter encloses the tick labels, not just the data axes.
@@ -150,6 +153,17 @@ def plot_response(ax, group, label, result, color):
         artist._tensile_hover_label = f'{label} · {quantity}'
 
 
+def automatic_necking_window(data):
+    """Frame all measured UTS strains, with room for the approach to necking."""
+    peaks = [float(curve['uts_strain']) for curve in data.values()]
+    earliest, latest = min(peaks), max(peaks)
+    centre = float(np.median(peaks))
+    data_start = min(float(curve['strain'][0]) for curve in data.values())
+    before = max(.5, centre * .28)
+    after = max(.25, centre * .08)
+    return (max(data_start, earliest - before), latest + after)
+
+
 def fit_window(ax, data, window):
     left, right = window
     ax.set_xlim(left, right)
@@ -201,7 +215,7 @@ def draw_detail_callout(ax, inset):
 
 
 def render_considere(engine, models, *, title, region, color_map, name_overrides=None, group_order=(),
-                     specimen_group=None, display_min=0.0,
+                     specimen_group=None, display_min=0.0, necking_window=None,
                      youngs_modulus_mpa, youngs_modulus_overrides=None, min_plastic_strain_percent,
                      num_points, wh_filter_settings):
     fig, ax = engine.plt.subplots(figsize=engine.PLOT_FIGSIZE)
@@ -227,7 +241,8 @@ def render_considere(engine, models, *, title, region, color_map, name_overrides
         engine.plt.close(fig)
         detail = '; '.join(f"{row.get('specimen', row['group'])}: {row['status']}" for row in rows)
         raise ValueError('No usable pre-UTS curves.' + (' ' + detail if detail else ''))
-    window = NECKING_WINDOW if region == 'necking' else None
+    detail_window = (necking_window if necking_window is not None else automatic_necking_window(data)) if region != 'full' else None
+    window = detail_window if region == 'necking' else None
     if window is None and display_min > 0:
         auto_right = ax.get_xlim()[1]
         window = (display_min, auto_right if auto_right > display_min else display_min + 1)
@@ -237,21 +252,21 @@ def render_considere(engine, models, *, title, region, color_map, name_overrides
         # Reserve space for the padded source box even when every specimen's
         # UTS is below the end of the 4–8% detail window.
         left, right = ax.get_xlim()
-        detail_end = NECKING_WINDOW[1]
-        margin = max(detail_end-left, detail_end-NECKING_WINDOW[0]) * .065
+        detail_start, detail_end = detail_window
+        margin = max(detail_end-left, detail_end-detail_start) * .065
         ax.set_xlim(left, max(right, detail_end + margin))
         inset = ax.inset_axes(INSET, zorder=6, facecolor='white')
         for group, result in data.items():
             label = models[group].get('label') or engine.get_display_name(group, name_overrides or {})
             plot_response(inset, group, label, result, color_map[group])
-        fit_window(inset, data, NECKING_WINDOW)
+        fit_window(inset, data, detail_window)
         inset.set(xlabel='Total true strain (%)', ylabel='Stress and hardening rate (MPa)')
         inset.xaxis.label.set_visible(False)
         inset.yaxis.label.set_visible(False)
         for spine in inset.spines.values():
             spine.set(color=DETAIL_INK, linewidth=.8)
         draw_detail_callout(ax, inset)
-        inset.set_xticks([4, 5, 6, 7, 8])
+        inset.locator_params(axis='x', nbins=5)
         inset.tick_params(labelsize=7, length=2)
         inset.locator_params(axis='y', nbins=4)
         inset.grid(True, linestyle='--', alpha=.4)
@@ -260,14 +275,18 @@ def render_considere(engine, models, *, title, region, color_map, name_overrides
     ax.set_title(title, pad=22)
     ax.text(0, 1.015, 'Solid: true stress   ·   Dashed: hardening   ·   ▲: measured UTS',
             transform=ax.transAxes, fontsize=9, va='bottom')
-    legend_layout = ({'loc': 'upper center', 'bbox_to_anchor': (.5, -.15),
-                      'ncol': min(3, len(data))} if region == 'inset' else
-                     {'ncol': 2 if specimen_group and len(data) > 8 else 1})
-    ax.legend(fontsize='small' if specimen_group else None, **legend_layout)
+    # Unwrapped group names in a multi-column legend can make tight_layout
+    # shrink the whole plotting area. Keep the same compact legend treatment
+    # for all Considère layouts; only the displayed legend labels are wrapped.
+    handles, labels = ax.get_legend_handles_labels()
+    ax.legend(handles, [fill(label, width=39) for label in labels],
+              loc='upper center', bbox_to_anchor=(.5, -.15),
+              ncol=min(2, len(labels)), fontsize='small')
     ax.grid(True, linestyle='--', alpha=.4)
     fig.tight_layout()
     fig._considere_rows, fig._considere_data = rows, data
     fig._considere_is_specimen = specimen_group is not None
+    fig._considere_window = detail_window
     return fig
 
 

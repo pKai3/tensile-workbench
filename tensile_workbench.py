@@ -16,7 +16,7 @@ from time import perf_counter
 from workbench_project import ProjectStore, ProjectConflict, validate_project
 from tensile_plot_view import DualPlotView, GroupCheckboxes
 from tensile_considere import (FAMILY as CONSIDERE, SPECIMEN_FAMILY as CONSIDERE_SPECIMEN,
-    FAMILIES as CONSIDERE_FAMILIES, LAYOUTS as CONSIDERE_LAYOUTS, LAYOUT_LABELS as CONSIDERE_LABELS, metric_columns as considere_columns, render_considere, selected_layouts, specimen_models, summary_html)
+    FAMILIES as CONSIDERE_FAMILIES, LAYOUTS as CONSIDERE_LAYOUTS, LAYOUT_LABELS as CONSIDERE_LABELS, NECKING_DEFAULTS, metric_columns as considere_columns, render_considere, selected_layouts, specimen_models, summary_html)
 from tensile_plot_picker import PlotPicker, review_selector_css, compact_button_css
 from tensile_popup import SettingsPopup
 from tensile_help import help_html, help_widget, control_row, notice_widget, HelpTooltips
@@ -389,7 +389,7 @@ class PreviewSession:
 
     def defaults(self, graph_index=0):
         result = deepcopy(self.project["graphs"][graph_index]["settings"])
-        for key, value in {**PROPERTY_DEFAULTS, **GROUP_DEFAULTS}.items():
+        for key, value in {**PROPERTY_DEFAULTS, **GROUP_DEFAULTS, **NECKING_DEFAULTS}.items():
             result.setdefault(key, deepcopy(value))
         result.setdefault("considere_min_true_strain", 0.0)
         result["considere_layouts"] = selected_layouts(result)
@@ -728,6 +728,10 @@ class PreviewSession:
                 raise ValueError(f"{key} must be finite and nonnegative.")
         if state["family"] in CONSIDERE_FAMILIES:
             selected_layouts(state)
+            if not state.get('considere_necking_auto', True):
+                low, high = (state.get(k, NECKING_DEFAULTS[k]) for k in ('considere_necking_min', 'considere_necking_max'))
+                if not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in (low, high)) or low >= high:
+                    raise ValueError('Necking window: the lower true-strain bound must be smaller than the upper bound.')
         display_min = state.get("considere_min_true_strain", 0.0)
         if isinstance(display_min, bool) or not isinstance(display_min, (int, float)) or not math.isfinite(display_min) or display_min < 0:
             raise ValueError("Minimum total true strain must be finite and nonnegative.")
@@ -753,6 +757,9 @@ class PreviewSession:
             key_state.pop(setting, None)  # Region already selects the actual figure.
         if family not in CONSIDERE_FAMILIES or state.get('considere_region') == 'necking':
             key_state.pop('considere_min_true_strain', None)
+        if family not in CONSIDERE_FAMILIES or state.get('considere_region') == 'full':
+            for key in NECKING_DEFAULTS:
+                key_state.pop(key, None)
         for key in PROPERTY_DEFAULTS:
             if family not in PROPERTY_FAMILIES or (key != 'property_error_bars' and not key.startswith(family + '_')):
                 key_state.pop(key, None)
@@ -938,6 +945,8 @@ class PreviewSession:
                     fig = render_considere(e, selected_models, title=title, region=region,
                         color_map=colors, name_overrides=common['name_overrides'], group_order=order,
                         specimen_group=specimen_group, display_min=state.get('considere_min_true_strain', 0.0),
+                        necking_window=None if state.get('considere_necking_auto', True) else tuple(
+                            state.get(k, NECKING_DEFAULTS[k]) for k in ('considere_necking_min', 'considere_necking_max')),
                         **{k: v for k, v in wh.items() if k != 'specimen_labels'})
                 else:
                     fig = self._compare_wh(models, curves, common, wh)
@@ -1248,7 +1257,7 @@ class TensileWorkbench:
             ("pointwise_points", "Pointwise tensile points", 100, 2000, 100, True),
             ("wh_points", "WH grid points", 100, 4000, 100, True),
             ("modulus_gpa", "WH modulus (GPa)", 20, 250, 1, False),
-            ("min_plastic_strain", "Minimum plastic strain (%)", 0, 2, .01, False),
+            ("min_plastic_strain", "Minimum plastic strain (%) (for calculation)", 0, 2, .01, False),
             ("considere_min_true_strain", "Minimum total true strain (%)", 0, 10, .05, False),
             ("despike_window", "Hampel window (pp)", .01, 3, .01, False),
             ("despike_sigma", "Hampel robust SD cutoff", 1, 10, .25, False),
@@ -1257,6 +1266,18 @@ class TensileWorkbench:
             ("tail_window", "Tail fit window (pp)", .1, 10, .1, False),
             ("tail_setback", "Tail setback (pp)", 0, 2, .01, False),
         )
+        neck_auto = self.controls['considere_necking_auto'] = w.Checkbox(
+            description='Automatic necking window', value=True, indent=False)
+        neck_controls = []
+        for key, label in [('considere_necking_min', 'From true strain (%)'), ('considere_necking_max', 'To true strain (%)')]:
+            control = self.controls[key] = w.FloatText(description=label, value=NECKING_DEFAULTS[key], disabled=True,
+                style={'description_width': 'initial'}, layout=w.Layout(width='auto', min_width='225px', max_width='100%'))
+            neck_controls.append(control)
+        def sync_necking_controls(change):
+            for control in neck_controls:
+                control.disabled = change['new']
+        neck_auto.observe(sync_necking_controls, names='value')
+        self.considere_necking_options = w.VBox([neck_auto, self._row(neck_controls)])
         layouts = self.controls['considere_layouts'] = w.SelectMultiple(options=CONSIDERE_LAYOUTS, value=('full',))
         layout_boxes = {key: w.Checkbox(description=label, value=key in layouts.value,
                                         indent=False, layout=w.Layout(width='auto'))
@@ -1448,9 +1469,9 @@ class TensileWorkbench:
             axes.set_title(0, 'Axes · this plot' if property_plot or family == GROUP_FAMILY else "Axes · linked across " + ("WH plots" if wh else "tensile plots"))
             if family in CONSIDERE_FAMILIES:
                 basis = 'each selected group’s eligible specimens' if family == CONSIDERE_SPECIMEN else 'the included group averages'
-                local += [w.HTML(f'Plots {basis}. The necking window is 4–8% total true strain. '
-                                 'The minimum below only changes the overview axis; 0 shows its full range.'),
-                          self.considere_layout_options, self.controls['considere_min_true_strain']]
+                local += [w.HTML(f'Plots {basis}. Automatic necking windows follow the measured UTS points. '
+                                 'A total true-strain minimum of 0 shows the full overview.'),
+                          self.considere_layout_options, self.considere_necking_options]
             else:
                 local.append(axes)
             if family == GROUP_FAMILY:
@@ -1492,6 +1513,8 @@ class TensileWorkbench:
                 local.append(tail)
             if wh:
                 local += [self.controls[k] for k in ("wh_points", "modulus_gpa", "respect_modulus_overrides", "min_plastic_strain")]
+                if family in CONSIDERE_FAMILIES:
+                    local.append(self.controls['considere_min_true_strain'])
                 filters = w.Accordion(children=[w.VBox([
                     w.HTML("Filter windows are full widths in plastic-strain percentage points. WH settings are shared across the work-hardening plots and Considère criterion."),
                     *[self.controls[k] for k in ("despike", "despike_window", "despike_sigma", "median", "median_window", "smooth", "smooth_window", "poly_order")]
@@ -1860,7 +1883,7 @@ class TensileWorkbench:
             self._refresh_group_choices(state['groups'])
             self._variable_options(state.get('properties_by_group_x_variable', ''))
             for key, control in self.controls.items():
-                value = state.get(key, {"color_palette": DEFAULT_PALETTE, "export_tables": False, "live_update": False, "plot_width": 640, "renderer": "static", "considere_min_true_strain": 0.0, **PROPERTY_DEFAULTS, **GROUP_DEFAULTS}.get(key, control.value))
+                value = state.get(key, {"color_palette": DEFAULT_PALETTE, "export_tables": False, "live_update": False, "plot_width": 640, "renderer": "static", "considere_min_true_strain": 0.0, **NECKING_DEFAULTS, **PROPERTY_DEFAULTS, **GROUP_DEFAULTS}.get(key, control.value))
                 if key == "groups":
                     value = tuple(self.session.visible_groups(value))
                 if key == 'considere_layouts':
