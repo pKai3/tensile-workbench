@@ -159,6 +159,14 @@ class ConsidereIntegration(unittest.TestCase):
             self.assertEqual(inset_chart.layout.margin.r, 25)
             self.assertTrue(all(trace.zorder in (None, 0) for trace in inset_chart.data))
             settings = app.plot_settings[FAMILY].children[0].children
+            limits = next(w for w in settings if hasattr(w, 'get_title') and w.get_title(0) == 'Axis limits')
+            controls = limits.children[0].children
+            necking_x = controls.index(app.considere_necking_options)
+            self.assertIs(controls[necking_x + 1], app.axes['considere_necking_ylim'][3])
+            self.assertNotIn(app.considere_necking_options, settings)
+            settings_before = app.state()
+            limits.selected_index = 0
+            self.assertEqual(app.state(), settings_before)
             plastic = settings.index(app.controls['min_plastic_strain'])
             self.assertIn('(for calculation)', settings[plastic].description)
             self.assertIs(settings[plastic+1], app.controls['considere_min_true_strain'])

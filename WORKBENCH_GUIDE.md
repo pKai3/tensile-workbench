@@ -143,7 +143,8 @@ Research exclusions use file paths relative to the data folder, not absolute mac
 **Update plots**. Under **Plot layouts**, choose any combination: full
 pre-UTS response, the necking region on its own, and full range with that
 region enlarged in a framed inset. The window follows the measured UTS
-points by default; untick **Automatic necking window** to set both bounds.
+points by default. In **Axis limits**, untick **Automatic necking window**
+to set both bounds.
 **Axis limits** sets the overview X maximum and independent overview and
 necking Y limits, without changing the calculations. In either Considère card’s **Settings**, set
 **Minimum total true strain (%)** to crop the overview x-axis independently

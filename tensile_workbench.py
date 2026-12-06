@@ -1485,15 +1485,15 @@ class TensileWorkbench:
             axes.set_title(0, 'Axes · this plot' if property_plot or family == GROUP_FAMILY else "Axes · linked across " + ("WH plots" if wh else "tensile plots"))
             if family in CONSIDERE_FAMILIES:
                 limits = w.Accordion(children=[w.VBox([
-                    w.HTML('An overview maximum of 0 is automatic. The necking Y-axis applies to both the small plot and inset.'),
-                    self.controls['considere_max_true_strain'],
-                    self.axes['considere_overview_ylim'][3], self.axes['considere_necking_ylim'][3],
+                    w.HTML('<b>Overview</b> · An X maximum of 0 is automatic.'),
+                    self.controls['considere_max_true_strain'], self.axes['considere_overview_ylim'][3],
+                    w.HTML('<b>Necking region</b> · These limits apply to the small plot and inset.'),
+                    self.considere_necking_options, self.axes['considere_necking_ylim'][3],
                 ])], selected_index=None)
                 limits.set_title(0, 'Axis limits')
                 basis = 'each selected group’s eligible specimens' if family == CONSIDERE_SPECIMEN else 'the included group averages'
-                local += [w.HTML(f'Plots {basis}. Automatic necking windows follow the measured UTS points. '
-                                 'A total true-strain minimum of 0 shows the full overview.'),
-                          self.considere_layout_options, self.considere_necking_options, limits]
+                local += [w.HTML(f'Plots {basis}. A total true-strain minimum of 0 shows the full overview.'),
+                          self.considere_layout_options, limits]
             else:
                 local.append(axes)
             if family == GROUP_FAMILY:
