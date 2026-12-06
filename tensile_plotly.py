@@ -447,7 +447,7 @@ def _add_considere_inset(chart, inset, width):
                     line={'color': DETAIL_INK, 'width': 1, 'dash': 'dash'})
     for side in ('left', 'right'):
         chart.add_shape(**basic, type='line', name=f'Callout leader {side}', layer='between',
-                        line={'color': DETAIL_INK, 'width': 1})
+                        line={'color': DETAIL_INK, 'width': 1, 'dash': 'dash'})
     _position_detail_callout(chart, chart.layout.xaxis.range, chart.layout.yaxis.range)
 
 

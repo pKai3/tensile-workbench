@@ -119,6 +119,7 @@ class ConsidereIntegration(unittest.TestCase):
             self.assertLess(box.x1, inset_chart.layout.xaxis.range[1])
             self.assertGreater(box.y1, inset_chart.layout.yaxis2.range[1])
             self.assertLess(box.y0, inset_chart.layout.yaxis2.range[0])
+            self.assertLess(frame.x1, .95)
             self.assertLess(frame.y0, inset_chart.layout.yaxis2.domain[0])
             self.assertLess(frame.x0, inset_chart.layout.xaxis2.domain[0])
             self.assertEqual(shapes['Inset grid'].line.dash, inset_chart.layout.xaxis.griddash)
@@ -126,6 +127,7 @@ class ConsidereIntegration(unittest.TestCase):
             ylow, yhigh = inset_chart.layout.yaxis.range
             for side, frame_x in [('left', frame.x0), ('right', frame.x1)]:
                 leader = shapes[f'Callout leader {side}']
+                self.assertEqual(leader.line.dash, 'dash')
                 self.assertAlmostEqual(leader.x1, xlow + frame_x * (xhigh-xlow))
                 self.assertAlmostEqual(leader.y1, ylow + frame.y0 * (yhigh-ylow))
             self.assertFalse(inset_chart.layout.annotations)
@@ -140,6 +142,17 @@ class ConsidereIntegration(unittest.TestCase):
             self.assertFalse(static_inset.get_title(loc='left'))
             self.assertTrue(all(line.get_visible() for line in static_inset.get_xgridlines()))
             self.assertEqual(len(combined['figure'].axes[0].patches), 4)
+            bounds = {'considere_max_true_strain': 7.25, 'considere_overview_ylim': [600, 4000],
+                      'considere_necking_ylim': [720, 1400]}
+            custom = app.session.render({**combined['state'], **bounds})['figure']
+            self.assertEqual(custom.axes[0].get_xlim(), (1, 7.25))
+            self.assertEqual(custom.axes[0].get_ylim(), (600, 4000))
+            self.assertEqual(custom._considere_inset.get_ylim(), (720, 1400))
+            self.assertEqual(tuple(figure_to_plotly(custom).layout.yaxis2.range), (720, 1400))
+            neck_only = app.session.render({**zoom['state'], **bounds})['figure']
+            self.assertEqual(neck_only.axes[0].get_ylim(), (720, 1400))
+            self.assertEqual(neck_only.axes[0].get_xlim(), (4, 8))
+            self.assertEqual(neck_only._considere_rows, full['figure']._considere_rows)
             from tensile_plotly import _track_detail_callout
             _track_detail_callout(inset_chart)
             inset_chart.layout.xaxis.range = (1, 3)

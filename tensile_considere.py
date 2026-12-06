@@ -14,7 +14,7 @@ LAYOUT_LABELS = {key: label for label, key in LAYOUTS}
 NECKING_DEFAULTS = {
     'considere_necking_auto': True, 'considere_necking_min': 4.0, 'considere_necking_max': 8.0,
 }
-INSET = (.52, .49, .45, .43)
+INSET = (.48, .49, .45, .43)
 DETAIL_INK = '#566473'
 # The outer perimeter encloses the tick labels, not just the data axes.
 INSET_FRAME = (INSET[0] - .075, INSET[1] - .065, INSET[2] + .09, INSET[3] + .085)
@@ -211,11 +211,12 @@ def draw_detail_callout(ax, inset):
                            linewidth=.8, linestyle=(0, (4, 3)), zorder=2.3))
     for x, frame_x in ((left, fx), (right, fx+fw)):
         ax.add_artist(ConnectionPatch((x, top), (frame_x, fy), 'data', 'axes fraction', axesA=ax, axesB=ax,
-                                      color=DETAIL_INK, linewidth=.65, zorder=1.8))
+                                      color=DETAIL_INK, linewidth=.65, linestyle=(0, (4, 3)), zorder=1.8))
 
 
 def render_considere(engine, models, *, title, region, color_map, name_overrides=None, group_order=(),
-                     specimen_group=None, display_min=0.0, necking_window=None,
+                     specimen_group=None, display_min=0.0, display_max=0.0, necking_window=None,
+                     overview_ylim=None, necking_ylim=None,
                      youngs_modulus_mpa, youngs_modulus_overrides=None, min_plastic_strain_percent,
                      num_points, wh_filter_settings):
     fig, ax = engine.plt.subplots(figsize=engine.PLOT_FIGSIZE)
@@ -243,23 +244,31 @@ def render_considere(engine, models, *, title, region, color_map, name_overrides
         raise ValueError('No usable pre-UTS curves.' + (' ' + detail if detail else ''))
     detail_window = (necking_window if necking_window is not None else automatic_necking_window(data)) if region != 'full' else None
     window = detail_window if region == 'necking' else None
-    if window is None and display_min > 0:
-        auto_right = ax.get_xlim()[1]
-        window = (display_min, auto_right if auto_right > display_min else display_min + 1)
+    if region != 'necking':
+        left, right = ax.get_xlim()
+        left = display_min if display_min > 0 else left
+        if display_max > 0:
+            right = display_max
+        elif region == 'inset':
+            # Room for the source box without overriding a manual X maximum.
+            detail_start, detail_end = detail_window
+            margin = max(detail_end-left, detail_end-detail_start) * .065
+            right = max(right, detail_end + margin)
+        if display_min > 0 or display_max > 0 or region == 'inset':
+            window = (left, right if right > left else left + 1)
     if window is not None:
         fit_window(ax, data, window)
+    y_limits = necking_ylim if region == 'necking' else overview_ylim
+    if y_limits is not None:
+        ax.set_ylim(y_limits)
     if region == 'inset':
-        # Reserve space for the padded source box even when every specimen's
-        # UTS is below the end of the 4–8% detail window.
-        left, right = ax.get_xlim()
-        detail_start, detail_end = detail_window
-        margin = max(detail_end-left, detail_end-detail_start) * .065
-        ax.set_xlim(left, max(right, detail_end + margin))
         inset = ax.inset_axes(INSET, zorder=6, facecolor='white')
         for group, result in data.items():
             label = models[group].get('label') or engine.get_display_name(group, name_overrides or {})
             plot_response(inset, group, label, result, color_map[group])
         fit_window(inset, data, detail_window)
+        if necking_ylim is not None:
+            inset.set_ylim(necking_ylim)
         inset.set(xlabel='Total true strain (%)', ylabel='Stress and hardening rate (MPa)')
         inset.xaxis.label.set_visible(False)
         inset.yaxis.label.set_visible(False)

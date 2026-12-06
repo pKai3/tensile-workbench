@@ -142,6 +142,7 @@ AXIS_DEFAULTS = {'tensile_xlim': [0, 30], 'tensile_ylim': [0, 1000],
                  'properties_by_group_xlim': [0, 100],
                  'properties_by_group_ylim': [0, 1000], 'properties_by_group_el_ylim': [0, 30],
                  'wh_xlim': [0, 7], 'wh_ylim': [0, 4500],
+                 'considere_overview_ylim': [0, 5000], 'considere_necking_ylim': [500, 2500],
                  **{family + suffix: limits for family in PROPERTY_FAMILIES
                     for suffix, limits in (('_xlim', [0, 30]), ('_ylim', [0, 1000]))}}
 
@@ -392,6 +393,7 @@ class PreviewSession:
         for key, value in {**PROPERTY_DEFAULTS, **GROUP_DEFAULTS, **NECKING_DEFAULTS}.items():
             result.setdefault(key, deepcopy(value))
         result.setdefault("considere_min_true_strain", 0.0)
+        result.setdefault("considere_max_true_strain", 0.0)
         result["considere_layouts"] = selected_layouts(result)
         result["graph_index"] = graph_index
         result["family"] = result["families"][0] if result["families"] else "landmark"
@@ -735,6 +737,11 @@ class PreviewSession:
         display_min = state.get("considere_min_true_strain", 0.0)
         if isinstance(display_min, bool) or not isinstance(display_min, (int, float)) or not math.isfinite(display_min) or display_min < 0:
             raise ValueError("Minimum total true strain must be finite and nonnegative.")
+        if state["family"] in CONSIDERE_FAMILIES:
+            display_max = state.get("considere_max_true_strain", 0.0)
+            if (isinstance(display_max, bool) or not isinstance(display_max, (int, float))
+                    or not math.isfinite(display_max) or (display_max != 0 and display_max <= display_min)):
+                raise ValueError("Maximum total true strain must exceed the minimum, or be 0 for automatic.")
         if state["poly_order"] not in (1, 2, 3, 4, 5):
             raise ValueError("Polynomial order must be 1–5.")
         for key in AXIS_DEFAULTS:
@@ -756,9 +763,10 @@ class PreviewSession:
         for setting in ("considere_layout", "considere_layouts"):
             key_state.pop(setting, None)  # Region already selects the actual figure.
         if family not in CONSIDERE_FAMILIES or state.get('considere_region') == 'necking':
-            key_state.pop('considere_min_true_strain', None)
+            for key in ('considere_min_true_strain', 'considere_max_true_strain', 'considere_overview_ylim'):
+                key_state.pop(key, None)
         if family not in CONSIDERE_FAMILIES or state.get('considere_region') == 'full':
-            for key in NECKING_DEFAULTS:
+            for key in (*NECKING_DEFAULTS, 'considere_necking_ylim'):
                 key_state.pop(key, None)
         for key in PROPERTY_DEFAULTS:
             if family not in PROPERTY_FAMILIES or (key != 'property_error_bars' and not key.startswith(family + '_')):
@@ -945,6 +953,8 @@ class PreviewSession:
                     fig = render_considere(e, selected_models, title=title, region=region,
                         color_map=colors, name_overrides=common['name_overrides'], group_order=order,
                         specimen_group=specimen_group, display_min=state.get('considere_min_true_strain', 0.0),
+                        display_max=state.get('considere_max_true_strain', 0.0),
+                        overview_ylim=state.get('considere_overview_ylim'), necking_ylim=state.get('considere_necking_ylim'),
                         necking_window=None if state.get('considere_necking_auto', True) else tuple(
                             state.get(k, NECKING_DEFAULTS[k]) for k in ('considere_necking_min', 'considere_necking_max')),
                         **{k: v for k, v in wh.items() if k != 'specimen_labels'})
@@ -1266,6 +1276,10 @@ class TensileWorkbench:
             ("tail_window", "Tail fit window (pp)", .1, 10, .1, False),
             ("tail_setback", "Tail setback (pp)", 0, 2, .01, False),
         )
+        self.controls['considere_max_true_strain'] = w.FloatText(value=0, continuous_update=False,
+            description='Maximum total true strain (%)', style={'description_width': 'initial'},
+            layout=w.Layout(width='min(100%, 480px)'))
+        self.controls['considere_max_true_strain'].tooltip = 'Overview axis only. Enter 0 for automatic.'
         neck_auto = self.controls['considere_necking_auto'] = w.Checkbox(
             description='Automatic necking window', value=True, indent=False)
         neck_controls = []
@@ -1319,6 +1333,8 @@ class TensileWorkbench:
         self.controls["poly_order"] = w.Dropdown(options=[1,2,3,4,5], description="Order:")
         for key, title in (("tensile_xlim", "Tensile strain (%)"), ("tensile_ylim", "Tensile stress (MPa)"),
                            ("wh_xlim", "WH plastic strain (%)"), ("wh_ylim", "WH rate (MPa)"),
+                           ("considere_overview_ylim", "Overview Y-axis (MPa)"),
+                           ("considere_necking_ylim", "Necking Y-axis (MPa)"),
                            ("ys_vs_el_xlim", "Elongation at failure (%)"), ("ys_vs_el_ylim", "0.2% YS (MPa)"),
                            ("uts_vs_el_xlim", "Elongation at failure (%)"), ("uts_vs_el_ylim", "UTS (MPa)"),
                            ('properties_by_group_xlim', 'X-axis · numeric variables only'),
@@ -1468,10 +1484,16 @@ class TensileWorkbench:
             axes = w.Accordion(children=[w.VBox([self.axes[key][3] for key in axis_keys])], selected_index=None)
             axes.set_title(0, 'Axes · this plot' if property_plot or family == GROUP_FAMILY else "Axes · linked across " + ("WH plots" if wh else "tensile plots"))
             if family in CONSIDERE_FAMILIES:
+                limits = w.Accordion(children=[w.VBox([
+                    w.HTML('An overview maximum of 0 is automatic. The necking Y-axis applies to both the small plot and inset.'),
+                    self.controls['considere_max_true_strain'],
+                    self.axes['considere_overview_ylim'][3], self.axes['considere_necking_ylim'][3],
+                ])], selected_index=None)
+                limits.set_title(0, 'Axis limits')
                 basis = 'each selected group’s eligible specimens' if family == CONSIDERE_SPECIMEN else 'the included group averages'
                 local += [w.HTML(f'Plots {basis}. Automatic necking windows follow the measured UTS points. '
                                  'A total true-strain minimum of 0 shows the full overview.'),
-                          self.considere_layout_options, self.considere_necking_options]
+                          self.considere_layout_options, self.considere_necking_options, limits]
             else:
                 local.append(axes)
             if family == GROUP_FAMILY:
@@ -1883,7 +1905,7 @@ class TensileWorkbench:
             self._refresh_group_choices(state['groups'])
             self._variable_options(state.get('properties_by_group_x_variable', ''))
             for key, control in self.controls.items():
-                value = state.get(key, {"color_palette": DEFAULT_PALETTE, "export_tables": False, "live_update": False, "plot_width": 640, "renderer": "static", "considere_min_true_strain": 0.0, **NECKING_DEFAULTS, **PROPERTY_DEFAULTS, **GROUP_DEFAULTS}.get(key, control.value))
+                value = state.get(key, {"color_palette": DEFAULT_PALETTE, "export_tables": False, "live_update": False, "plot_width": 640, "renderer": "static", "considere_min_true_strain": 0.0, "considere_max_true_strain": 0.0, **NECKING_DEFAULTS, **PROPERTY_DEFAULTS, **GROUP_DEFAULTS}.get(key, control.value))
                 if key == "groups":
                     value = tuple(self.session.visible_groups(value))
                 if key == 'considere_layouts':
