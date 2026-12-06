@@ -13,7 +13,8 @@ LAYOUT_LABELS = {key: label for label, key in LAYOUTS}
 NECKING_WINDOW = (4, 8)
 INSET = (.52, .49, .45, .43)
 DETAIL_INK = '#566473'
-DETAIL_TITLE = 'DETAIL A · TRUE STRAIN (%)'
+# The outer perimeter encloses the tick labels, not just the data axes.
+INSET_FRAME = (INSET[0] - .075, INSET[1] - .065, INSET[2] + .09, INSET[3] + .085)
 METRICS = (
     ('group', 'Group'), ('modulus_gpa', 'E (GPa)'), ('uts_strain', 'True strain at UTS (%)'),
     ('uts_stress', 'True stress at UTS (MPa)'), ('uts_rate', 'Hardening at UTS (MPa)'),
@@ -171,27 +172,32 @@ def fit_window(ax, data, window):
 
 
 def detail_bounds(inset_x, inset_y, overview_x, overview_y):
-    """The visible part of the inset's data rectangle on the parent plot."""
+    """Pad relative to the overview so a tight detail still has breathing room."""
     left, right = max(inset_x[0], overview_x[0]), min(inset_x[1], overview_x[1])
     bottom, top = max(inset_y[0], overview_y[0]), min(inset_y[1], overview_y[1])
-    return (left, bottom, right, top) if left < right and bottom < top else None
+    if left >= right or bottom >= top:
+        return None
+    dx = (overview_x[1] - overview_x[0]) * .045
+    dy = (overview_y[1] - overview_y[0]) * .055
+    return (max(left - dx, overview_x[0]), max(bottom - dy, overview_y[0]),
+            min(right + dx, overview_x[1]), min(top + dy, overview_y[1]))
 
 
 def draw_detail_callout(ax, inset):
     from matplotlib.patches import ConnectionPatch, Rectangle
 
+    fx, fy, fw, fh = INSET_FRAME
+    ax.add_artist(Rectangle((fx, fy), fw, fh, transform=ax.transAxes, facecolor='white',
+                            edgecolor=DETAIL_INK, linewidth=1, zorder=5.5))
     bounds = detail_bounds(inset.get_xlim(), inset.get_ylim(), ax.get_xlim(), ax.get_ylim())
     if bounds is None:
         return
     left, bottom, right, top = bounds
     ax.add_artist(Rectangle((left, bottom), right-left, top-bottom, fill=False, edgecolor=DETAIL_INK,
                            linewidth=.8, linestyle=(0, (4, 3)), zorder=2.3))
-    for x, corner in ((left, 0), (right, 1)):
-        ax.add_artist(ConnectionPatch((x, top), (corner, 0), 'data', 'axes fraction', axesA=ax, axesB=inset,
+    for x, frame_x in ((left, fx), (right, fx+fw)):
+        ax.add_artist(ConnectionPatch((x, top), (frame_x, fy), 'data', 'axes fraction', axesA=ax, axesB=ax,
                                       color=DETAIL_INK, linewidth=.65, zorder=1.8))
-    ax.annotate('A', xy=(left, top), xytext=(3, -3), textcoords='offset points', va='top',
-                fontsize=8, fontweight='bold', color=DETAIL_INK, zorder=3,
-                bbox={'boxstyle': 'square,pad=.14', 'fc': 'white', 'ec': 'none', 'alpha': .9})
 
 
 def render_considere(engine, models, *, title, region, color_map, name_overrides=None, group_order=(),
@@ -228,6 +234,12 @@ def render_considere(engine, models, *, title, region, color_map, name_overrides
     if window is not None:
         fit_window(ax, data, window)
     if region == 'inset':
+        # Reserve space for the padded source box even when every specimen's
+        # UTS is below the end of the 4–8% detail window.
+        left, right = ax.get_xlim()
+        detail_end = NECKING_WINDOW[1]
+        margin = max(detail_end-left, detail_end-NECKING_WINDOW[0]) * .065
+        ax.set_xlim(left, max(right, detail_end + margin))
         inset = ax.inset_axes(INSET, zorder=6, facecolor='white')
         for group, result in data.items():
             label = models[group].get('label') or engine.get_display_name(group, name_overrides or {})
@@ -236,7 +248,6 @@ def render_considere(engine, models, *, title, region, color_map, name_overrides
         inset.set(xlabel='Total true strain (%)', ylabel='Stress and hardening rate (MPa)')
         inset.xaxis.label.set_visible(False)
         inset.yaxis.label.set_visible(False)
-        inset.set_title(DETAIL_TITLE, fontsize=8, fontweight='bold', loc='left', pad=4)
         for spine in inset.spines.values():
             spine.set(color=DETAIL_INK, linewidth=.8)
         draw_detail_callout(ax, inset)

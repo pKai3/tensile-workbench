@@ -7,7 +7,7 @@ from matplotlib.colors import to_hex
 from matplotlib.container import ErrorbarContainer, BarContainer
 from tensile_display import preview_indices
 from tensile_plot_theme import apply_plot_theme, dark_color, DARK_BACKGROUND
-from tensile_considere import DETAIL_INK, DETAIL_TITLE, INSET as CONSIDERE_INSET, detail_bounds
+from tensile_considere import DETAIL_INK, INSET as CONSIDERE_INSET, INSET_FRAME, detail_bounds
 from tensile_popup import SettingsPopup
 
 
@@ -411,61 +411,72 @@ def _add_considere_inset(chart, inset, width):
     x, y, w, h = CONSIDERE_INSET
     xl, xh = inset.get_xlim()
     yl, yh = inset.get_ylim()
-    # An opaque panel in the inset subplot keeps the main traces from showing
-    # through; higher z-order data stays interactive above it.
-    chart.add_trace(go.Scatter(x=[xl, xh, xh, xl, xl], y=[yl, yl, yh, yh, yl],
-        xaxis='x2', yaxis='y2', mode='none', fill='toself', fillcolor='#ffffff',
+    # Cover the full outer frame, including the tick gutters. The mask belongs
+    # to the parent plot so it can sit between the overview and detail traces.
+    chart.add_trace(go.Scatter(x=[], y=[], mode='none', fill='toself', fillcolor='#ffffff',
         showlegend=False, hoverinfo='skip', zorder=1, meta={'inset_background': True}))
     for trace in secondary.data:
         trace.update(xaxis='x2', yaxis='y2', showlegend=False, zorder=2)
         chart.add_trace(trace)
-    axis = dict(showline=True, mirror=True, zeroline=False, fixedrange=True, tickfont={'size': 9})
+    xticks = [float(t) for t in inset.get_xticks() if xl <= t <= xh]
+    yticks = [float(t) for t in inset.get_yticks() if yl <= t <= yh]
+    axis = dict(showline=True, mirror=True, zeroline=False, fixedrange=True, showgrid=False,
+                ticks='outside', ticklen=3, tickfont={'size': 9})
     chart.update_layout(
-        xaxis2={**axis, 'anchor': 'y2', 'domain': [x, x+w], 'range': [xl, xh], 'dtick': 1},
-        yaxis2={**axis, 'anchor': 'x2', 'domain': [y, y+h], 'range': [yl, yh], 'nticks': 4})
-    chart.add_annotation(x=x, y=y+h, xref='paper', yref='paper', text='<b>' + DETAIL_TITLE + '</b>',
-                         showarrow=False, xanchor='left', yanchor='bottom', yshift=4,
-                         font={'size': 10, 'color': DETAIL_INK})
+        xaxis2={**axis, 'anchor': 'y2', 'domain': [x, x+w], 'range': [xl, xh], 'tickvals': xticks},
+        yaxis2={**axis, 'anchor': 'x2', 'domain': [y, y+h], 'range': [yl, yh], 'tickvals': yticks})
+    # A translucent grid above the opaque inset background remains visible.
+    grid = dict(color='#8190a0', width=1, dash='dash')
+    for direction in ('xaxis', 'yaxis'):
+        chart.layout[direction].update(showgrid=True, gridcolor='rgba(129,144,160,.35)', griddash=grid['dash'])
+    segments = [f'M {t},{yl} L {t},{yh}' for t in xticks if xl < t < xh]
+    segments += [f'M {xl},{t} L {xh},{t}' for t in yticks if yl < t < yh]
+    if segments:
+        chart.add_shape(type='path', path=' '.join(segments), xref='x2', yref='y2',
+                        name='Inset grid', opacity=.35, line=grid)
+    fx, fy, fw, fh = INSET_FRAME
+    chart.add_shape(type='rect', name='Inset frame', xref='paper', yref='paper',
+                    x0=fx, x1=fx+fw, y0=fy, y1=fy+fh, line={'color': DETAIL_INK, 'width': 1.25})
     basic = {'xref': 'x', 'yref': 'y', 'x0': 0, 'x1': 0, 'y0': 0, 'y1': 0}
-    chart.add_shape(**basic, type='rect', name='Detail A source',
+    chart.add_shape(**basic, type='rect', name='Callout source',
                     line={'color': DETAIL_INK, 'width': 1, 'dash': 'dash'})
     for side in ('left', 'right'):
-        chart.add_shape(**basic, type='line', name=f'Detail A leader {side}', layer='between',
+        chart.add_shape(**basic, type='line', name=f'Callout leader {side}', layer='between',
                         line={'color': DETAIL_INK, 'width': 1})
-    chart.add_annotation(x=0, y=0, xref='x', yref='y', name='Detail A reference', text='<b>A</b>',
-                         xshift=4, yshift=-4, showarrow=False, xanchor='left', yanchor='top',
-                         font={'size': 10, 'color': DETAIL_INK})
-    _position_detail_callout(chart.layout, chart.layout.xaxis.range, chart.layout.yaxis.range)
+    _position_detail_callout(chart, chart.layout.xaxis.range, chart.layout.yaxis.range)
 
 
-def _position_detail_callout(layout, view_x, view_y):
-    box, *leaders = [shape for shape in layout.shapes if (shape.name or '').startswith('Detail A ')]
-    label = next(a for a in layout.annotations if a.name == 'Detail A reference')
+def _position_detail_callout(chart, view_x, view_y):
+    layout = chart.layout
+    height = view_y[1] - view_y[0]
+    width = view_x[1] - view_x[0]
+    fx, fy, fw, fh = INSET_FRAME
+    a, b = view_x[0] + fx * width, view_x[0] + (fx+fw) * width
+    c, d = view_y[0] + fy * height, view_y[0] + (fy+fh) * height
+    mask = next(trace for trace in chart.data if isinstance(trace.meta, dict) and trace.meta.get('inset_background'))
+    mask.update(x=[a, b, b, a, a], y=[c, c, d, d, c])
+    box, *leaders = [shape for shape in layout.shapes if (shape.name or '').startswith('Callout ')]
     bounds = detail_bounds(layout.xaxis2.range, layout.yaxis2.range, view_x, view_y)
-    box.visible = label.visible = bounds is not None
+    box.visible = bounds is not None
     for leader in leaders:
         leader.visible = bounds is not None
     if bounds is None:
         return
     left, bottom, right, top = bounds
     box.update(x0=left, x1=right, y0=bottom, y1=top)
-    label.update(x=left, y=top)
-    height = view_y[1] - view_y[0]
-    width = view_x[1] - view_x[0]
-    for leader, source_x, target_x in zip(leaders, (left, right), layout.xaxis2.domain):
-        leader.update(x0=source_x, y0=top, x1=view_x[0] + target_x * width,
-                      y1=view_y[0] + layout.yaxis2.domain[0] * height)
+    for leader, source_x, target_x in zip(leaders, (left, right), (a, b)):
+        leader.update(x0=source_x, y0=top, x1=target_x, y1=c)
 
 
 def _track_detail_callout(chart):
     layout = chart.layout
-    if not any(shape.name == 'Detail A source' for shape in layout.shapes):
+    if not any(shape.name == 'Callout source' for shape in layout.shapes):
         return
     original_x, original_y = layout.xaxis.range, layout.yaxis.range
 
     def reposition(layout, x, y, auto_x, auto_y):
         with chart.batch_update():
-            _position_detail_callout(layout, original_x if auto_x or not x else x, original_y if auto_y or not y else y)
+            _position_detail_callout(chart, original_x if auto_x or not x else x, original_y if auto_y or not y else y)
 
     layout.on_change(reposition, 'xaxis.range', 'yaxis.range', 'xaxis.autorange', 'yaxis.autorange')
 

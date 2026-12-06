@@ -142,7 +142,7 @@ Research exclusions use file paths relative to the data folder, not absolute mac
 **Considère criterion:** select this card under **Work hardening**, then
 **Update plots**. Under **Plot layouts**, choose any combination: full
 pre-UTS response, 4–8% total true strain on its own, and full range with that
-region enlarged in a boxed **Detail A** inset. In either Considère card’s **Settings**, set
+region enlarged in a framed inset. In either Considère card’s **Settings**, set
 **Minimum total true strain (%)** to crop the overview x-axis independently
 of the plastic-strain calculation cutoff. Zero shows the full range. The
 4–8% view, metrics and curve data are unchanged. For each selected group,

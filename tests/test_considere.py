@@ -103,14 +103,28 @@ class ConsidereIntegration(unittest.TestCase):
             self.assertEqual(combined['figure']._considere_inset.get_xlim(), (4, 8))
             inset_chart = figure_to_plotly(combined['figure'])
             self.assertEqual(tuple(inset_chart.layout.xaxis2.range), (4, 8))
-            box, *leaders = inset_chart.layout.shapes
-            self.assertEqual(box.name, 'Detail A source')
-            self.assertEqual(box.x0, 4)
-            self.assertEqual(box.x1, min(8, inset_chart.layout.xaxis.range[1]))
-            self.assertEqual(len(leaders), 2)
-            self.assertGreater(leaders[0].y1, leaders[0].y0)
-            self.assertIn('DETAIL A', combined['figure']._considere_inset.get_title(loc='left'))
-            self.assertEqual(len(combined['figure'].axes[0].patches), 3)
+            shapes = {shape.name: shape for shape in inset_chart.layout.shapes}
+            box = shapes['Callout source']
+            frame = shapes['Inset frame']
+            self.assertLess(box.x0, 3.8)
+            self.assertGreater(box.x1, 8.2)
+            self.assertLess(box.x1, inset_chart.layout.xaxis.range[1])
+            self.assertGreater(box.y1, inset_chart.layout.yaxis2.range[1])
+            self.assertLess(box.y0, inset_chart.layout.yaxis2.range[0])
+            self.assertLess(frame.y0, inset_chart.layout.yaxis2.domain[0])
+            self.assertLess(frame.x0, inset_chart.layout.xaxis2.domain[0])
+            self.assertEqual(shapes['Inset grid'].line.dash, inset_chart.layout.xaxis.griddash)
+            xlow, xhigh = inset_chart.layout.xaxis.range
+            ylow, yhigh = inset_chart.layout.yaxis.range
+            for side, frame_x in [('left', frame.x0), ('right', frame.x1)]:
+                leader = shapes[f'Callout leader {side}']
+                self.assertAlmostEqual(leader.x1, xlow + frame_x * (xhigh-xlow))
+                self.assertAlmostEqual(leader.y1, ylow + frame.y0 * (yhigh-ylow))
+            self.assertFalse(inset_chart.layout.annotations)
+            static_inset = combined['figure']._considere_inset
+            self.assertFalse(static_inset.get_title(loc='left'))
+            self.assertTrue(all(line.get_visible() for line in static_inset.get_xgridlines()))
+            self.assertEqual(len(combined['figure'].axes[0].patches), 4)
             from tensile_plotly import _track_detail_callout
             _track_detail_callout(inset_chart)
             inset_chart.layout.xaxis.range = (1, 3)
