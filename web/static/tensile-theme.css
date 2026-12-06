@@ -282,6 +282,8 @@ html[data-tw-theme="light"] .tw-themed-plot:not(.tw-theme-light):not(.tw-theme-f
   box-sizing:border-box;padding:12px;border:1px solid var(--tw-border,#d5dde6);
   border-radius:8px;background:var(--tw-panel-bg,#fff);cursor:pointer;
 }
+.tw-plot-card.tw-plot-card-multiple {cursor:default;}
+.tw-plot-card-multiple .tw-plot-choice label {cursor:pointer;}
 .tw-plot-card:hover {border-color:var(--tw-accent,#2879b8);}
 .tw-plot-card:has(.tw-plot-choice input:focus-visible) {outline:2px solid var(--tw-accent,#2879b8);outline-offset:2px;}
 .tw-plot-card-settings {cursor:auto;}

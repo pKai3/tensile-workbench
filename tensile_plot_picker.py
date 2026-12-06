@@ -6,6 +6,8 @@ from tensile_help import help_html
 from tensile_popup import SettingsPopup
 from tensile_considere import FAMILY as CONSIDERE, SPECIMEN_FAMILY as CONSIDERE_SPECIMEN
 
+CONSIDERE_CHOICES = (CONSIDERE, CONSIDERE_SPECIMEN)
+
 
 class CardClicks(anywidget.AnyWidget):
     """Forward card-body clicks to the existing checkbox; keep one selection state."""
@@ -13,7 +15,8 @@ class CardClicks(anywidget.AnyWidget):
     export default {render({el}) {
       const click = event => {
         const card = event.target.closest('.tw-plot-card');
-        if (!card || card.closest('.tw-plot-picker') !== el.closest('.tw-plot-picker')) return;
+        if (!card || card.classList.contains('tw-plot-card-multiple') ||
+            card.closest('.tw-plot-picker') !== el.closest('.tw-plot-picker')) return;
         if (event.defaultPrevented || event.button !== 0 ||
             event.target.closest('.tw-plot-card-settings,input,label,button,a,select,textarea') ||
             window.getSelection()?.type === 'Range') return;
@@ -219,25 +222,39 @@ class PlotPicker:
         for heading, families in SECTIONS:
             cards = []
             for family in families:
-                short, help_text = DESCRIPTIONS[family]
+                if family == CONSIDERE_SPECIMEN:
+                    continue
+                _, help_text = DESCRIPTIONS[family]
                 checkbox = boxes[family]
-                checkbox.tooltip = help_text
-                checkbox.add_class('tw-plot-choice')
+                grouped = family == CONSIDERE
+                choices = CONSIDERE_CHOICES if grouped else (family,)
+                controls = [w.HTML('<b>Considère criterion</b>', layout=w.Layout(margin='0'))] if grouped else []
+                for choice in choices:
+                    box = boxes[choice]
+                    box.tooltip = DESCRIPTIONS[choice][1]
+                    box.add_class('tw-plot-choice')
+                    if grouped:
+                        box.description = 'Group average' if choice == CONSIDERE else 'By specimen'
+                    controls.append(box)
                 sketch = w.HTML('<div title="' + escape(help_text, quote=True) + '">' + thumbnail(family) + '</div>', layout=w.Layout(width='112px', flex='0 0 112px', margin='0'))
-                heading_row = w.HBox([sketch, w.VBox([checkbox],
+                heading_row = w.HBox([sketch, w.VBox(controls,
                     layout=w.Layout(min_width='0', flex='1 1 0'))],
                     layout=w.Layout(width='100%', min_width='0', align_items='center', grid_gap='12px'))
                 settings[family].add_class('tw-plot-card-settings')
-                settings_button = w.Button(description='Settings', icon='cog', tooltip='Open settings for ' + checkbox.description,
+                name = 'Considère criterion' if grouped else checkbox.description
+                settings_button = w.Button(description='Settings', icon='cog', tooltip='Open settings for ' + name,
                                            layout=w.Layout(width='auto', align_self='flex-end'))
                 settings_button.add_class('tw-plot-settings-button')
                 settings_button.on_click(lambda _, key=family: self.open_settings(key))
-                self.settings_buttons[family] = settings_button
                 card = w.VBox([heading_row, settings_button], layout=w.Layout(
                     min_width='0', width='100%', height='100%', justify_content='space-between'))
                 card.add_class('tw-plot-card')
-                self.cards[family] = card
-                checkbox.observe(lambda change, key=family: self._selected(key), names='value')
+                if grouped:
+                    card.add_class('tw-plot-card-multiple')
+                for choice in choices:
+                    self.cards[choice] = card
+                    self.settings_buttons[choice] = settings_button
+                    boxes[choice].observe(lambda change, key=choice: self._selected(key), names='value')
                 cards.append(card)
             # Every section uses the same column widths, including empty slots.
             # Cap at four columns, reducing the count below 350 px per card.
@@ -252,13 +269,15 @@ class PlotPicker:
 
     def _selected(self, family):
         card = self.cards[family]
-        (card.add_class if self.boxes[family].value else card.remove_class)('tw-plot-selected')
-        if not self.boxes[family].value:
-            self.settings[family].selected_index = (
-                0 if family in (CONSIDERE, CONSIDERE_SPECIMEN) else None)
-            if self._settings_family == family:
+        grouped = family in CONSIDERE_CHOICES
+        choices = CONSIDERE_CHOICES if grouped else (family,)
+        selected = any(self.boxes[key].value for key in choices)
+        (card.add_class if selected else card.remove_class)('tw-plot-selected')
+        if not selected:
+            self.settings[family].selected_index = 0 if grouped else None
+            if self._settings_family in choices:
                 self.close_settings()
-        self.settings_buttons[family].disabled = not self.boxes[family].value
+        self.settings_buttons[family].disabled = not selected
         count = sum(box.value for box in self.boxes.values())
         self.status.value = (f'<span class="tw-plot-count">{count} plot type' + ('s' if count != 1 else '') +
                              ' selected</span>' + help_html('Selecting plots',
@@ -266,14 +285,18 @@ class PlotPicker:
                              'Update plots generates the results; related plots share averaging and axis settings.', compact=True))
 
     def open_settings(self, family):
+        grouped = family in CONSIDERE_CHOICES
         if not self.boxes[family].value:
-            return
+            selected = next((key for key in CONSIDERE_CHOICES if self.boxes[key].value), None) if grouped else None
+            if selected is None:
+                return
+            family = selected
         self._settings_family = family
         if self.on_settings_open:
             self.on_settings_open(family)
         settings = self.settings[family]
-        if family in (CONSIDERE, CONSIDERE_SPECIMEN):
-            self.popup.open(self.boxes[family].description, [settings], height='min(640px, 88vh)')
+        if grouped:
+            self.popup.open('Considère criterion', [settings], height='min(640px, 88vh)')
         else:
             self.popup.open(self.boxes[family].description, settings.children)
 

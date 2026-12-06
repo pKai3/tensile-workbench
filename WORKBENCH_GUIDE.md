@@ -139,7 +139,7 @@ Research exclusions use file paths relative to the data folder, not absolute mac
 
 **Landmark plot counts:** the tensile legend uses `(n=8)` only when shape and all landmark-coordinate counts agree. Otherwise it distinguishes the populations, for example `(shape n=6; YS/UTS/EL n=8/8/7)`. The YS and UTS counts refer to strength; EL refers to failure elongation. Hover over a tensile landmark in Plotly (including the aligned group-review view) for its separate **Strain n** and **Stress n**; these govern the corresponding means and SD bars. The curve workbook already retains these counts in **Curve checks**. Landmark-derived WH legends show only `(shape n=6)`: the number of specimens contributing to the pre-peak shape. YS/UTS/UE are input anchors, not plotted WH points; their counts remain in the calculation log and curve export, not the WH legend. No YS/UTS error bars are added to WH plots. Pointwise-only plot counts are unchanged.
 
-**Considère criterion:** select this card under **Work hardening**, then
+**Considère criterion:** tick **Group average**, **By specimen**, or both in the same card under **Work hardening**, then
 **Update plots**. Under **Plot layouts**, choose any combination: full
 pre-UTS response, the necking region on its own, and full range with that
 region enlarged in a framed inset. The window follows the measured UTS
@@ -160,7 +160,7 @@ curves are supported. A nonzero UTS residual can result from smoothing and
 landmark averaging. The median derivative difference is a check against the
 unsmoothed true stress curve, not an uncertainty estimate. Export plots to
 save the selected layouts and the metrics CSV; include tables to export the plotted
-curves too. **Considère by specimen** instead gives each selected group its
+curves too. **By specimen** instead gives each selected group its
 own plots in the selected layouts, with a colour per specimen and its own measured UTS.
 It uses measured pre-peak curves eligible for work hardening and leaves
 the group averages unchanged. Its metrics CSV and curve worksheet are separate.

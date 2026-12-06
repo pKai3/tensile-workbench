@@ -112,6 +112,34 @@ class ConsidereIntegration(unittest.TestCase):
                     self.assertEqual(update.call_count, 1)
                     self.assertEqual(save.call_count, 1)
 
+    def test_group_and_specimen_choices_share_a_card_and_settings(self):
+        with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):
+            root = Path(directory)
+            make_fixture(root)
+            app = TensileWorkbench(root)
+            picker = app.plot_picker
+            group, individual = [app.family_boxes[key] for key in (FAMILY, SPECIMEN_FAMILY)]
+            card = picker.cards[FAMILY]
+            self.assertIs(card, picker.cards[SPECIMEN_FAMILY])
+            self.assertEqual(card.children[0].children[1].children[-2:], (group, individual))
+            gear = picker.settings_buttons[FAMILY]
+            self.assertIs(gear, picker.settings_buttons[SPECIMEN_FAMILY])
+            self.assertTrue(gear.disabled)
+            individual.value = True
+            self.assertFalse(gear.disabled)
+            self.assertEqual(app.state()['families'], [SPECIMEN_FAMILY])
+            gear.click()
+            self.assertTrue(picker.settings_open)
+            self.assertEqual(app.plot_settings[FAMILY].layout.display, '')
+            self.assertEqual(picker.settings_body.children, (app.plot_settings[FAMILY],))
+            picker.close_settings()
+            group.value = True
+            self.assertEqual(app.state()['families'], [FAMILY, SPECIMEN_FAMILY])
+            individual.value = False
+            self.assertFalse(gear.disabled)
+            group.value = False
+            self.assertTrue(gear.disabled)
+
     def test_workbench_picker_views_groups_and_export(self):
         with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):
             root = Path(directory)

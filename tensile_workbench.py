@@ -1493,6 +1493,12 @@ class TensileWorkbench:
         self.viewer.set_toolbar_actions([self.plot_labels_button])
         for label, family in FAMILIES:
             self.title_inputs[family].description = "Title:"
+            if family == CONSIDERE_SPECIMEN:
+                # Both Considère choices use the same settings view.
+                self.title_inputs[family].description = 'Specimen plot title:'
+                self.title_inputs[family].style.description_width = 'initial'
+                self.plot_settings[family] = self.plot_settings[CONSIDERE]
+                continue
             if family == SPECIMEN_FAMILY:
                 settings = w.Accordion(children=[self.specimen_charts.ui], selected_index=None)
                 settings.set_title(0, 'Settings')
@@ -1515,9 +1521,9 @@ class TensileWorkbench:
                     column.add_class('tw-considere-axis-column')
                 limits = w.Box([overview, necking])
                 limits.add_class('tw-considere-axis-grid')
-                basis = 'each selected group’s eligible specimens' if family == CONSIDERE_SPECIMEN else 'the included group averages'
-                local += [w.HTML(f'Plots {basis}.'),
-                          self.considere_layout_options]
+                self.title_inputs[family].description = 'Group plot title:'
+                self.title_inputs[family].style.description_width = 'initial'
+                local += [self.title_inputs[CONSIDERE_SPECIMEN], self.considere_layout_options]
             else:
                 local.append(axes)
             if family == GROUP_FAMILY:
@@ -2004,7 +2010,9 @@ class TensileWorkbench:
         self.controls["show_individuals"].disabled = self.controls["show_both_versions"].value
         self.viewer.apply_layout()
         for family, settings in self.plot_settings.items():
-            settings.layout.display = "" if self.family_boxes[family].value else "none"
+            selected = (any(self.family_boxes[key].value for key in CONSIDERE_FAMILIES)
+                        if family in CONSIDERE_FAMILIES else self.family_boxes[family].value)
+            settings.layout.display = "" if selected else "none"
 
     def _sync_plot_controls(self):
         self._sync_property_title()
