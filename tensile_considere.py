@@ -14,10 +14,7 @@ LAYOUT_LABELS = {key: label for label, key in LAYOUTS}
 NECKING_DEFAULTS = {
     'considere_necking_auto': True, 'considere_necking_min': 4.0, 'considere_necking_max': 8.0,
 }
-INSET = (.48, .49, .45, .43)
 DETAIL_INK = '#566473'
-# The outer perimeter encloses the tick labels, not just the data axes.
-INSET_FRAME = (INSET[0] - .075, INSET[1] - .065, INSET[2] + .09, INSET[3] + .085)
 METRICS = (
     ('group', 'Group'), ('modulus_gpa', 'E (GPa)'), ('uts_strain', 'True strain at UTS (%)'),
     ('uts_stress', 'True stress at UTS (MPa)'), ('uts_rate', 'Hardening at UTS (MPa)'),
@@ -197,10 +194,60 @@ def detail_bounds(inset_x, inset_y, overview_x, overview_y):
             min(right + dx, overview_x[1]), min(top + dy, overview_y[1]))
 
 
-def draw_detail_callout(ax, inset):
+def inset_geometry(curves, overview_x, overview_y, aspect):
+    """Anchor the frame with an equal physical gap; fit it around visible curves."""
+    gap_y = .105
+    gap_x = gap_y / aspect
+    right, top = 1 - gap_x, 1 - gap_y
+    # Test actual segments (including those crossing the frame between samples).
+    left_x, left_y, right_x, right_y = [], [], [], []
+    for x, y in curves:
+        x = (np.asarray(x, dtype=float) - overview_x[0]) / (overview_x[1] - overview_x[0])
+        y = (np.asarray(y, dtype=float) - overview_y[0]) / (overview_y[1] - overview_y[0])
+        if len(x) == 1:
+            x, y = np.repeat(x, 2), np.repeat(y, 2)  # UTS marker.
+        left_x.extend(x[:-1])
+        left_y.extend(y[:-1])
+        right_x.extend(x[1:])
+        right_y.extend(y[1:])
+    x0, y0, x1, y1 = map(np.asarray, (left_x, left_y, right_x, right_y))
+    finite = np.isfinite(x0) & np.isfinite(y0) & np.isfinite(x1) & np.isfinite(y1)
+    dx = x1 - x0
+
+    def overlap(width, height):
+        left, bottom = right - width - .012, top - height - .025
+        stop = right + .012
+        with np.errstate(divide='ignore', invalid='ignore'):
+            t0, t1 = (left-x0)/dx, (stop-x0)/dx
+        low, high = np.maximum(0, np.minimum(t0, t1)), np.minimum(1, np.maximum(t0, t1))
+        vertical = dx == 0
+        low, high = np.where(vertical, 0, low), np.where(vertical, 1, high)
+        ya, yb = y0 + (y1-y0)*low, y0 + (y1-y0)*high
+        collision = (finite & (low <= high) & (~vertical | ((x0 >= left) & (x0 <= stop)))
+                     & (np.maximum(ya, yb) >= bottom) & (np.minimum(ya, yb) <= top+.025))
+        return np.count_nonzero(collision)
+
+    candidates = [(w, h) for w in (.53, .49, .45, .40, .35, .31) for h in (.49, .44, .39, .34, .29, .24)]
+    candidates.sort(key=lambda size: -size[0]*size[1])
+    best = candidates[0]
+    count = float('inf')
+    for candidate in candidates:
+        occupied = overlap(*candidate)
+        if occupied < count:
+            best, count = candidate, occupied
+        if not count:
+            break
+    fw, fh = best
+    fx, fy = right - fw, top - fh
+    # Tick labels sit inside the outer perimeter, but outside the inner axes.
+    inner = (fx + .075, fy + .065, fw - .09, fh - .085)
+    return (fx, fy, fw, fh), inner
+
+
+def draw_detail_callout(ax, inset, frame):
     from matplotlib.patches import ConnectionPatch, Rectangle
 
-    fx, fy, fw, fh = INSET_FRAME
+    fx, fy, fw, fh = frame
     ax.add_artist(Rectangle((fx, fy), fw, fh, transform=ax.transAxes, facecolor='white',
                             edgecolor=DETAIL_INK, linewidth=1, zorder=5.5))
     bounds = detail_bounds(inset.get_xlim(), inset.get_ylim(), ax.get_xlim(), ax.get_ylim())
@@ -249,37 +296,13 @@ def render_considere(engine, models, *, title, region, color_map, name_overrides
         left = display_min if display_min > 0 else left
         if display_max > 0:
             right = display_max
-        elif region == 'inset':
-            # Room for the source box without overriding a manual X maximum.
-            detail_start, detail_end = detail_window
-            margin = max(detail_end-left, detail_end-detail_start) * .065
-            right = max(right, detail_end + margin)
-        if display_min > 0 or display_max > 0 or region == 'inset':
+        if display_min > 0 or display_max > 0:
             window = (left, right if right > left else left + 1)
     if window is not None:
         fit_window(ax, data, window)
     y_limits = necking_ylim if region == 'necking' else overview_ylim
     if y_limits is not None:
         ax.set_ylim(y_limits)
-    if region == 'inset':
-        inset = ax.inset_axes(INSET, zorder=6, facecolor='white')
-        for group, result in data.items():
-            label = models[group].get('label') or engine.get_display_name(group, name_overrides or {})
-            plot_response(inset, group, label, result, color_map[group])
-        fit_window(inset, data, detail_window)
-        if necking_ylim is not None:
-            inset.set_ylim(necking_ylim)
-        inset.set(xlabel='Total true strain (%)', ylabel='Stress and hardening rate (MPa)')
-        inset.xaxis.label.set_visible(False)
-        inset.yaxis.label.set_visible(False)
-        for spine in inset.spines.values():
-            spine.set(color=DETAIL_INK, linewidth=.8)
-        draw_detail_callout(ax, inset)
-        inset.locator_params(axis='x', nbins=5)
-        inset.tick_params(labelsize=7, length=2)
-        inset.locator_params(axis='y', nbins=4)
-        inset.grid(True, linestyle='--', alpha=.4)
-        fig._considere_inset = inset
     ax.set(xlabel='Total true strain (%)', ylabel='Stress and hardening rate (MPa)')
     ax.set_title(title, pad=22)
     ax.text(0, 1.015, 'Solid: true stress   ·   Dashed: hardening   ·   ▲: measured UTS',
@@ -293,6 +316,29 @@ def render_considere(engine, models, *, title, region, color_map, name_overrides
               ncol=min(2, len(labels)), fontsize='small')
     ax.grid(True, linestyle='--', alpha=.4)
     fig.tight_layout()
+    if region == 'inset':
+        box = ax.get_position()
+        aspect = box.width * fig.get_figwidth() / (box.height * fig.get_figheight())
+        curves = ((line.get_xdata(), line.get_ydata()) for line in ax.lines)
+        frame, positions = inset_geometry(curves, ax.get_xlim(), ax.get_ylim(), aspect)
+        inset = ax.inset_axes(positions, zorder=6, facecolor='white')
+        for group, result in data.items():
+            label = models[group].get('label') or engine.get_display_name(group, name_overrides or {})
+            plot_response(inset, group, label, result, color_map[group])
+        fit_window(inset, data, detail_window)
+        if necking_ylim is not None:
+            inset.set_ylim(necking_ylim)
+        inset.set(xlabel='Total true strain (%)', ylabel='Stress and hardening rate (MPa)')
+        inset.xaxis.label.set_visible(False)
+        inset.yaxis.label.set_visible(False)
+        for spine in inset.spines.values():
+            spine.set(color=DETAIL_INK, linewidth=.8)
+        draw_detail_callout(ax, inset, frame)
+        inset.locator_params(axis='x', nbins=5)
+        inset.tick_params(labelsize=7, length=2)
+        inset.locator_params(axis='y', nbins=4)
+        inset.grid(True, linestyle='--', alpha=.4)
+        fig._considere_inset = inset
     fig._considere_rows, fig._considere_data = rows, data
     fig._considere_is_specimen = specimen_group is not None
     fig._considere_window = detail_window

@@ -68,6 +68,16 @@ class ConsidereNumerics(unittest.TestCase):
         self.assertTrue(np.isnan(result['rate'][-1]))
         self.assertEqual(result['status'], 'Hardening does not reach UTS')
 
+    def test_inset_avoids_curve_segments_even_between_samples(self):
+        from tensile_considere import inset_geometry
+        empty, _ = inset_geometry([], (0, 10), (0, 10), 1.5)
+        crowded, _ = inset_geometry([([0, 10], [6, 6])], (0, 10), (0, 10), 1.5)
+        self.assertLess(empty[1], .6)  # Largest frame would cross the curve.
+        self.assertGreater(crowded[1], .6)
+        self.assertLess(crowded[3], empty[3])
+        self.assertAlmostEqual(empty[1]+empty[3], crowded[1]+crowded[3])
+        self.assertAlmostEqual(empty[0]+empty[2], crowded[0]+crowded[2])
+
 
 class ConsidereIntegration(unittest.TestCase):
     def test_workbench_picker_views_groups_and_export(self):
@@ -115,11 +125,24 @@ class ConsidereIntegration(unittest.TestCase):
             box = shapes['Callout source']
             frame = shapes['Inset frame']
             self.assertLess(box.x0, 3.8)
-            self.assertGreater(box.x1, 8.2)
-            self.assertLess(box.x1, inset_chart.layout.xaxis.range[1])
+            self.assertEqual(tuple(inset_chart.layout.xaxis.range), cropped['figure'].axes[0].get_xlim())
+            self.assertEqual(tuple(inset_chart.layout.yaxis.range), cropped['figure'].axes[0].get_ylim())
+            self.assertEqual(box.x1, min(8 + (inset_chart.layout.xaxis.range[1]-1)*.045,
+                                         inset_chart.layout.xaxis.range[1]))
             self.assertGreater(box.y1, inset_chart.layout.yaxis2.range[1])
             self.assertLess(box.y0, inset_chart.layout.yaxis2.range[0])
-            self.assertLess(frame.x1, .95)
+            layout = inset_chart.layout
+            width = layout.width - layout.margin.l - layout.margin.r
+            height = layout.height - layout.margin.t - layout.margin.b
+            self.assertAlmostEqual((1-frame.x1)*width, (1-frame.y1)*height)
+            self.assertGreater((1-frame.x1)*width, 20)
+            static_ax = combined['figure'].axes[0]
+            outer = next(p for p in static_ax.patches if hasattr(p, 'get_width') and p.get_fill())
+            axes_box = static_ax.get_position()
+            width_px = axes_box.width * combined['figure'].get_figwidth()
+            height_px = axes_box.height * combined['figure'].get_figheight()
+            self.assertAlmostEqual((1-outer.get_x()-outer.get_width())*width_px,
+                                   (1-outer.get_y()-outer.get_height())*height_px)
             self.assertLess(frame.y0, inset_chart.layout.yaxis2.domain[0])
             self.assertLess(frame.x0, inset_chart.layout.xaxis2.domain[0])
             self.assertEqual(shapes['Inset grid'].line.dash, inset_chart.layout.xaxis.griddash)

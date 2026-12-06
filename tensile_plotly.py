@@ -7,7 +7,7 @@ from matplotlib.colors import to_hex
 from matplotlib.container import ErrorbarContainer, BarContainer
 from tensile_display import preview_indices
 from tensile_plot_theme import apply_plot_theme, dark_color, DARK_BACKGROUND
-from tensile_considere import DETAIL_INK, INSET as CONSIDERE_INSET, INSET_FRAME, detail_bounds
+from tensile_considere import DETAIL_INK, detail_bounds, inset_geometry
 from tensile_popup import SettingsPopup
 
 
@@ -293,6 +293,8 @@ def resize_chart(chart, width, *, focused=False, viewport_height=None):
                         traceorder='normal', tracegroupgap=0))
         if hasattr(chart.layout.legend, 'maxheight'):
             chart.layout.legend.maxheight = max(30, legend_height + 10)
+        if any(shape.name == 'Inset frame' for shape in chart.layout.shapes):
+            _position_detail_callout(chart, chart.layout.xaxis.range, chart.layout.yaxis.range)
 
 
 def restore_trace_colors(chart, trace_styles=None):
@@ -409,7 +411,6 @@ def _add_considere_inset(chart, inset, width):
     from plotly import graph_objects as go
 
     secondary = _axis_to_plotly(inset, width=width)
-    x, y, w, h = CONSIDERE_INSET
     xl, xh = inset.get_xlim()
     yl, yh = inset.get_ylim()
     # Draw the inset on its own subplot, in the normal axes layer. A
@@ -426,8 +427,8 @@ def _add_considere_inset(chart, inset, width):
                 layer='above traces',
                 ticks='outside', ticklen=3, tickfont={'size': 9})
     chart.update_layout(
-        xaxis2={**axis, 'anchor': 'y2', 'domain': [x, x+w], 'range': [xl, xh], 'tickvals': xticks},
-        yaxis2={**axis, 'anchor': 'x2', 'domain': [y, y+h], 'range': [yl, yh], 'tickvals': yticks})
+        xaxis2={**axis, 'anchor': 'y2', 'range': [xl, xh], 'tickvals': xticks},
+        yaxis2={**axis, 'anchor': 'x2', 'range': [yl, yh], 'tickvals': yticks})
     # A translucent grid above the opaque inset background remains visible.
     grid = dict(color='#8190a0', width=1, dash='solid')
     for direction in ('xaxis', 'yaxis'):
@@ -437,11 +438,10 @@ def _add_considere_inset(chart, inset, width):
     if segments:
         chart.add_shape(type='path', path=' '.join(segments), xref='x2', yref='y2',
                         name='Inset grid', opacity=.35, line=grid)
-    fx, fy, fw, fh = INSET_FRAME
-    chart.add_shape(type='rect', name='Inset surround', xref='paper', yref='paper', layer='between',
-                    x0=fx, x1=fx+fw, y0=fy, y1=fy+fh, fillcolor='#ffffff', line={'width': 0})
-    chart.add_shape(type='rect', name='Inset frame', xref='paper', yref='paper',
-                    x0=fx, x1=fx+fw, y0=fy, y1=fy+fh, line={'color': DETAIL_INK, 'width': 1.25})
+    panel = {'xref': 'paper', 'yref': 'paper', 'x0': 0, 'x1': 0, 'y0': 0, 'y1': 0}
+    chart.add_shape(**panel, type='rect', name='Inset surround', layer='between',
+                    fillcolor='#ffffff', line={'width': 0})
+    chart.add_shape(**panel, type='rect', name='Inset frame', line={'color': DETAIL_INK, 'width': 1.25})
     basic = {'xref': 'x', 'yref': 'y', 'x0': 0, 'x1': 0, 'y0': 0, 'y1': 0}
     chart.add_shape(**basic, type='rect', name='Callout source',
                     line={'color': DETAIL_INK, 'width': 1, 'dash': 'dash'})
@@ -455,7 +455,14 @@ def _position_detail_callout(chart, view_x, view_y):
     layout = chart.layout
     height = view_y[1] - view_y[0]
     width = view_x[1] - view_x[0]
-    fx, fy, fw, _ = INSET_FRAME
+    margin = layout.margin
+    aspect = max(1, layout.width - margin.l - margin.r) / max(1, layout.height - margin.t - margin.b)
+    series = ((trace.x, trace.y) for trace in chart.data if trace.xaxis in (None, 'x') and trace.visible not in (False, 'legendonly'))
+    (fx, fy, fw, fh), (ix, iy, iw, ih) = inset_geometry(series, view_x, view_y, aspect)
+    layout.xaxis2.domain, layout.yaxis2.domain = (ix, ix+iw), (iy, iy+ih)
+    for shape in layout.shapes:
+        if shape.name in ('Inset frame', 'Inset surround'):
+            shape.update(x0=fx, x1=fx+fw, y0=fy, y1=fy+fh)
     a, b = view_x[0] + fx * width, view_x[0] + (fx+fw) * width
     c = view_y[0] + fy * height
     box, *leaders = [shape for shape in layout.shapes if (shape.name or '').startswith('Callout ')]
