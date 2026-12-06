@@ -918,7 +918,7 @@ class PreviewSession:
                 individuals = {g: [analysed.get(specimen_id(r)) or self.selected_record(r, spec)
                                    for r in self._load(g)] for g in self.visible_groups(state['groups'])}
                 source_rows = [{"group": g, "sample": r["sample"], "file": r["source_file"],
-                                "sha256_at_load": r["source_sha256"]} for g, rows in individuals.items() for r in rows]
+                                "sha256_at_load": r["source_sha256"]} for g, rows in records.items() for r in rows]
                 return {"figure": fig, "svg": buffer.getvalue(), "state": deepcopy(state),
                         "graph_spec": spec, "sources": source_rows, "log": stream.getvalue(),
                         "seconds": perf_counter() - start, "n_samples": len(source_rows),
@@ -984,12 +984,20 @@ class PreviewSession:
         destination = self.output_root(self._export_groups(results)) / graph / stamp
         destination.mkdir(parents=True, exist_ok=False)
         state = {**result['state'], 'groups': self._export_groups(results)}
+        sources = {r['file']: r for view in results for r in view['sources']}
+        if include_tables:
+            for view in results:
+                for group, rows in view.get('individual_export_records', {}).items():
+                    for row in rows:
+                        file = row['source_file']
+                        sources.setdefault(file, {'group': group, 'sample': row['sample'],
+                                                  'file': file, 'sha256_at_load': row['source_sha256']})
         metadata = {
             'specimen_fit_policy': self.fit_provenance(state),
             "format": "tensile-workbench-v18", "created": datetime.now().astimezone().isoformat(),
             "settings": state, "graph_definition": result["graph_spec"],
             "effective_wh_settings": self._wh_settings(state, result["graph_spec"]),
-            "sources": list({r['file']: r for view in results for r in view['sources']}.values()), "python": platform.python_version(),
+            "sources": list(sources.values()), "python": platform.python_version(),
             "engine": self.engine_path.name,
             "engine_sha256_at_load": self.engine_sha256,
             "project": self.project,
