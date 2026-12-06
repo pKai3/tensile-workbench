@@ -298,8 +298,9 @@ Exported **Import counts** and **Import issues** preserve this information.
 The main **Specimens** export blanks every property excluded by the effective
 data-use policy, including fully excluded specimens. Its numeric column means,
 sample SDs and counts therefore agree with **Summary**. **Raw specimen values**
-retains unmasked values for inspection, with the same stable IDs and policy
-columns; ordinary averages of that sheet do not represent the eligible population.
+appears only if at least one available property value was blanked in **Specimens**.
+It retains those values for inspection, with the same stable IDs and policy columns.
+Do not use that sheet to calculate averages for the eligible population.
 
 Automatic Location records its operator label and trailing numeric token in
 Audit. Suspected treatment/date/repeat tokens and locations above the declared

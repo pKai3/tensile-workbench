@@ -392,6 +392,19 @@ class PartialDataTests(unittest.TestCase):
         frames = app.session.property_tables(app.state(), app._current()['definition'])
         self.assertEqual(frames['tensile_samples'].iloc[1]['Data use mode'], 'after_uts')
 
+    def test_results_omit_redundant_raw_sheet_with_or_without_shape_exclusion(self):
+        for mode in ('all', 'exclude_shape'):
+            with self.subTest(mode=mode):
+                self.mode(2, mode)
+                with redirect_stdout(io.StringIO()):
+                    path = self.session.export_properties(self.state, self.session.graphs[0])
+                with pd.ExcelFile(path / 'Selection_test_results.xlsx') as book:
+                    self.assertNotIn('Raw specimen values', book.sheet_names)
+                    specimens = pd.read_excel(book, sheet_name='Specimens')
+                self.assertEqual(len(specimens), 3)
+                self.assertEqual(specimens.iloc[1]['Data use'], DATA_MODES[mode])
+                self.assertTrue(np.isfinite(specimens.iloc[1]['Elongation (%) · Calc']))
+
     def test_exports_keep_policy_and_independent_landmark_counts(self):
         self.mode(2, 'after_uts')
         with redirect_stdout(io.StringIO()):

@@ -912,7 +912,7 @@ class PropertyTablesView:
                                'Choose <b>This analysis only</b> for an explicit exception; choose <b>Global default</b> to remove it. '
                                'Other analyses’ explicit overrides are preserved. '
                                'Excluded values stay visible, crossed out. The Specimens export blanks ineligible values; '
-                               'Raw specimen values preserves them for inspection with their policy. '
+                               'Raw specimen values appears only if it restores a blanked value for inspection. '
                                'Duplicate candidates are withheld until only one copy remains included. '
                                'After UTS: keep YS, UTS, E and uniform EL / pre-peak WH. After yield: keep YS, UTS and E only. '
                                'Unreliable throughout: keep UTS only, assuming the stress record is sound. '
