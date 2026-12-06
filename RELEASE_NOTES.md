@@ -1,13 +1,12 @@
-# Tensile Workbench 1.0.23
+# Tensile Workbench 1.0.24
 
-- The results workbook now keeps all specimen measurements on one **Specimens**
-  sheet. Amber cells mark values excluded from **Summary**; the **Data use**
-  column explains exclusions, including those that affect curve shape only.
-  Use **Summary** for eligible averages because Excel ignores cell colour.
-- The curves workbook now exports each loaded specimen in the selected groups,
-  even if its individual trace is hidden or excluded from group calculations.
-  **Curve checks** records why a specimen was excluded and which strain basis
-  its export uses. Group averages and plot counts still respect exclusions.
+- The **Considère criterion** card under Work hardening offers group-average
+  and individual-specimen plots. Compare true stress with the hardening rate,
+  see the measured UTS landmarks, and export the curves and necking metrics.
+- Choose the full range, the necking region, the full range with an inset, or
+  any combination. The **Axis limits** tab brings overview and necking controls
+  together, with automatic bounds and manual overrides.
+- Plot settings apply in one refresh when the dialog closes.
 
 Use **Check for updates → Install update and restart** in the desktop app.
 Saved analyses, specimen overrides, data and output folders are preserved.
