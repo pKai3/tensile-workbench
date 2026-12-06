@@ -262,6 +262,21 @@ def resize_chart(chart, width, *, focused=False, viewport_height=None):
     label_columns = max(4, int(((width - left - right) / legend_columns - 55) / 6.5))
     legend_rows = []
     categories = (chart.layout.meta or {}).get('category_labels')
+    single_line = (chart.layout.meta or {}).get('considere_group_legend', False)
+    legend_font, legend_x, legend_pixels = 12, 0, 0
+    if single_line:
+        from matplotlib.textpath import TextPath
+        labels = [' '.join(trace.meta['legend_label'].splitlines()) for trace in chart.data if trace.showlegend]
+        legend_columns = max(1, (len(labels) + 1) // 2)
+        longest = max((TextPath((0, 0), label, size=1).get_extents().width for label in labels), default=0)
+        legend_pixels = (width - right - 10) / legend_columns - 10
+        legend_font = min(12, (legend_pixels - 40) / max(1, longest))
+        single_line = width >= 540 and legend_font >= 6
+        if single_line:
+            legend_x = (10 - left) / (width - left - right)
+        else:
+            legend_font, legend_columns = 12, 1 if width - left - right < 240 else 2
+            label_columns = max(4, int(((width - left - right) / legend_columns - 55) / 6.5))
     axis_footer = 76
     with chart.batch_update():
         if categories is not None:
@@ -275,7 +290,7 @@ def resize_chart(chart, width, *, focused=False, viewport_height=None):
         for trace in sorted(chart.data, key=lambda trace: trace.legendrank if trace.legendrank is not None else 1000):
             if trace.showlegend:
                 label = trace.meta['legend_label']
-                display_label = wrapped(label, label_columns)
+                display_label = escape(' '.join(label.splitlines())) if single_line else wrapped(label, label_columns)
                 trace.name = display_label
                 # FigureWidget batches assignments until the context exits.
                 legend_rows.append(18 * (display_label.count('<br>') + 1) + 8)
@@ -289,7 +304,9 @@ def resize_chart(chart, width, *, focused=False, viewport_height=None):
         chart.update_layout(width=width, height=plot_height + top + bottom,
             margin=dict(l=left, r=right, t=top, b=bottom),
             legend=dict(y=-axis_footer / plot_height, orientation='h',
-                        entrywidth=1 / legend_columns, entrywidthmode='fraction',
+                        x=legend_x, font=dict(size=legend_font),
+                        entrywidth=legend_pixels if single_line else 1 / legend_columns,
+                        entrywidthmode='pixels' if single_line else 'fraction',
                         traceorder='normal', tracegroupgap=0))
         if hasattr(chart.layout.legend, 'maxheight'):
             chart.layout.legend.maxheight = max(30, legend_height + 10)
@@ -388,6 +405,9 @@ def figure_to_plotly(figure, *, width=640):
     """
     if len(figure.axes) == 1:
         result = _axis_to_plotly(figure.axes[0], width=width)
+        if hasattr(figure, '_considere_data') and not figure._considere_is_specimen:
+            result.layout.meta = {**(result.layout.meta or {}), 'considere_group_legend': True}
+            resize_chart(result, width)
         inset = getattr(figure, '_considere_inset', None)
         if inset is not None:
             _add_considere_inset(result, inset, width)

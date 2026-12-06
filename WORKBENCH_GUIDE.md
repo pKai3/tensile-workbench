@@ -145,8 +145,9 @@ pre-UTS response, the necking region on its own, and full range with that
 region enlarged in a framed inset. The window follows the measured UTS
 points by default. In **Axis limits**, untick **Automatic necking window**
 to set both bounds.
-**Axis limits** sets the overview X maximum and independent overview and
-necking Y limits, without changing the calculations. In either Considère card’s **Settings**, set
+**Axis limits** opens a dropdown with independent automatic/manual controls
+for the overview X maximum, overview Y limits and necking window and Y limits.
+These settings do not change the calculations. In either Considère card’s **Settings**, set
 **Minimum total true strain (%)** to crop the overview x-axis independently
 of the plastic-strain calculation cutoff. Zero shows the full range. The
 necking window, metrics and curve data are unchanged. For each selected group,

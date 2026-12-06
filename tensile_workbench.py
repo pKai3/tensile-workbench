@@ -16,9 +16,9 @@ from time import perf_counter
 from workbench_project import ProjectStore, ProjectConflict, validate_project
 from tensile_plot_view import DualPlotView, GroupCheckboxes
 from tensile_considere import (FAMILY as CONSIDERE, SPECIMEN_FAMILY as CONSIDERE_SPECIMEN,
-    FAMILIES as CONSIDERE_FAMILIES, LAYOUTS as CONSIDERE_LAYOUTS, LAYOUT_LABELS as CONSIDERE_LABELS, NECKING_DEFAULTS, metric_columns as considere_columns, render_considere, selected_layouts, specimen_models, summary_html)
+    FAMILIES as CONSIDERE_FAMILIES, LAYOUTS as CONSIDERE_LAYOUTS, LAYOUT_LABELS as CONSIDERE_LABELS, NECKING_DEFAULTS, metric_columns as considere_columns, render_considere, selected_layouts, specimen_models, summary_html, automatic_necking_window, window_y_limits)
 from tensile_plot_picker import PlotPicker, review_selector_css, compact_button_css
-from tensile_popup import SettingsPopup
+from tensile_popup import SettingsPopup, axis_limits_dropdown
 from tensile_help import help_html, help_widget, control_row, notice_widget, HelpTooltips
 from tensile_move_review import MoveReview
 from tensile_overrides import clear_disabled
@@ -741,7 +741,7 @@ class PreviewSession:
             display_max = state.get("considere_max_true_strain", 0.0)
             if (isinstance(display_max, bool) or not isinstance(display_max, (int, float))
                     or not math.isfinite(display_max) or (display_max != 0 and display_max <= display_min)):
-                raise ValueError("Maximum total true strain must exceed the minimum, or be 0 for automatic.")
+                raise ValueError("Maximum total true strain must exceed the minimum.")
         if state["poly_order"] not in (1, 2, 3, 4, 5):
             raise ValueError("Polynomial order must be 1–5.")
         for key in AXIS_DEFAULTS:
@@ -757,6 +757,7 @@ class PreviewSession:
         if state['family'] in CONSIDERE_FAMILIES and 'considere_region' not in state:
             state = {**state, 'considere_region': selected_layouts(state)[0]}
         key_state = deepcopy(state)
+        key_state.pop('considere_manual_max_true_strain', None)
         for key in ("families", "show_both_versions", "graph_index", VARIANTS_KEY, SPECIMEN_VARIANTS_KEY, *VIEW_ONLY_SETTINGS):
             key_state.pop(key, None)
         family = state["family"]
@@ -1276,10 +1277,19 @@ class TensileWorkbench:
             ("tail_window", "Tail fit window (pp)", .1, 10, .1, False),
             ("tail_setback", "Tail setback (pp)", 0, 2, .01, False),
         )
-        self.controls['considere_max_true_strain'] = w.FloatText(value=0, continuous_update=False,
+        overview_max = self.controls['considere_max_true_strain'] = w.BoundedFloatText(
+            value=10, min=0.000001, max=1000, step=.1, continuous_update=False, disabled=True,
             description='Maximum total true strain (%)', style={'description_width': 'initial'},
             layout=w.Layout(width='min(100%, 480px)'))
-        self.controls['considere_max_true_strain'].tooltip = 'Overview axis only. Enter 0 for automatic.'
+        self.considere_overview_x_auto = w.Checkbox(description='Automatic', value=True, indent=False)
+        def sync_overview_max(change):
+            overview_max.disabled = change['new']
+            self._changed(change)
+        self.considere_overview_x_auto.observe(sync_overview_max, names='value')
+        self._considere_axis_readouts = {}
+        self.considere_overview_x_options = w.VBox([
+            w.HTML('<b>Overview X-axis (%)</b>'), self.considere_overview_x_auto,
+            self._considere_axis_fields('overview_x', self.considere_overview_x_auto, [overview_max])])
         neck_auto = self.controls['considere_necking_auto'] = w.Checkbox(
             description='Automatic necking window', value=True, indent=False)
         neck_controls = []
@@ -1291,7 +1301,7 @@ class TensileWorkbench:
             for control in neck_controls:
                 control.disabled = change['new']
         neck_auto.observe(sync_necking_controls, names='value')
-        self.considere_necking_options = w.VBox([neck_auto, self._row(neck_controls)])
+        self.considere_necking_options = w.VBox([neck_auto, self._considere_axis_fields('necking_x', neck_auto, neck_controls)])
         layouts = self.controls['considere_layouts'] = w.SelectMultiple(options=CONSIDERE_LAYOUTS, value=('full',))
         layout_boxes = {key: w.Checkbox(description=label, value=key in layouts.value,
                                         indent=False, layout=w.Layout(width='auto'))
@@ -1343,6 +1353,8 @@ class TensileWorkbench:
             auto = w.Checkbox(description="Automatic", indent=False)
             lo, hi = w.FloatText(description="Min:", continuous_update=False), w.FloatText(description="Max:", continuous_update=False)
             row = w.VBox([w.HTML("<b>" + title + "</b>"), auto, self._row([lo, hi])])
+            if key.startswith('considere_'):
+                row.children = (*row.children[:2], self._considere_axis_fields(key, auto, [lo, hi]))
             self.axes[key] = (auto, lo, hi, row)
         for label, family in FAMILIES:
             self.title_inputs[family] = w.Text(description=label, continuous_update=False,
@@ -1484,13 +1496,11 @@ class TensileWorkbench:
             axes = w.Accordion(children=[w.VBox([self.axes[key][3] for key in axis_keys])], selected_index=None)
             axes.set_title(0, 'Axes · this plot' if property_plot or family == GROUP_FAMILY else "Axes · linked across " + ("WH plots" if wh else "tensile plots"))
             if family in CONSIDERE_FAMILIES:
-                limits = w.Accordion(children=[w.VBox([
-                    w.HTML('<b>Overview</b> · An X maximum of 0 is automatic.'),
-                    self.controls['considere_max_true_strain'], self.axes['considere_overview_ylim'][3],
+                limits = axis_limits_dropdown(w, [
+                    self.considere_overview_x_options, self.axes['considere_overview_ylim'][3],
                     w.HTML('<b>Necking region</b> · These limits apply to the small plot and inset.'),
                     self.considere_necking_options, self.axes['considere_necking_ylim'][3],
-                ])], selected_index=None)
-                limits.set_title(0, 'Axis limits')
+                ])
                 basis = 'each selected group’s eligible specimens' if family == CONSIDERE_SPECIMEN else 'the included group averages'
                 local += [w.HTML(f'Plots {basis}. A total true-strain minimum of 0 shows the full overview.'),
                           self.considere_layout_options, limits]
@@ -1550,7 +1560,8 @@ class TensileWorkbench:
             settings = w.Accordion(children=[w.VBox(local)], selected_index=None)
             settings.set_title(0, "Settings")
             self.plot_settings[family] = settings
-        self.plot_picker = PlotPicker(w, self.family_boxes, self.plot_settings)
+        self.plot_picker = PlotPicker(w, self.family_boxes, self.plot_settings,
+            on_settings_open=self._refresh_considere_axis_readouts)
         self.plot_selectors = self.plot_picker.cards
         self.plot_options = self.plot_picker.ui
         self._add_control_help()
@@ -1739,6 +1750,9 @@ class TensileWorkbench:
 
     def state(self):
         state = {key: control.value for key, control in self.controls.items()}
+        state['considere_manual_max_true_strain'] = state['considere_max_true_strain']
+        if self.considere_overview_x_auto.value:
+            state['considere_max_true_strain'] = 0.0
         state["groups"] = list(state["groups"])
         state[COLOR_SLOTS] = self.session.color_slots({**state, COLOR_SLOTS: self._color_slots})
         state['group_order'] = list(self._display_order)
@@ -1904,10 +1918,13 @@ class TensileWorkbench:
             # Preserve missing groups rather than silently dropping them on save.
             self._refresh_group_choices(state['groups'])
             self._variable_options(state.get('properties_by_group_x_variable', ''))
+            self.considere_overview_x_auto.value = not state.get('considere_max_true_strain', 0)
             for key, control in self.controls.items():
                 value = state.get(key, {"color_palette": DEFAULT_PALETTE, "export_tables": False, "live_update": False, "plot_width": 640, "renderer": "static", "considere_min_true_strain": 0.0, "considere_max_true_strain": 0.0, **NECKING_DEFAULTS, **PROPERTY_DEFAULTS, **GROUP_DEFAULTS}.get(key, control.value))
                 if key == "groups":
                     value = tuple(self.session.visible_groups(value))
+                if key == 'considere_max_true_strain':
+                    value = value or state.get('considere_manual_max_true_strain') or 10.0
                 if key == 'considere_layouts':
                     value = selected_layouts(state)
                 if isinstance(control, (self.w.IntSlider, self.w.FloatSlider)):
@@ -2119,6 +2136,7 @@ class TensileWorkbench:
         self._refresh_specimen_variables()
         self._cancel_delete_graph()
         self._sync_disabled()
+        self._refresh_considere_axis_readouts(self.plot_picker._settings_family)
         self.export_button.disabled = True
         if not self.save_current():
             return
@@ -2945,12 +2963,61 @@ class TensileWorkbench:
         finally:
             self.table_export_button.disabled = False
 
+    def _considere_axis_fields(self, key, auto, manual):
+        w = self.w
+        readouts = [w.Text(description=field.description, disabled=True, value='—',
+                           style={'description_width': field.style.description_width},
+                           layout=w.Layout(**field.layout.get_state(drop_defaults=True)))
+                    for field in manual]
+        self._considere_axis_readouts[key] = readouts
+        row = self._row(manual)
+        def toggle(change):
+            row.children = tuple(readouts if change['new'] else manual)
+        auto.observe(toggle, names='value')
+        toggle({'new': auto.value})
+        return row
+
+    def _refresh_considere_axis_readouts(self, family):
+        if family not in CONSIDERE_FAMILIES:
+            return
+        boxes = self._considere_axis_readouts
+        values = {key: [] for key in boxes}
+        for result in self._results:
+            if result['state']['family'] != family:
+                continue
+            fig = result['figure']
+            data = fig._considere_data
+            (xlo, xhi), y_base = fig._considere_auto_base
+            overview_min = self.controls['considere_min_true_strain'].value
+            overview_max = (xhi if self.considere_overview_x_auto.value else
+                            self.controls['considere_max_true_strain'].value)
+            values['overview_x'].append((xhi,))
+            if overview_min > 0 or not self.considere_overview_x_auto.value:
+                window = (overview_min or xlo, overview_max)
+                y_overview = window_y_limits(data, window) if window[0] < window[1] else None
+            else:
+                y_overview = y_base
+            if y_overview:
+                values['considere_overview_ylim'].append(y_overview)
+            auto_window = automatic_necking_window(data)
+            values['necking_x'].append(auto_window)
+            neck_window = (auto_window if self.controls['considere_necking_auto'].value else
+                           tuple(self.controls[k].value for k in ('considere_necking_min', 'considere_necking_max')))
+            if neck_window[0] < neck_window[1] and (y_neck := window_y_limits(data, neck_window)):
+                values['considere_necking_ylim'].append(y_neck)
+        for key, fields in boxes.items():
+            for index, field in enumerate(fields):
+                distinct = sorted({round(float(row[index]), 3) for row in values[key]})
+                field.value = ('—' if not distinct else f'{distinct[0]:g}' if len(distinct) == 1
+                               else f'{distinct[0]:g} to {distinct[-1]:g}')
+
     @busy('Preparing selected plots…')
     def update(self, save=True):
         if self._busy or (save and not self.save_current()):
             return
         state = self.state()
         self._results, self._signature = [], None
+        self._refresh_considere_axis_readouts(self.plot_picker._settings_family)
         self.export_button.disabled = True
         self._refresh_properties()
         if not state["groups"] or not state["families"]:
@@ -3021,6 +3088,7 @@ class TensileWorkbench:
                 self.status.value = 'Choose sample groups for the specimen plots. Workspace tables are unchanged.'
                 return
             self.viewer.set_items(items)
+            self._refresh_considere_axis_readouts(self.plot_picker._settings_family)
             self._signature = self._current_signature()
             self.details.value = "\n\n".join(messages)
             self.status.value = f"{len(self._results)} plots ready in {perf_counter()-start:.2f} s" + (f" · {failed} unavailable (see details)" if failed else "") + " · no results exported."

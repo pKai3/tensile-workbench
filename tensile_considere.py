@@ -161,9 +161,8 @@ def automatic_necking_window(data):
     return (max(data_start, earliest - before), latest + after)
 
 
-def fit_window(ax, data, window):
+def window_y_limits(data, window):
     left, right = window
-    ax.set_xlim(left, right)
     visible = []
     for curve in data.values():
         x = curve['strain']
@@ -177,21 +176,26 @@ def fit_window(ax, data, window):
     if visible:
         lo, hi = min(visible), max(visible)
         pad = max(25, (hi - lo) * .08)
-        ax.set_ylim(lo - pad, hi + pad)
+        return lo - pad, hi + pad
+    return None
+
+
+def fit_window(ax, data, window):
+    ax.set_xlim(window)
+    if (limits := window_y_limits(data, window)) is not None:
+        ax.set_ylim(limits)
     else:
         ax.text(.5, .5, 'No data in the displayed strain window', transform=ax.transAxes, ha='center')
 
 
 def detail_bounds(inset_x, inset_y, overview_x, overview_y):
-    """Pad relative to the overview so a tight detail still has breathing room."""
-    left, right = max(inset_x[0], overview_x[0]), min(inset_x[1], overview_x[1])
+    """Match the inset strain bounds, with padding only in stress."""
+    left, right = inset_x
     bottom, top = max(inset_y[0], overview_y[0]), min(inset_y[1], overview_y[1])
-    if left >= right or bottom >= top:
+    if max(left, overview_x[0]) >= min(right, overview_x[1]) or bottom >= top:
         return None
-    dx = (overview_x[1] - overview_x[0]) * .045
     dy = (overview_y[1] - overview_y[0]) * .055
-    return (max(left - dx, overview_x[0]), max(bottom - dy, overview_y[0]),
-            min(right + dx, overview_x[1]), min(top + dy, overview_y[1]))
+    return left, max(bottom - dy, overview_y[0]), right, min(top + dy, overview_y[1])
 
 
 def inset_geometry(curves, overview_x, overview_y, aspect):
@@ -289,6 +293,7 @@ def render_considere(engine, models, *, title, region, color_map, name_overrides
         engine.plt.close(fig)
         detail = '; '.join(f"{row.get('specimen', row['group'])}: {row['status']}" for row in rows)
         raise ValueError('No usable pre-UTS curves.' + (' ' + detail if detail else ''))
+    fig._considere_auto_base = (ax.get_xlim(), ax.get_ylim())
     detail_window = (necking_window if necking_window is not None else automatic_necking_window(data)) if region != 'full' else None
     window = detail_window if region == 'necking' else None
     if region != 'necking':
@@ -307,13 +312,20 @@ def render_considere(engine, models, *, title, region, color_map, name_overrides
     ax.set_title(title, pad=22)
     ax.text(0, 1.015, 'Solid: true stress   ·   Dashed: hardening   ·   ▲: measured UTS',
             transform=ax.transAxes, fontsize=9, va='bottom')
-    # Unwrapped group names in a multi-column legend can make tight_layout
-    # shrink the whole plotting area. Keep the same compact legend treatment
-    # for all Considère layouts; only the displayed legend labels are wrapped.
     handles, labels = ax.get_legend_handles_labels()
-    ax.legend(handles, [fill(label, width=39) for label in labels],
-              loc='upper center', bbox_to_anchor=(.5, -.15),
-              ncol=min(2, len(labels)), fontsize='small')
+    if specimen_group is None:
+        from matplotlib.textpath import TextPath
+        labels = [' '.join(label.splitlines()) for label in labels]
+        columns = max(1, (len(labels) + 1) // 2)
+        longest = max((TextPath((0, 0), label, size=1).get_extents().width for label in labels), default=0)
+        point_width = fig.get_figwidth() * 72 * .80
+        font_size = min(9, point_width / columns / (longest + 5))
+        ax.legend(handles, labels, loc='upper left', bbox_to_anchor=(0, -.15, 1, 0),
+                  mode='expand', ncol=columns, fontsize=font_size)
+    else:
+        ax.legend(handles, [fill(label, width=39) for label in labels],
+                  loc='upper center', bbox_to_anchor=(.5, -.15),
+                  ncol=min(2, len(labels)), fontsize='small')
     ax.grid(True, linestyle='--', alpha=.4)
     fig.tight_layout()
     if region == 'inset':

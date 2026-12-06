@@ -124,20 +124,20 @@ class ConsidereIntegration(unittest.TestCase):
             self.assertEqual(tuple(inset_chart.layout.xaxis2.range), (4, 8))
             shapes = {shape.name: shape for shape in inset_chart.layout.shapes}
             box = shapes['Callout source']
+            self.assertEqual((box.x0, box.x1), tuple(inset_chart.layout.xaxis2.range))
+            self.assertLess(box.y0, inset_chart.layout.yaxis2.range[0])
+            self.assertGreater(box.y1, inset_chart.layout.yaxis2.range[1])
             frame = shapes['Inset frame']
-            self.assertLess(box.x0, 3.8)
             self.assertEqual(tuple(inset_chart.layout.xaxis.range), cropped['figure'].axes[0].get_xlim())
             self.assertEqual(tuple(inset_chart.layout.yaxis.range), cropped['figure'].axes[0].get_ylim())
-            self.assertEqual(box.x1, min(8 + (inset_chart.layout.xaxis.range[1]-1)*.045,
-                                         inset_chart.layout.xaxis.range[1]))
-            self.assertGreater(box.y1, inset_chart.layout.yaxis2.range[1])
-            self.assertLess(box.y0, inset_chart.layout.yaxis2.range[0])
             layout = inset_chart.layout
             width = layout.width - layout.margin.l - layout.margin.r
             height = layout.height - layout.margin.t - layout.margin.b
             self.assertAlmostEqual((1-frame.x1)*width, (1-frame.y1)*height)
             self.assertGreater((1-frame.x1)*width, 20)
             static_ax = combined['figure'].axes[0]
+            source = next(p for p in static_ax.patches if hasattr(p, 'get_width') and not p.get_fill())
+            self.assertEqual((source.get_x(), source.get_x()+source.get_width()), (4, 8))
             outer = next(p for p in static_ax.patches if hasattr(p, 'get_width') and p.get_fill())
             axes_box = static_ax.get_position()
             width_px = axes_box.width * combined['figure'].get_figwidth()
@@ -159,14 +159,28 @@ class ConsidereIntegration(unittest.TestCase):
             self.assertEqual(inset_chart.layout.margin.r, 25)
             self.assertTrue(all(trace.zorder in (None, 0) for trace in inset_chart.data))
             settings = app.plot_settings[FAMILY].children[0].children
-            limits = next(w for w in settings if hasattr(w, 'get_title') and w.get_title(0) == 'Axis limits')
-            controls = limits.children[0].children
+            limits = next(w for w in settings if 'tw-axis-popover-host' in w._dom_classes)
+            trigger, menu = limits.children
+            self.assertEqual(trigger.description, 'Axis limits')
+            self.assertIn('tw-axis-popover', menu._dom_classes)
+            app._refresh_considere_axis_readouts(FAMILY)
+            automatic_max, = app._considere_axis_readouts['overview_x']
+            self.assertTrue(automatic_max.disabled)
+            self.assertAlmostEqual(float(automatic_max.value), full['figure']._considere_auto_base[0][1], places=3)
+            controls = menu.children
+            self.assertIs(controls[0], app.considere_overview_x_options)
+            maximum = app.controls['considere_max_true_strain']
+            self.assertTrue(maximum.disabled)
+            app.considere_overview_x_auto.value = False
+            maximum.value = 7.25
+            self.assertFalse(maximum.disabled)
+            self.assertEqual(app.state()['considere_max_true_strain'], 7.25)
+            app.considere_overview_x_auto.value = True
+            self.assertEqual(app.state()['considere_max_true_strain'], 0)
+            self.assertEqual(app.state()['considere_manual_max_true_strain'], 7.25)
             necking_x = controls.index(app.considere_necking_options)
             self.assertIs(controls[necking_x + 1], app.axes['considere_necking_ylim'][3])
             self.assertNotIn(app.considere_necking_options, settings)
-            settings_before = app.state()
-            limits.selected_index = 0
-            self.assertEqual(app.state(), settings_before)
             plastic = settings.index(app.controls['min_plastic_strain'])
             self.assertIn('(for calculation)', settings[plastic].description)
             self.assertIs(settings[plastic+1], app.controls['considere_min_true_strain'])
@@ -191,7 +205,7 @@ class ConsidereIntegration(unittest.TestCase):
             self.assertFalse(box.visible)
             inset_chart.layout.xaxis.range = (2, 7)
             self.assertTrue(box.visible)
-            self.assertEqual(box.x1, 7)
+            self.assertEqual((box.x0, box.x1), (4, 8))
             self.assertEqual(sum(bool(trace.showlegend) for trace in inset_chart.data), 1)
             self.assertEqual({trace.legendgroup for trace in inset_chart.data if trace.mode != 'none'}, {group})
             self.assertIn('Residual at UTS', app.viewer.summary.value)
@@ -248,7 +262,13 @@ class ConsidereIntegration(unittest.TestCase):
             min_plastic_strain_percent=.2, num_points=100, wh_filter_settings={})
         self.addCleanup(tensile_core.plt.close, fig)
         self.assertGreater(fig.axes[0].get_position().width, .8)
-        self.assertTrue(all('\n' in label.get_text() for label in fig.axes[0].get_legend().get_texts()))
+        legend = fig.axes[0].get_legend()
+        self.assertTrue(all('\n' not in label.get_text() for label in legend.get_texts()))
+        fig.canvas.draw()
+        self.assertEqual(len({round(label.get_window_extent().y0) for label in legend.get_texts()}), 2)
+        chart = figure_to_plotly(fig, width=760)
+        self.assertEqual(chart.layout.legend.entrywidthmode, 'pixels')
+        self.assertTrue(all('<br>' not in trace.name for trace in chart.data if trace.showlegend))
 
     def test_specimen_plots_are_per_group_and_keep_distinct_measured_peaks(self):
         with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):
