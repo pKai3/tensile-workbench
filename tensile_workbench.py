@@ -911,13 +911,20 @@ class PreviewSession:
                 # PNG exports retain the independent 600-DPI setting.
                 buffer = io.BytesIO()
                 fig.savefig(buffer, format="svg")
+                # Keep workbook data separate from the plot/mean population.
+                # Reuse corrected records where the analysis already prepared
+                # them; fully excluded specimens retain their acquired data.
+                analysed = {specimen_id(r): r for rows in records.values() for r in rows}
+                individuals = {g: [analysed.get(specimen_id(r)) or self.selected_record(r, spec)
+                                   for r in self._load(g)] for g in self.visible_groups(state['groups'])}
                 source_rows = [{"group": g, "sample": r["sample"], "file": r["source_file"],
-                                "sha256_at_load": r["source_sha256"]} for g, rows in records.items() for r in rows]
+                                "sha256_at_load": r["source_sha256"]} for g, rows in individuals.items() for r in rows]
                 return {"figure": fig, "svg": buffer.getvalue(), "state": deepcopy(state),
                         "graph_spec": spec, "sources": source_rows, "log": stream.getvalue(),
                         "seconds": perf_counter() - start, "n_samples": len(source_rows),
                         "export_records": records if family in (*PROPERTY_FAMILIES, GROUP_FAMILY, SPECIMEN_FAMILY) else shape_records,
-                        "export_models": models}
+                        "export_models": models, "individual_export_records": individuals,
+                        "individual_wh_settings": wh if family.startswith('work_hardening') else None}
             finally:
                 # Avoid duplicate notebook displays and accumulating open figures.
                 # Figure objects remain usable for an explicit later PNG export.
@@ -1526,7 +1533,7 @@ class TensileWorkbench:
             'properties_by_group_x_variable': 'Use ordered sample group names, or plot against a saved numeric custom variable.',
             'properties_by_group_line_style': 'Choose how neighbouring means are connected. These lines are not fitted trends.',
             'color_palette': 'Set the group colours for this analysis. Explicit group colour overrides take precedence.',
-            'export_tables': 'Include Excel property tables and curve data with the exported plot set.',
+            'export_tables': 'Include Excel property tables and curve data. Curve workbooks include every loaded specimen from the selected groups, with exclusions marked.',
             'columns': 'Choose how many plot panels fit across the results area. Exported figures are unchanged.',
             'plot_width': 'Set the preferred preview width. Panels also adapt to the space available.',
             'landmark_points': 'Number of plotting-grid points in each aligned curve stage; raw measurements are retained.',

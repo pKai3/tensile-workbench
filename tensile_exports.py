@@ -10,7 +10,8 @@ import numpy as np
 import pandas as pd
 from tensile_gauge import group_basis_label, group_policy
 from tensile_fit import fit_display_places
-from tensile_fracture import FRACTURE_METHOD
+from tensile_fracture import FRACTURE_METHOD, endpoint_available
+from tensile_selection import DATA_MODES, curve_allowed, record_mode
 from tensile_order import sort_group_frame
 from tensile_locations import LOCATION, SPECIMEN_COUNT
 
@@ -209,7 +210,7 @@ def export_results(frames, path, metadata):
         'instron_sources': 'CSV summaries take priority over PDF result tables. PDF fallback preserves printed specimen rows, units and precision; Audit identifies source files, format, pages and hashes. Without a summary, Calc and raw curves remain available, Instron values remain blank and filenames identify specimens. Missing summaries do not imply failed name/UTS agreement. Missing gauge metadata cannot be reconstructed.',
         'checks': 'Failure/review messages appear in the Specimens Checks column. Identity is verified by name/export row and original CSV UTS agreement within printed-digit rounding tolerance. EL is not an identity check and differences from Instron break EL are not matching failures. Unverified assignments keep candidate values in Audit but withhold reference statistics, gauge reconstruction and automatic Location. No numerical rematching. Duplicate candidates contribute no results until the existing Data use controls retain one copy.',
         'table_layout': 'Summary and Specimens share the viewer\'s property names, order, analysis basis and blank-value rules. Uniform elongation and tensile toughness retain Calc and Instron columns; unsupported or missing imports remain blank. Elongation has Instron, Calc and Reconstruct columns. Summary mean, SD and n are separate numeric columns. Specimens adds a stable Specimen ID to join Audit. Audit contains source, fit, gauge and comparison details, not an additional user table.',
-        'selection': 'Global specimen data-use modes apply unless this analysis explicitly overrides them. After-UTS AVE failure retains YS/UTS/E/uniform EL and pre-peak WH; after-yield failure retains YS/UTS/E; unreliable strain throughout retains UTS only. All partial modes exclude full tensile shape, failure EL and full-test toughness, including corresponding Instron properties. Specimens contains eligible numeric values only, so spreadsheet averages reproduce Summary. Raw specimen values retains unmasked inspection values with the same identities and exclusion flags; do not use that sheet for eligible-population averages. Hard-ignored ! files never load.',
+        'selection': 'Global specimen data-use modes apply unless this analysis explicitly overrides them. After-UTS AVE failure retains YS/UTS/E/uniform EL and pre-peak WH; after-yield failure retains YS/UTS/E; unreliable strain throughout retains UTS only. All partial modes exclude full tensile shape, failure EL and full-test toughness, including corresponding Instron properties. Specimens contains eligible numeric values only, so spreadsheet averages reproduce Summary. Raw specimen values retains unmasked inspection values with the same identities and exclusion flags; do not use that sheet for eligible-population averages. Individual curve exports retain every loaded specimen in the selected groups, even when hidden or excluded; Curve checks gives data-use mode and reason. Measured inspection curves are not inputs to averages. Hard-ignored ! files never load.',
         'landmark_populations': 'Trusted eligible curves supply stage shapes, remapped between each property\'s eligible group mean coordinates. Strength and elongation may have different n. Error bars are coordinate-specific specimen SD, not fit uncertainty. No shape or invalid ordered mean landmarks means no curve. Pointwise curves use eligible shape specimens only.',
         'strength_el_populations': 'Individual strength-EL dots always require both eligible values. Each plot independently selects all eligible values per property (default) or paired specimens for group means and sample SDs. In independent mode each axis has its own count, SD requires at least two values on that axis, and the group marker need not be the centre of the dots. Summary tables always use property-specific populations. Saved settings/views record ys_vs_el_mean_population and uts_vs_el_mean_population; absent keys use independent in this version. Explicit saved choices are preserved.',
         'reviewed_checks': 'Mark checks reviewed clears only current review notifications. Audit retains the original Checks, Reviewed checks and Review status. Acknowledgements are saved per specimen and expire when the data, calculated properties or check text changes. Review status never changes numerical results or data-use policies.',
@@ -262,7 +263,9 @@ def export_curves(results, engine, path):
     sheets, seen, checks, names = {}, set(), [], {}
     def add(sheet, label, x, y, *, extra=None, info=None):
         x, y = np.asarray(x, float), np.asarray(y, float)
-        signature = (sheet, label, x.tobytes(), y.tobytes(),
+        identity = tuple((k, (info or {}).get(k)) for k in
+                         ('Specimen ID', 'Data use mode', 'Exclusion reason', 'Included in group shape'))
+        signature = (sheet, label, identity, x.tobytes(), y.tobytes(),
                      tuple((k, np.asarray(v, float).tobytes()) for k, v in (extra or {}).items()))
         if signature in seen:
             return
@@ -337,13 +340,60 @@ def export_curves(results, engine, path):
                 if record is not None:
                     add('Tensile representatives', group + ' · ' + record['sample'] + ' · ' + basis,
                         record['strain_pct'], record['stress_mpa'], info={'Basis': basis, 'Specimen ID': record['specimen_id'], 'View': view_number})
-        if state['show_individuals'] and family in ('landmark', 'pointwise', 'comparison', 'representative'):
-            for group, rows in records.items():
-                basis = group_basis_label(state, spec, group)
-                for record in rows:
-                    add('Tensile individuals', group + ' · ' + record['sample'] + ' · ' + basis,
-                        record['strain_pct'], record['stress_mpa'], info={'Basis': basis, 'Specimen ID': record['specimen_id'], 'View': view_number})
+        individual_records = view.get('individual_export_records', records)
+        tensile_view = family in ('landmark', 'pointwise', 'comparison', 'representative')
+        wh = view.get('individual_wh_settings')
+        for group, rows in (individual_records.items() if tensile_view or wh is not None else ()):
+            for record in rows:
+                mode, selection = record_mode(record), record.get('_selection', {})
+                included = selection.get('included', mode != 'exclude')
+                duplicate = selection.get('duplicate_review', '')
+                status = 'Withheld pending duplicate review' if duplicate else DATA_MODES[mode]
+                tag = f' · {status}' if mode != 'all' or duplicate else ''
+                label = group + ' · ' + record['sample'] + tag
+                info = {'Specimen ID': record['specimen_id'], 'Data use': status, 'Data use mode': mode,
+                        'Exclusion reason': duplicate or selection.get('reason', ''), 'View': view_number}
+                # Use the selected endpoint/basis for valid analyses; retain all
+                # original measured pairs if strain or reconstruction is unusable.
+                corrected = record.get('_gauge', {}).get('Gauge correction status') == 'Applied'
+                reconstruct = tensile_view and group_policy(state, spec, group)['enabled']
+                use_analysis = (tensile_view and included and mode in ('all', 'exclude_shape')
+                                and record.get('_fracture') and endpoint_available(record['_fracture'])
+                                and (not reconstruct or corrected))
+                if use_analysis:
+                    x, y = record['strain_pct'], record['stress_mpa']
+                    basis = group_basis_label(state, spec, group)
+                else:
+                    measured = record.get('_measured_record', record)
+                    raw = measured.get('_acquisition', {})
+                    x = raw.get('strain', measured['strain_pct'])
+                    y = raw.get('stress', measured['stress_mpa'])
+                    basis = 'Original measured AVE · inspection only'
+                    if reconstruct and mode in ('all', 'exclude_shape') and included:
+                        basis += ' (reconstruction unavailable)'
+                add('Tensile individuals', label + ' · ' + basis, x, y,
+                    info={**info, 'Basis': basis, 'Included in group shape': included and curve_allowed(record)})
+                if wh is not None:
+                    wh_info = {**info, 'Basis': 'Measured pre-peak response',
+                               'Included in group shape': included and curve_allowed(record, prepeak=True)}
+                    curve = None
+                    if included and mode in ('all', 'exclude_shape', 'after_uts'):
+                        curve = engine.compute_work_hardening_curve(*engine.loading_curve(record)[:2],
+                            youngs_modulus_mpa=wh['youngs_modulus_overrides'].get(group, wh['youngs_modulus_mpa']),
+                            min_plastic_strain_percent=wh['min_plastic_strain_percent'],
+                            num_points=wh['num_points'], **wh['wh_filter_settings'])
+                    if curve is not None:
+                        wx, wy, _ = curve
+                        valid = np.isfinite(wx) & np.isfinite(wy)
+                        if valid.sum() >= 5:
+                            add('WH individuals', label, wx[valid], wy[valid], info=wh_info)
+                            continue
+                    checks.append({'Sheet': 'WH individuals', 'Curve': label,
+                                   'Status': 'No usable pre-peak WH curve; measured data in Tensile individuals.',
+                                   **wh_info})
         for sheet, group, index, x, y in getattr(view['figure'], '_export_wh', []):
+            if index is not None and wh is not None:
+                continue  # Individual WH is exported independently of plot visibility.
             label = group if index is None else group + ' · ' + records[group][index]['sample']
             info = {'Basis': 'Measured pre-peak response', 'View': view_number}
             if sheet == 'WH landmark':

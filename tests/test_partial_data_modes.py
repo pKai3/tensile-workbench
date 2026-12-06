@@ -457,3 +457,43 @@ class PartialDataTests(unittest.TestCase):
         self.assertEqual(samples.iloc[0]['EL plot source'], 'Excluded')
         self.assertTrue(np.isfinite(samples.iloc[1]['Reconstructed EL (%)']))
         self.assertEqual(frames['tensile_summary'].iloc[0]['Elongation basis'], 'Estimated standard gauge')
+
+    def test_curve_export_keeps_every_specimen_and_marks_exclusions_even_when_individuals_hidden(self):
+        self.mode(2, 'exclude_shape')
+        self.mode(3, 'exclude')
+        state = {**self.state, 'family': 'landmark', 'show_individuals': False}
+        view = self.session.render(state)
+        self.assertEqual(len(view['export_records']['Alloy A']), 1)
+        out = self.root / 'individual_curves.xlsx'
+        export_curves([view], self.session.engine, out)
+        with pd.ExcelFile(out) as book:
+            curves = pd.read_excel(book, sheet_name='Tensile individuals')
+            checks = pd.read_excel(book, sheet_name='Curve checks')
+        individual = checks[checks['Sheet'].eq('Tensile individuals')].set_index('Data use mode')
+        self.assertEqual(set(individual.index), {'all', 'exclude_shape', 'exclude'})
+        self.assertEqual(len(curves.columns), 6)
+        self.assertTrue(individual.loc['all', 'Included in group shape'])
+        self.assertFalse(individual.loc['exclude_shape', 'Included in group shape'])
+        self.assertFalse(individual.loc['exclude', 'Included in group shape'])
+        self.assertIn('Original measured AVE', individual.loc['exclude', 'Basis'])
+        self.assertEqual(individual.loc['exclude', 'Exclusion reason'], 'Synthetic AVE failure')
+        landmarks = checks[checks['Landmark'].eq('failure')].iloc[0]
+        self.assertEqual(landmarks['Strain n'], 2, 'shape-only exclusion still contributes valid properties')
+
+    def test_hidden_wh_individuals_export_shape_excluded_curves_but_not_invalid_derivatives(self):
+        self.mode(2, 'exclude_shape')
+        self.mode(3, 'no_strain')
+        state = {**self.state, 'family': 'work_hardening', 'show_individuals': False}
+        view = self.session.render(state)
+        out = self.root / 'work_hardening_curves.xlsx'
+        export_curves([view], self.session.engine, out)
+        with pd.ExcelFile(out) as book:
+            self.assertEqual(len(pd.read_excel(book, sheet_name='Tensile individuals').columns), 6)
+            wh = pd.read_excel(book, sheet_name='WH individuals')
+            checks = pd.read_excel(book, sheet_name='Curve checks')
+        self.assertEqual(len(wh.columns), 4)
+        labels = checks[checks['Sheet'].eq('WH individuals')].set_index('Data use mode')
+        self.assertFalse(labels.loc['exclude_shape', 'Included in group shape'])
+        self.assertGreater(labels.loc['exclude_shape', 'Points'], 5)
+        self.assertTrue(np.isnan(labels.loc['no_strain', 'Points']))
+        self.assertIn('No usable pre-peak WH', labels.loc['no_strain', 'Status'])
