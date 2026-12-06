@@ -16,10 +16,18 @@ from tensile_order import sort_group_frame
 from tensile_locations import LOCATION, SPECIMEN_COUNT
 
 
-def write_workbook(path, sheets):
+SPECIMEN_USAGE_LEGEND = (
+    'Amber measurements were excluded from Summary; other available measurements are eligible. '
+    'Excel averages ignore colour and can include excluded numbers. '
+    'See Data use for curve-only exclusions.'
+)
+
+
+def write_workbook(path, sheets, *, specimen_exclusions=None):
     """Stream formatted rows, retaining full values without styling blank padding."""
     from openpyxl import Workbook
     from openpyxl.cell import WriteOnlyCell
+    from openpyxl.comments import Comment
     from openpyxl.styles import Font, PatternFill, Alignment
     from openpyxl.utils import get_column_letter
     path = Path(path)
@@ -30,6 +38,7 @@ def write_workbook(path, sheets):
     font = Font(name='Arial', size=10)
     heading_font = Font(name='Arial', size=10, bold=True, color='FFFFFF')
     heading_fill = PatternFill('solid', fgColor='24445C')
+    excluded_fill = PatternFill('solid', fgColor='FFFFE4A8')
     heading_alignment = Alignment(wrap_text=True, vertical='center')
     checks_alignment = Alignment(wrap_text=True, vertical='top')
     styles = {}
@@ -43,6 +52,10 @@ def write_workbook(path, sheets):
             if kind == 'header':
                 template.fill = heading_fill
                 template.alignment = heading_alignment
+            elif kind in ('excluded', 'excluded_header'):
+                template.fill = excluded_fill
+                if kind == 'excluded_header':
+                    template.alignment = heading_alignment
             elif kind == 'checks':
                 template.alignment = checks_alignment
             # Reuse workbook-bound style arrays as immutable values. Assigning
@@ -60,7 +73,8 @@ def write_workbook(path, sheets):
                 sheet.append(['No data available'])
                 continue
             headers = [str(c) for c in frame.columns]
-            numeric_styles, text_styles, header_cells = [], [], []
+            numeric_styles, excluded_styles, text_styles, header_cells = [], [], [], []
+            exclusions = specimen_exclusions if name == 'Specimens' else None
             body_style = style(sheet)
             for i, header in enumerate(headers, 1):
                 lower = header.lower()
@@ -68,10 +82,17 @@ def write_workbook(path, sheets):
                            or 'row (1-based)' in lower)
                 number_format = '0' if integer else '0.' + '0' * fit_display_places(lower)
                 numeric_styles.append(style(sheet, number_format))
+                if exclusions is not None:
+                    excluded_styles.append(style(sheet, number_format, 'excluded'))
                 text_styles.append(style(sheet, kind='checks') if header == 'Checks' else body_style)
                 cell = WriteOnlyCell(sheet, header)
                 cell.data_type = 's'  # Headers and specimen names are literal, never formulas.
                 cell._style = style(sheet, kind='header')
+                if exclusions is not None and header == 'Excluded properties':
+                    cell._style = style(sheet, kind='excluded_header')
+                    cell.comment = Comment(SPECIMEN_USAGE_LEGEND, 'Tensile Workbench')
+                    cell.comment.width = 320
+                    cell.comment.height = 100
                 header_cells.append(cell)
                 sheet.column_dimensions[get_column_letter(i)].width = (
                     65 if header == 'Checks' else min(38, max(18, len(header) * .65)))
@@ -83,7 +104,7 @@ def write_workbook(path, sheets):
             id_column = headers.index('Variable ID') if whole_variable else None
             value_column = headers.index('Value') if whole_variable else None
             integer_style = style(sheet, '0') if whole_variable else None
-            for row in frame.itertuples(index=False, name=None):
+            for row_index, row in enumerate(frame.itertuples(index=False, name=None)):
                 cells = []
                 for i, value in enumerate(row):
                     if isinstance(value, np.generic):
@@ -108,7 +129,8 @@ def write_workbook(path, sheets):
                         cell.data_type = 's'
                         cell._style = text_styles[i]
                     elif isinstance(value, (int, float)) and not isinstance(value, bool):
-                        cell._style = numeric_styles[i]
+                        cell._style = (excluded_styles[i] if exclusions is not None
+                                       and exclusions[row_index, i] else numeric_styles[i])
                     else:
                         # Keep inferred date/time formats and native booleans.
                         cell._style = style(sheet, cell.number_format)
@@ -158,7 +180,11 @@ def export_results(frames, path, metadata):
     comparison = frames['instron_comparison']
     # Use exactly the UI's numeric schema, not its formatted strings or the
     # internal acquisition dictionaries. Search filters never change exports.
-    specimens = specimen_export_frame(samples, comparison)
+    specimens = specimen_export_frame(samples, comparison, eligible=False)
+    eligible = specimen_export_frame(samples, comparison)
+    # The eligibility view only blanks property cells. Colour those that
+    # actually contain measurements, not missing data or curve-only exclusions.
+    excluded = (specimens.notna() & eligible.isna()).to_numpy()
     summary = summary_wide(frames['tensile_summary_details'])
     # Provenance and acquisition bookkeeping belong only in the audit sheet.
     # Keep stable specimen IDs for joins; never depend on display row order.
@@ -209,8 +235,8 @@ def export_results(frames, path, metadata):
         'instron_comparison': 'Differences compare measured calculations with original Instron values, never reconstructed values.',
         'instron_sources': 'CSV summaries take priority over PDF result tables. PDF fallback preserves printed specimen rows, units and precision; Audit identifies source files, format, pages and hashes. Without a summary, Calc and raw curves remain available, Instron values remain blank and filenames identify specimens. Missing summaries do not imply failed name/UTS agreement. Missing gauge metadata cannot be reconstructed.',
         'checks': 'Failure/review messages appear in the Specimens Checks column. Identity is verified by name/export row and original CSV UTS agreement within printed-digit rounding tolerance. EL is not an identity check and differences from Instron break EL are not matching failures. Unverified assignments keep candidate values in Audit but withhold reference statistics, gauge reconstruction and automatic Location. No numerical rematching. Duplicate candidates contribute no results until the existing Data use controls retain one copy.',
-        'table_layout': 'Summary and Specimens share the viewer\'s property names, order, analysis basis and blank-value rules. Uniform elongation and tensile toughness retain Calc and Instron columns; unsupported or missing imports remain blank. Elongation has Instron, Calc and Reconstruct columns. Summary mean, SD and n are separate numeric columns. Specimens adds a stable Specimen ID to join Audit. Audit contains source, fit, gauge and comparison details, not an additional user table.',
-        'selection': 'Global specimen data-use modes apply unless this analysis explicitly overrides them. After-UTS AVE failure retains YS/UTS/E/uniform EL and pre-peak WH; after-yield failure retains YS/UTS/E; unreliable strain throughout retains UTS only. All partial modes exclude full tensile shape, failure EL and full-test toughness, including corresponding Instron properties. Specimens contains eligible numeric values only, so spreadsheet averages reproduce Summary. Raw specimen values appears only when Specimens suppresses one or more available values. It retains unmasked inspection values with the same identities and exclusion flags; do not use it for eligible-population averages. Individual curve exports retain every loaded specimen in the selected groups, even when hidden or excluded; Curve checks gives data-use mode and reason. Measured inspection curves are not inputs to averages. Hard-ignored ! files never load.',
+        'table_layout': 'Summary and Specimens share the viewer\'s property names, order and analysis basis. In Specimens, blank means a value is unavailable. Uniform elongation and tensile toughness retain Calc and Instron columns; unsupported or missing imports remain blank. Elongation has Instron, Calc and Reconstruct columns. Summary mean, SD and n are separate numeric columns. Specimens adds a stable Specimen ID to join Audit. Audit contains source, fit, gauge and comparison details, not an additional user table.',
+        'selection': 'Global specimen data-use modes apply unless this analysis explicitly overrides them. After-UTS AVE failure retains YS/UTS/E/uniform EL and pre-peak WH; after-yield failure retains YS/UTS/E; unreliable strain throughout retains UTS only. All partial modes exclude full tensile shape, failure EL and full-test toughness, including corresponding Instron properties. Specimens retains included and excluded measurements in one sheet. Amber cells do not contribute to Summary. The Data use and Excluded properties columns record the effective policy in text. Individual curve exports retain every loaded specimen in the selected groups, even when hidden or excluded; Curve checks gives data-use mode and reason. Measured inspection curves are not inputs to averages. Hard-ignored ! files never load.',
         'landmark_populations': 'Trusted eligible curves supply stage shapes, remapped between each property\'s eligible group mean coordinates. Strength and elongation may have different n. Error bars are coordinate-specific specimen SD, not fit uncertainty. No shape or invalid ordered mean landmarks means no curve. Pointwise curves use eligible shape specimens only.',
         'strength_el_populations': 'Individual strength-EL dots always require both eligible values. Each plot independently selects all eligible values per property (default) or paired specimens for group means and sample SDs. In independent mode each axis has its own count, SD requires at least two values on that axis, and the group marker need not be the centre of the dots. Summary tables always use property-specific populations. Saved settings/views record ys_vs_el_mean_population and uts_vs_el_mean_population; absent keys use independent in this version. Explicit saved choices are preserved.',
         'reviewed_checks': 'Mark checks reviewed clears only current review notifications. Audit retains the original Checks, Reviewed checks and Review status. Acknowledgements are saved per specimen and expire when the data, calculated properties or check text changes. Review status never changes numerical results or data-use policies.',
@@ -235,11 +261,6 @@ def export_results(frames, path, metadata):
         'Missing comparisons remain absent; n=1 has no SD. Checks are retained, not automatic exclusions. '
         'UTS is retained here for audit, but omitted from the comparison plots; discrepancies stay in specimen Checks.')
     sheets = {'Summary': summary, 'Specimens': specimens}
-    raw = specimen_export_frame(samples, comparison, eligible=False)
-    # Eligibility only blanks property cells. A shape-only exclusion, or an
-    # unavailable measurement, need not produce a second identical sheet.
-    if (raw.notna() & specimens.isna()).to_numpy().any():
-        sheets['Raw specimen values'] = raw
     for key, title in (('import_summary', 'Import counts'), ('import_diagnostics', 'Import issues')):
         if key in frames and not frames[key].empty:
             sheets[title] = frames[key]
@@ -259,8 +280,9 @@ def export_results(frames, path, metadata):
              'Unit': variable.get('unit', ''), 'Value': value}
             for ident, variable in variables.items() for specimen, value in variable.get('values', {}).items()
         ], columns=['Specimen ID', 'Variable ID', 'Variable', 'Unit', 'Value'])
-    sheets.update({'Audit': checks, 'Export info': flatten_info(metadata)})
-    write_workbook(path, sheets)
+    sheets.update({'Audit': checks, 'Export info': flatten_info({
+        'Specimens colour key': SPECIMEN_USAGE_LEGEND, **metadata})})
+    write_workbook(path, sheets, specimen_exclusions=excluded)
 
 
 def export_curves(results, engine, path):

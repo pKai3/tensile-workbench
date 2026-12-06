@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 import numpy as np
+from openpyxl import load_workbook
 import ipywidgets as w
 import pandas as pd
 
@@ -392,29 +393,48 @@ class PartialDataTests(unittest.TestCase):
         frames = app.session.property_tables(app.state(), app._current()['definition'])
         self.assertEqual(frames['tensile_samples'].iloc[1]['Data use mode'], 'after_uts')
 
-    def test_results_omit_redundant_raw_sheet_with_or_without_shape_exclusion(self):
+    def test_shape_exclusion_does_not_colour_eligible_properties(self):
         for mode in ('all', 'exclude_shape'):
             with self.subTest(mode=mode):
                 self.mode(2, mode)
                 with redirect_stdout(io.StringIO()):
                     path = self.session.export_properties(self.state, self.session.graphs[0])
-                with pd.ExcelFile(path / 'Selection_test_results.xlsx') as book:
-                    self.assertNotIn('Raw specimen values', book.sheet_names)
-                    specimens = pd.read_excel(book, sheet_name='Specimens')
-                self.assertEqual(len(specimens), 3)
-                self.assertEqual(specimens.iloc[1]['Data use'], DATA_MODES[mode])
-                self.assertTrue(np.isfinite(specimens.iloc[1]['Elongation (%) · Calc']))
+                book = load_workbook(path / 'Selection_test_results.xlsx')
+                self.addCleanup(book.close)
+                self.assertNotIn('Raw specimen values', book.sheetnames)
+                sheet = book['Specimens']
+                headings = {c.value: c.column for c in sheet[1]}
+                self.assertEqual(sheet.max_row, 4)
+                self.assertEqual(sheet.cell(3, headings['Data use']).value, DATA_MODES[mode])
+                el = sheet.cell(3, headings['Elongation (%) · Calc'])
+                self.assertTrue(np.isfinite(el.value))
+                self.assertIsNone(el.fill.patternType)
 
     def test_exports_keep_policy_and_independent_landmark_counts(self):
         self.mode(2, 'after_uts')
         with redirect_stdout(io.StringIO()):
             path = self.session.export_properties(self.state, self.session.graphs[0])
-        specimens = pd.read_excel(path / 'Selection_test_results.xlsx', sheet_name='Specimens')
-        self.assertEqual(specimens.iloc[1]['Data use'], DATA_MODES['after_uts'])
-        self.assertTrue(np.isnan(specimens.iloc[1]['Elongation (%) · Calc']))
-        raw = pd.read_excel(path / 'Selection_test_results.xlsx', sheet_name='Raw specimen values')
-        self.assertTrue(np.isfinite(raw.iloc[1]['Elongation (%) · Calc']))
-        self.assertIn('Failure elongation', specimens.iloc[1]['Excluded properties'])
+        book = load_workbook(path / 'Selection_test_results.xlsx')
+        self.addCleanup(book.close)
+        self.assertNotIn('Raw specimen values', book.sheetnames)
+        sheet = book['Specimens']
+        headings = {c.value: c.column for c in sheet[1]}
+        self.assertEqual(sheet.max_row, 4)
+        self.assertEqual(sheet.cell(3, headings['Data use']).value, DATA_MODES['after_uts'])
+        self.assertIn('Failure elongation', sheet.cell(3, headings['Excluded properties']).value)
+        key = sheet.cell(1, headings['Excluded properties'])
+        self.assertIn('excluded from Summary', key.comment.text)
+        el = sheet.cell(3, headings['Elongation (%) · Calc'])
+        self.assertTrue(np.isfinite(el.value))
+        self.assertEqual(el.fill.patternType, 'solid')
+        self.assertEqual(el.fill.fgColor, key.fill.fgColor)
+        self.assertIsNone(sheet.cell(2, headings['Elongation (%) · Calc']).fill.patternType)
+        uts = sheet.cell(3, headings['UTS (MPa) · Calc'])
+        self.assertTrue(np.isfinite(uts.value))
+        self.assertIsNone(uts.fill.patternType)
+        missing = sheet.cell(3, headings['Elongation (%) · Instron'])
+        self.assertIsNone(missing.value)
+        self.assertIsNone(missing.fill.patternType)
         result = self.session.render({**self.state, 'family': 'landmark', 'show_individuals': True})
         self.assertEqual(len(result['export_records']['Alloy A']), 2)
         export_path = self.root / 'synthetic_curves.xlsx'

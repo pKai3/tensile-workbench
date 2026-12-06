@@ -295,12 +295,11 @@ fits or a certification of how many physical tests occurred. A failed import
 remains listed with its filename and reason, even if every file in a group fails.
 Exported **Import counts** and **Import issues** preserve this information.
 
-The main **Specimens** export blanks every property excluded by the effective
-data-use policy, including fully excluded specimens. Its numeric column means,
-sample SDs and counts therefore agree with **Summary**. **Raw specimen values**
-appears only if at least one available property value was blanked in **Specimens**.
-It retains those values for inspection, with the same stable IDs and policy columns.
-Do not use that sheet to calculate averages for the eligible population.
+**Specimens** exports all available values in one sheet. Amber cells contain
+measurements excluded from **Summary**; missing values stay blank. **Data use**
+and **Excluded properties** also explain the policy without relying on colour.
+**Exclude from shape** does not shade eligible measurements. Use **Summary**
+for eligible means, sample SDs and counts: Excel averages ignore cell colour.
 
 Automatic Location records its operator label and trailing numeric token in
 Audit. Suspected treatment/date/repeat tokens and locations above the declared
