@@ -1,0 +1,145 @@
+from copy import deepcopy
+from contextlib import redirect_stdout
+import csv
+import io
+import shutil
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import Mock
+
+import numpy as np
+from openpyxl import load_workbook
+
+from selection_fixture import make_fixture
+import tensile_core
+from tensile_considere import FAMILY, SPECIMEN_FAMILY, compute_considere, first_necking_crossing
+from tensile_plotly import figure_to_plotly
+from tensile_workbench import TensileWorkbench
+
+
+class ConsidereNumerics(unittest.TestCase):
+    @staticmethod
+    def landmark(end=.08):
+        e = np.linspace(.01, end, 301)
+        x = 100 * np.expm1(e)
+        y = (500 + 4000 * e) / np.exp(e)
+        return {'x': np.append(x, x[-1] + 1), 'y': np.append(y, 7000),
+                'mean_uts': y[-1], 'knots': [x[0], x[6], x[-1]]}
+
+    def test_chain_rule_per_unit_strain_with_real_smoothed_hardening_and_no_extrapolation(self):
+        for E in (90000, 115000):
+            with self.subTest(E=E):
+                result = compute_considere(tensile_core, self.landmark(), youngs_modulus_mpa=E,
+                    min_plastic_strain_percent=1., num_points=350, despike_enabled=False,
+                    median_filter_enabled=False, smooth_enabled=True)
+                self.assertAlmostEqual(result['uts_strain'], 8)
+                self.assertAlmostEqual(result['uts_stress'], 820)
+                self.assertAlmostEqual(result['uts_rate'], 4000, places=5)
+                self.assertAlmostEqual(result['uts_residual'], 3180, places=5)
+                self.assertLess(result['derivative_mae'], 1e-6)
+                self.assertTrue(np.isnan(result['rate'][0]))
+                self.assertIsNone(result['intersection'])
+
+    def test_prediction_uses_the_common_interval_not_the_uts_marker(self):
+        E = 115000
+        x = np.array([.04, .05, .08])
+        sigma = 500 + 4000*x
+        theta = sigma + [100, -100, -250]
+        working = Mock()
+        working.compute_landmark_work_hardening_curve.return_value = (
+            100 * (x - sigma/E), theta / (1 - theta/E), sigma)
+        result = compute_considere(working, self.landmark(), youngs_modulus_mpa=E)
+        self.assertAlmostEqual(result['intersection'], 4.5)
+        self.assertAlmostEqual(result['uts_residual'], -250)
+        self.assertEqual(working.compute_landmark_work_hardening_curve.call_args.kwargs['youngs_modulus_mpa'], E)
+
+    def test_gaps_and_missing_uts_are_not_filled(self):
+        self.assertIsNone(first_necking_crossing([4, 5, 6, 7], [100, np.nan, -10, 20]))
+        self.assertEqual(first_necking_crossing([4, 5], [100, 0]), 5)
+        e = np.array([.04, .05])
+        sigma = 500 + 4000*e
+        working = Mock()
+        working.compute_landmark_work_hardening_curve.return_value = (
+            (e - sigma/115000)*100, np.array([6000, 5000]), sigma)
+        result = compute_considere(working, self.landmark(), youngs_modulus_mpa=115000)
+        self.assertIsNone(result['uts_rate'])
+        self.assertIsNone(result['uts_residual'])
+        self.assertTrue(np.isnan(result['rate'][-1]))
+        self.assertEqual(result['status'], 'Hardening does not reach UTS')
+
+
+class ConsidereIntegration(unittest.TestCase):
+    def test_workbench_picker_views_groups_and_export(self):
+        with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):
+            root = Path(directory)
+            make_fixture(root)
+            app = TensileWorkbench(root)
+            group = 'Alloy A'
+            app.family_boxes[FAMILY].value = True
+            app.controls['show_both_versions'].value = True
+            app.update(save=False)
+            self.assertEqual(len(app._results), 2, app.details.value)
+            full, zoom = app._results
+            self.assertEqual(zoom['figure'].axes[0].get_xlim(), (4, 8))
+            self.assertIn('Residual at UTS', app.viewer.summary.value)
+            self.assertIn('Alloy A', app.viewer.summary.value)
+            self.assertEqual(full['export_models'][group]['landmark']['shape_n'], 3)
+            chart = figure_to_plotly(full['figure'])
+            self.assertEqual([trace.line.dash for trace in chart.data[:2]], ['solid', 'dash'])
+            self.assertEqual({trace.legendgroup for trace in chart.data}, {group})
+            self.assertEqual(sum(bool(trace.showlegend) for trace in chart.data), 1)
+            dest = app.session.export(app._results, include_tables=True)
+            self.assertEqual(len(list(dest.glob('*considere*.png'))), 2)
+            with next(dest.glob('*_considere.csv')).open(encoding='utf-8-sig') as file:
+                rows = list(csv.DictReader(file))
+            self.assertEqual([row['Group'] for row in rows], [group])
+            self.assertAlmostEqual(float(rows[0]['True strain at UTS (%)']), full['figure']._considere_rows[0]['uts_strain'])
+            with next(dest.glob('*_curves.xlsx')).open('rb') as file:
+                sheet = load_workbook(file, read_only=True)['Considère curves']
+                self.assertIn(group + ' · total true strain (%)', [cell.value for cell in next(sheet.rows)])
+
+            # Shape exclusion keeps the specimen's valid landmark properties.
+            project = deepcopy(app.session.project)
+            project.setdefault('specimen_data_modes', {})['Alloy A/coupon_2.csv'] = {
+                'mode': 'exclude_shape', 'reason': 'Synthetic shape exclusion'}
+            app.session.set_project(project)
+            revised = app.session.render(full['state'])['export_models'][group]['landmark']
+            self.assertEqual(revised['shape_n'], 2)
+            self.assertEqual(revised['property_counts']['UTS (MPa)'], 3)
+
+    def test_specimen_plots_are_per_group_and_keep_distinct_measured_peaks(self):
+        with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):
+            root = Path(directory)
+            make_fixture(root)
+            shutil.copytree(root / 'data/Alloy A', root / 'data/Alloy B')
+            app = TensileWorkbench(root)
+            app.controls['groups'].value = ('Alloy A', 'Alloy B')
+            app.family_boxes[SPECIMEN_FAMILY].value = True
+            project = deepcopy(app.session.project)
+            project.setdefault('specimen_data_modes', {}).update({
+                'Alloy A/coupon_2.csv': {'mode': 'exclude_shape', 'reason': 'Synthetic shape exclusion'},
+                'Alloy A/coupon_3.csv': {'mode': 'after_uts', 'reason': 'Synthetic post-peak AVE loss'},
+                'Alloy B/coupon_1.csv': {'mode': 'exclude', 'reason': 'Synthetic full exclusion'},
+            })
+            app.session.set_project(project)
+            app.update(save=False)
+            self.assertEqual(app.controls['groups'].value, ('Alloy A', 'Alloy B'))
+            self.assertEqual(len(app._results), 4, app.details.value)
+            by_group = {view['state']['groups'][0]: view['figure'] for view in app._results
+                        if view['state']['considere_region'] == 'full'}
+            self.assertEqual(list(by_group), ['Alloy A', 'Alloy B'])
+            self.assertEqual(set(by_group['Alloy A']._considere_data), {'Alloy A/coupon_1.csv', 'Alloy A/coupon_3.csv'})
+            self.assertEqual(set(by_group['Alloy B']._considere_data), {'Alloy B/coupon_2.csv', 'Alloy B/coupon_3.csv'})
+            rows = by_group['Alloy A']._considere_rows
+            self.assertNotEqual(rows[0]['uts_stress'], rows[1]['uts_stress'])
+            self.assertEqual({row['modulus_gpa'] for row in rows}, {app.controls['modulus_gpa'].value})
+            chart = figure_to_plotly(by_group['Alloy A'])
+            self.assertEqual(sum(bool(trace.showlegend) for trace in chart.data), 2)
+            dest = app.session.export(app._results, include_tables=True)
+            self.assertEqual(len(list(dest.glob('*considere*.png'))), 4)
+            with next(dest.glob('*_considere_specimens.csv')).open(encoding='utf-8-sig') as file:
+                self.assertEqual(len(list(csv.DictReader(file))), 4)
+            with next(dest.glob('*_curves.xlsx')).open('rb') as file:
+                book = load_workbook(file, read_only=True)
+                self.assertIn('Considère specimens', book.sheetnames)

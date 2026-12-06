@@ -1,0 +1,200 @@
+"""Considère diagnostic of the measured pre-peak landmark mean."""
+from html import escape
+
+import numpy as np
+
+from tensile_order import ordered_groups
+
+FAMILY = 'work_hardening_considere'
+SPECIMEN_FAMILY = 'work_hardening_considere_specimen'
+FAMILIES = (FAMILY, SPECIMEN_FAMILY)
+METRICS = (
+    ('group', 'Group'), ('modulus_gpa', 'E (GPa)'), ('uts_strain', 'True strain at UTS (%)'),
+    ('uts_stress', 'True stress at UTS (MPa)'), ('uts_rate', 'Hardening at UTS (MPa)'),
+    ('uts_residual', 'Residual at UTS (MPa)'), ('intersection', 'Predicted necking strain (%)'),
+    ('derivative_mae', 'Median derivative difference (MPa)'), ('status', 'Status'),
+)
+
+
+def first_necking_crossing(x, residual):
+    """First observed loss of stability; never bridge a gap or infer a crossing."""
+    for left, right, a, b in zip(x[:-1], x[1:], residual[:-1], residual[1:]):
+        if np.isfinite(a) and np.isfinite(b) and a > 0 >= b:
+            return float(left + (right - left) * a / (a - b))
+    return None
+
+
+def compute_considere(engine, landmark, *, youngs_modulus_mpa, **settings):
+    """Combine the unsmoothed landmark stress with its smoothed plastic derivative.
+
+    Evaluate both on one total-strain grid. The corresponding plastic query is
+    based on the original stress curve, not the filtered stress used to obtain
+    its derivative. Keep the stress curve even where hardening is unavailable.
+    """
+    if landmark is None:
+        return None
+    E = youngs_modulus_mpa
+    end = float(landmark['knots'][2])
+    peak = float(landmark['mean_uts'])
+    if not np.isfinite(E) or E <= 0:
+        raise ValueError('The work-hardening elastic modulus must be positive and finite.')
+    if not np.isfinite(end) or not np.isfinite(peak) or end <= -100:
+        return None
+    eng, stress_eng = np.asarray(landmark['x']), np.asarray(landmark['y'])
+    valid = np.isfinite(eng) & np.isfinite(stress_eng) & (eng > -100) & (eng < end)
+    eng, indices = np.unique(eng[valid], return_index=True)
+    strain = np.log1p(np.append(eng, end) / 100)
+    stress = np.append(stress_eng[valid][indices], peak) * (1 + np.append(eng, end) / 100)
+    if len(strain) < 2:
+        return None
+
+    wh = engine.compute_landmark_work_hardening_curve(landmark, youngs_modulus_mpa=E, **settings)
+    plastic = strain - stress / E
+    # Add the hardening grid knots on every overlapping segment. On each
+    # segment plastic strain and true stress are linear in total true strain.
+    # This makes crossings of the interpolated curves resolvable without
+    # depending on the landmark grid density or extrapolating at UTS.
+    knots = [strain]
+    if wh is not None:
+        wh_p, theta_p, _ = wh
+        wh_p = np.asarray(wh_p) / 100
+        theta_p = np.asarray(theta_p)
+        denominator = 1 + theta_p / E
+        theta = np.divide(theta_p, denominator, out=np.full_like(theta_p, np.nan, dtype=float),
+                          where=np.isfinite(theta_p) & (denominator > 0))
+        for j, (p0, p1) in enumerate(zip(plastic[:-1], plastic[1:])):
+            if p0 == p1:
+                continue
+            low, high = sorted((p0, p1))
+            inner = wh_p[wh_p.searchsorted(low, 'right'):wh_p.searchsorted(high, 'left')]
+            if len(inner):
+                f = (inner - p0) / (p1 - p0)
+                knots.append(strain[j] + f * (strain[j + 1] - strain[j]))
+    x = np.unique(np.concatenate(knots))
+    sigma = np.interp(x, strain, stress)
+    rate = np.full_like(x, np.nan)
+    derivative_mae = None
+    if wh is not None:
+        # Both transforms are dimensionless; the only percent conversion is
+        # the supplied WH grid above and the display grid at the end.
+        p = x - sigma / E
+        # Ignore only floating-point roundoff at exact endpoints.
+        tol = 8 * np.finfo(float).eps
+        p = np.where(np.abs(p - wh_p[0]) <= tol, wh_p[0], p)
+        p = np.where(np.abs(p - wh_p[-1]) <= tol, wh_p[-1], p)
+        rate = np.interp(p, wh_p, theta, left=np.nan, right=np.nan)
+        # Match the WH peak guard, which stops at the first maximum engineering
+        # stress (in sorted loading order), even if alignment overshoots UTS.
+        prepeak_eng = stress_eng[valid][indices]
+        i_peak = np.argmax(np.append(prepeak_eng, peak))
+        rate[x > strain[i_peak]] = np.nan
+        # Numerical check on the original total true stress curve, excluding
+        # endpoints; this is a diagnostic, not a replacement for smoothing.
+        rate_at_input = rate[np.searchsorted(x, strain)]
+        numeric = np.gradient(stress, strain)
+        overlap = np.isfinite(rate_at_input[1:-1]) & np.isfinite(numeric[1:-1])
+        if overlap.any():
+            derivative_mae = float(np.median(np.abs(rate_at_input[1:-1][overlap] - numeric[1:-1][overlap])))
+    residual = rate - sigma
+    x *= 100
+    intersection = first_necking_crossing(x, residual)
+    have_rate = bool(np.isfinite(rate).any())
+    at_uts = bool(np.isfinite(rate[-1]))
+    status = ('Hardening unavailable' if not have_rate else
+              'Hardening does not reach UTS' if not at_uts else
+              'No descending crossing in overlap' if intersection is None else 'Crossing observed')
+    return {'strain': x, 'stress': sigma, 'rate': rate,
+            'modulus_gpa': E / 1000, 'uts_strain': float(x[-1]), 'uts_stress': float(sigma[-1]),
+            'uts_rate': float(rate[-1]) if at_uts else None,
+            'uts_residual': float(residual[-1]) if at_uts else None,
+            'intersection': intersection, 'derivative_mae': derivative_mae, 'status': status}
+
+
+def specimen_models(engine, records, group_label, swatches):
+    """Prepare each included specimen's original loading branch, not its aligned shape."""
+    models, colors = {}, {}
+    for index, (record, label) in enumerate(zip(records, engine.scatter_specimen_labels(records))):
+        x, y, _ = engine.loading_curve(record)
+        key = record['specimen_id']
+        model = models[key] = {'label': label, 'sample_group': group_label}
+        colors[key] = swatches[index % len(swatches)]
+        if len(x) > 1:
+            i = int(np.argmax(y))
+            model['landmark'] = {'x': x, 'y': y, 'knots': (None, None, x[i]), 'mean_uts': y[i]}
+    return models, colors
+
+
+def render_considere(engine, models, *, title, region, color_map, name_overrides=None, group_order=(),
+                     specimen_group=None,
+                     youngs_modulus_mpa, youngs_modulus_overrides=None, min_plastic_strain_percent,
+                     num_points, wh_filter_settings):
+    fig, ax = engine.plt.subplots(figsize=engine.PLOT_FIGSIZE)
+    rows, data = [], {}
+    for group in ordered_groups(sorted(models), group_order):
+        model = models[group]
+        label = model.get('label') or engine.get_display_name(group, name_overrides or {})
+        identity = {'group': model.get('sample_group', label)}
+        if specimen_group is not None:
+            identity['specimen'] = label
+        E = (youngs_modulus_overrides or {}).get(specimen_group or group, youngs_modulus_mpa)
+        result = compute_considere(engine, model.get('landmark'), youngs_modulus_mpa=E,
+            min_plastic_strain_percent=min_plastic_strain_percent, num_points=num_points,
+            **wh_filter_settings)
+        if result is None:
+            rows.append({**identity, 'modulus_gpa': E / 1000, 'status':
+                         model.get('landmark_diagnostic') or 'Pre-UTS curve unavailable'})
+            continue
+        data[group] = {**result, 'export_label': f"{identity['group']} · {label}" if specimen_group else group}
+        rows.append({**{key: result[key] for key, _ in METRICS if key != 'group'}, **identity})
+        color = color_map[group]
+        solid, = ax.plot(result['strain'], result['stress'], color=color, lw=1.8, label=label)
+        dashed, = ax.plot(result['strain'], result['rate'], color=color, lw=1.6, ls='--')
+        peak_marker, = ax.plot(result['uts_strain'], result['uts_stress'], '^', color=color, ms=6)
+        for artist, quantity in ((solid, 'True stress'), (dashed, 'Hardening rate'), (peak_marker, 'Measured UTS landmark')):
+            artist._tensile_group = group
+            artist._tensile_series_key = group
+            artist._tensile_hover_label = f'{label} · {quantity}'
+    if not data:
+        engine.plt.close(fig)
+        detail = '; '.join(f"{row.get('specimen', row['group'])}: {row['status']}" for row in rows)
+        raise ValueError('No usable pre-UTS curves.' + (' ' + detail if detail else ''))
+    if region == 'necking':
+        ax.set_xlim(4, 8)
+        visible = np.concatenate([series[(r['strain'] >= 4) & (r['strain'] <= 8) & np.isfinite(series)]
+                                  for r in data.values() for series in (r['stress'], r['rate'])])
+        if len(visible):
+            lo, hi = min(visible), max(visible)
+            pad = max(25, (hi - lo) * .08)
+            ax.set_ylim(lo - pad, hi + pad)
+        else:
+            ax.text(.5, .5, 'No data in the 4–8% strain window', transform=ax.transAxes, ha='center')
+    ax.set(title=title, xlabel='Total true strain (%)', ylabel='Stress and hardening rate (MPa)')
+    ax.set_title('Solid: true stress   ·   Dashed: hardening   ·   ▲: measured UTS', loc='left', fontsize=9)
+    ax.legend(ncol=2 if specimen_group and len(data) > 8 else 1, fontsize='small' if specimen_group else None)
+    ax.grid(True, linestyle='--', alpha=.4)
+    fig.tight_layout()
+    fig._considere_rows, fig._considere_data = rows, data
+    fig._considere_is_specimen = specimen_group is not None
+    return fig
+
+
+def metric_columns(by_specimen=False):
+    return (METRICS[0], ('specimen', 'Specimen'), *METRICS[1:]) if by_specimen else METRICS
+
+
+def summary_html(rows, by_specimen=False):
+    """Portable table for the plot card. The adjacent CSV retains full precision."""
+    metrics = metric_columns(by_specimen)
+    caption = 'Considère results by specimen' if by_specimen else 'Considère results'
+    header = ''.join(f'<th scope="col">{escape(label)}</th>' for _, label in metrics)
+    def value(v):
+        return '—' if v is None else f'{v:.3f}' if isinstance(v, float) else escape(str(v))
+    body = ''.join('<tr>' + ''.join(f'<td>{value(row.get(k))}</td>' for k, _ in metrics) + '</tr>'
+                   for row in rows)
+    return ('<div style="overflow-x:auto"><table><caption>' + caption + '</caption><thead><tr>'
+            + header + '</tr></thead><tbody>' + body + '</tbody></table></div>'
+            '<p>Solid: true stress. Dashed: hardening rate. Triangles: measured UTS landmarks.</p>'
+            '<p>Predicted necking is the first descending crossing before or at the UTS landmark. '
+            'A dash means unavailable or no crossing. Derivative difference compares with the numerical '
+            'slope of the unsmoothed true stress curve, away from endpoints. Smoothing and landmark '
+            'averaging can leave a nonzero residual at UTS.</p>')

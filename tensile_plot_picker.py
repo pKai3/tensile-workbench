@@ -4,6 +4,7 @@ from base64 import b64encode
 import anywidget
 from tensile_help import help_html
 from tensile_popup import SettingsPopup
+from tensile_considere import FAMILY as CONSIDERE, SPECIMEN_FAMILY as CONSIDERE_SPECIMEN
 
 
 class CardClicks(anywidget.AnyWidget):
@@ -27,7 +28,7 @@ class CardClicks(anywidget.AnyWidget):
 
 SECTIONS = (
     ('Tensile response', ('landmark', 'pointwise', 'comparison', 'representative')),
-    ('Work hardening', ('work_hardening_landmark', 'work_hardening', 'work_hardening_comparison')),
+    ('Work hardening', ('work_hardening_landmark', 'work_hardening', 'work_hardening_comparison', CONSIDERE, CONSIDERE_SPECIMEN)),
     ('Properties & trends', ('ys_vs_el', 'uts_vs_el', 'properties_by_group', 'properties_by_specimen')),
 )
 
@@ -46,6 +47,10 @@ DESCRIPTIONS = {
                        'Calculate each specimen’s work-hardening rate, then average on a common true plastic-strain grid.'),
     'work_hardening_comparison': ('Compare both work-hardening methods.',
                                  'Overlay mean specimen work hardening and the derivative of the landmark mean. Modulus and filter settings stay linked.'),
+    CONSIDERE: ('Compare flow stress and hardening at necking.',
+                'Overlay true stress and hardening through UTS, with full and 4–8% views and predicted necking strains.'),
+    CONSIDERE_SPECIMEN: ('Compare individual specimens through UTS.',
+                         'One plot pair per group, using each specimen’s own loading curve and measured UTS.'),
     'ys_vs_el': ('Compare yield strength and failure EL.',
                  'Plot group mean 0.2% yield strength against failure elongation, with optional specimen points and sample SD bars. Choose the mean population in Settings.'),
     'uts_vs_el': ('Compare ultimate strength and failure EL.',
@@ -122,6 +127,10 @@ def thumbnail(family):
                  '<path class="tw-sketch-green" d="M17 66Q19 25 32 24Q62 6 86 26L107 43"/>'
                  '<g class="tw-sketch-blue"><circle cx="32" cy="24" r="3"/>'
                  '<path d="M103 39l8 8m0-8-8 8"/></g>')
+    elif family in (CONSIDERE, CONSIDERE_SPECIMEN):
+        marks = ('<path class="tw-sketch-blue" d="M18 66Q23 34 38 33L103 25"/>'
+                 '<path class="tw-sketch-blue" stroke-dasharray="4 3" d="M27 9Q43 19 62 25L103 39"/>'
+                 '<path class="tw-sketch-blue" d="M103 20l4 8h-8Z" fill="currentColor"/>')
     elif family.startswith('work_hardening'):
         smooth = '<path class="tw-sketch-blue" d="M20 11C23 42 37 49 56 54S92 60 111 62"/>'
         original = '<path class="tw-sketch-orange" d="M20 11L24 30 28 37 32 34 36 46 41 43 47 51 53 49 60 56 67 54 75 59 83 57 93 62 104 60 112 63"/>'

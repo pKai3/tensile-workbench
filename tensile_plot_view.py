@@ -172,6 +172,7 @@ class DualPlotView:
         self._items = []
         self._plotly_current = False
         self._toolbar_actions = ()
+        self.summary = widgets.HTML(layout=widgets.Layout(display='none', width='100%', min_width='0'))
         self.ui = widgets.VBox([self.static.ui], layout=widgets.Layout(width='100%'))
         renderer.observe(self._switch, names='value')
 
@@ -193,11 +194,13 @@ class DualPlotView:
             if not self._plotly_current:
                 self.plotly.set_items(self._items)
                 self._plotly_current = True
-        self.ui.children = (self.active.ui,)
+        self.ui.children = (self.active.ui, self.summary) if self.summary.value else (self.active.ui,)
         self.apply_layout()
 
     def set_items(self, items):
         self._items = list(items)
+        self.summary.value = ''.join(item.get('summary_html', '') for item in items)
+        self.summary.layout.display = '' if self.summary.value else 'none'
         self.static.set_items(items)
         if self.plotly is not None:
             self.plotly.clear()
@@ -206,6 +209,9 @@ class DualPlotView:
 
     def clear(self, message='Choose plots and click Update plots.'):
         self._items = []
+        self.summary.value = ''
+        self.summary.layout.display = 'none'
+        self.ui.children = (self.active.ui,)
         self.static.clear(message)
         if self.plotly is not None:
             self.plotly.clear(message)

@@ -301,8 +301,10 @@ def export_curves(results, engine, path):
         if names[key] > 1:
             label += f' · variant {names[key]}'
         wh = sheet.startswith('WH')
+        considere = sheet.startswith('Considère')
         columns = sheets.setdefault(sheet, {})
-        columns[label + (' · true plastic strain (%)' if wh else ' · strain (%)')] = pd.Series(x)
+        x_label = 'total true strain (%)' if considere else 'true plastic strain (%)' if wh else 'strain (%)'
+        columns[label + ' · ' + x_label] = pd.Series(x)
         y_label = (' · WH rate (MPa)' if wh else
                    ' · measured mean stress (MPa)' if sheet == 'Tensile pointwise' else ' · stress (MPa)')
         columns[label + y_label] = pd.Series(y)
@@ -417,6 +419,12 @@ def export_curves(results, engine, path):
                     checks.append({'Sheet': 'WH individuals', 'Curve': label,
                                    'Status': 'No usable pre-peak WH curve; measured data in Tensile individuals.',
                                    **wh_info})
+        for identity, curve in getattr(view['figure'], '_considere_data', {}).items():
+            by_specimen = view['figure']._considere_is_specimen
+            add('Considère specimens' if by_specimen else 'Considère curves', curve['export_label'],
+                curve['strain'], curve['stress'], extra={'hardening rate (MPa)': curve['rate']},
+                info={'Basis': 'Measured pre-peak specimen' if by_specimen else 'Pre-peak landmark average',
+                      'Specimen ID': identity if by_specimen else None, 'E (GPa)': curve['modulus_gpa']})
         for sheet, group, index, x, y in getattr(view['figure'], '_export_wh', []):
             if index is not None and wh is not None:
                 continue  # Individual WH is exported independently of plot visibility.

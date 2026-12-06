@@ -5,6 +5,7 @@ companion notebook. Export is a separate, explicit button action.
 """
 
 from collections import OrderedDict
+import csv
 from contextlib import redirect_stdout, redirect_stderr
 from copy import deepcopy
 from datetime import datetime
@@ -14,6 +15,8 @@ from pathlib import Path
 from time import perf_counter
 from workbench_project import ProjectStore, ProjectConflict, validate_project
 from tensile_plot_view import DualPlotView, GroupCheckboxes
+from tensile_considere import (FAMILY as CONSIDERE, SPECIMEN_FAMILY as CONSIDERE_SPECIMEN,
+    FAMILIES as CONSIDERE_FAMILIES, metric_columns as considere_columns, render_considere, specimen_models, summary_html)
 from tensile_plot_picker import PlotPicker, review_selector_css, compact_button_css
 from tensile_popup import SettingsPopup
 from tensile_help import help_html, help_widget, control_row, notice_widget, HelpTooltips
@@ -118,6 +121,8 @@ FAMILIES = [
     ("Landmark-derived work hardening", "work_hardening_landmark"),
     ("Original work hardening", "work_hardening"),
     ("Compare both work-hardening methods", "work_hardening_comparison"),
+    ("Considère criterion", CONSIDERE),
+    ("Considère by specimen", CONSIDERE_SPECIMEN),
     ("Landmark tensile average", "landmark"),
     ("Pointwise tensile average", "pointwise"),
     ("Compare both tensile averages", "comparison"),
@@ -752,8 +757,11 @@ class PreviewSession:
         else:
             for key in ("pointwise_points", "tail_enabled", "tail_window", "tail_setback", "landmark_error_bars", "tensile_xlim", "tensile_ylim"):
                 key_state.pop(key, None)
-            if family == "work_hardening":
+            if family in ("work_hardening", CONSIDERE_SPECIMEN):
                 key_state.pop("landmark_points", None)
+            if family in CONSIDERE_FAMILIES:
+                for setting in ("wh_xlim", "wh_ylim", "show_individuals"):
+                    key_state.pop(setting, None)
         key = json.dumps([key_state, self.graphs[state["graph_index"]], self.project.get("display_names", {}),
                           self.selection_signature(state['groups'], self.graphs[state['graph_index']]),
                           self.variable_signature(state)], sort_keys=True)
@@ -816,7 +824,7 @@ class PreviewSession:
                     xlim = state['wh_xlim'] if is_wh else state['tensile_xlim'] or auto_x
                     ylim = state['wh_ylim'] if is_wh else state['tensile_ylim'] or auto_y
                 models = None
-                if family not in ("work_hardening", "representative", *PROPERTY_FAMILIES, GROUP_FAMILY, SPECIMEN_FAMILY):
+                if family not in ("work_hardening", "representative", CONSIDERE_SPECIMEN, *PROPERTY_FAMILIES, GROUP_FAMILY, SPECIMEN_FAMILY):
                     key = json.dumps({'groups': list(records),
                         'specimens': {g: [specimen_id(r) for r in rows] for g, rows in records.items()},
                         'fractions': spec.get('landmark_yield_fit_fractions', e.LANDMARK_YIELD_FIT_FRACTIONS),
@@ -898,6 +906,25 @@ class PreviewSession:
                     fig = e.render_work_hardening_plot(curves, **common, **wh)
                 elif family == "work_hardening_landmark":
                     fig = e.render_landmark_work_hardening_plot(models, curves, **common, **wh)
+                elif family in CONSIDERE_FAMILIES:
+                    region = state.get('considere_region', 'full')
+                    title += ' · ' + ('Necking region' if region == 'necking' else 'Full range')
+                    specimen_group = None
+                    colors, order = common['color_map'], common['group_order']
+                    if family == CONSIDERE_SPECIMEN:
+                        specimen_group, = state['groups']
+                        label = e.get_display_name(specimen_group, common['name_overrides'])
+                        title += ' · ' + label
+                        swatches = palette_colors(state.get('color_palette', DEFAULT_PALETTE),
+                            e.plt.rcParams['axes.prop_cycle'].by_key()['color'])
+                        selected_models, colors = specimen_models(e, shape_records.get(specimen_group, []), label, swatches)
+                        order = list(selected_models)
+                    else:
+                        selected_models = {group: models.get(group, {'landmark_diagnostic': 'No included usable specimens'})
+                                           for group in self.visible_groups(state['groups'])}
+                    fig = render_considere(e, selected_models, title=title, region=region,
+                        color_map=colors, name_overrides=common['name_overrides'], group_order=order,
+                        specimen_group=specimen_group, **{k: v for k, v in wh.items() if k != 'specimen_labels'})
                 else:
                     fig = self._compare_wh(models, curves, common, wh)
                 if fig is None:
@@ -1006,10 +1033,11 @@ class PreviewSession:
         }
         try:
             chart_numbers = {}
+            considere_rows = {family: {} for family in CONSIDERE_FAMILIES}
             for view in results:
                 view_state = view["state"]
                 variant = "with_individuals" if view_state["show_individuals"] else "without_individuals"
-                family_number = {"pointwise": "01", "landmark": "02", "comparison": "03", "representative": "04", "work_hardening": "05", "work_hardening_landmark": "06", "work_hardening_comparison": "07", "ys_vs_el": "08", "uts_vs_el": "09", GROUP_FAMILY: "10", SPECIMEN_FAMILY: "11"}[view_state["family"]]
+                family_number = {"pointwise": "01", "landmark": "02", "comparison": "03", "representative": "04", "work_hardening": "05", "work_hardening_landmark": "06", "work_hardening_comparison": "07", "ys_vs_el": "08", "uts_vs_el": "09", GROUP_FAMILY: "10", SPECIMEN_FAMILY: "11", CONSIDERE: "12", CONSIDERE_SPECIMEN: "13"}[view_state["family"]]
                 chart_id = view_state.get('property_chart_id')
                 chart_suffix = ''
                 if chart_id:
@@ -1019,8 +1047,30 @@ class PreviewSession:
                 if view_state['family'] == SPECIMEN_FAMILY:
                     group = view_state['groups'][0]
                     chart_suffix += '_' + self.engine.safe_filename(group.split('/')[-1]) + '_' + hashlib.sha256(group.encode()).hexdigest()[:8]
+                if view_state['family'] in CONSIDERE_FAMILIES:
+                    variant = view_state.get('considere_region', 'full')
+                    group_key = tuple(view_state['groups'])
+                    if view_state['family'] == CONSIDERE_SPECIMEN:
+                        group, = group_key
+                        chart_suffix += '_' + self.engine.safe_filename(group.split('/')[-1]) + '_' + hashlib.sha256(group.encode()).hexdigest()[:8]
+                    rows_by_group = considere_rows[view_state['family']]
+                    if variant == 'full' or group_key not in rows_by_group:
+                        rows_by_group[group_key] = view['figure']._considere_rows
                 plot = destination / f"{graph}_{family_number}_{view_state['family']}{chart_suffix}_{variant}.png"
                 view["figure"].savefig(plot, dpi=self.engine.PLOT_DPI)
+            def spreadsheet_value(value):
+                return "'" + value if isinstance(value, str) and value.lstrip().startswith(('=', '+', '-', '@')) else value
+            for family, rows_by_group in considere_rows.items():
+                if not rows_by_group:
+                    continue
+                by_specimen = family == CONSIDERE_SPECIMEN
+                columns = considere_columns(by_specimen)
+                suffix = '_specimens' if by_specimen else ''
+                with (destination / f'{graph}_considere{suffix}.csv').open('w', encoding='utf-8-sig', newline='') as file:
+                    writer = csv.writer(file)
+                    writer.writerow([label for _, label in columns])
+                    writer.writerows([spreadsheet_value(row.get(key)) for key, _ in columns]
+                                     for rows in rows_by_group.values() for row in rows)
             (destination / "settings.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
             (destination / "calculation_log.txt").write_text("\n\n".join(r["log"] for r in results), encoding="utf-8")
             if include_tables:
@@ -1352,7 +1402,12 @@ class TensileWorkbench:
                          else [axes_prefix + suffix for suffix in ('_xlim', '_ylim')])
             axes = w.Accordion(children=[w.VBox([self.axes[key][3] for key in axis_keys])], selected_index=None)
             axes.set_title(0, 'Axes · this plot' if property_plot or family == GROUP_FAMILY else "Axes · linked across " + ("WH plots" if wh else "tensile plots"))
-            local.append(axes)
+            if family in CONSIDERE_FAMILIES:
+                basis = 'each selected group’s eligible specimens' if family == CONSIDERE_SPECIMEN else 'the included group averages'
+                local.append(w.HTML(f'Produces a full-range and a 4–8% view for {basis}. '
+                                    'Group selection and WH settings are shared. Triangles mark measured UTS.'))
+            else:
+                local.append(axes)
             if family == GROUP_FAMILY:
                 local.insert(0, self.property_variants.ui)
                 local.insert(1, control_row(w, [self.controls['properties_by_group_x_variable'],
@@ -1381,7 +1436,7 @@ class TensileWorkbench:
                                  'uses each property’s own eligible values, matching the summary, with separate counts. '
                                  'Individual dots always require both values; independent means need not centre on those dots. '
                                  'Show individuals adds specimen points; SD bars show specimen scatter, not confidence intervals.')])]
-            if family in ("landmark", "comparison", "work_hardening_landmark", "work_hardening_comparison"):
+            if family in ("landmark", "comparison", "work_hardening_landmark", "work_hardening_comparison", CONSIDERE):
                 local.append(self.controls["landmark_points"])
             if family in ("landmark", "comparison"):
                 local.append(self.controls["landmark_error_bars"])
@@ -1393,7 +1448,7 @@ class TensileWorkbench:
             if wh:
                 local += [self.controls[k] for k in ("wh_points", "modulus_gpa", "respect_modulus_overrides", "min_plastic_strain")]
                 filters = w.Accordion(children=[w.VBox([
-                    w.HTML("Filter windows are full widths in plastic-strain percentage points. WH settings are linked across the three WH views."),
+                    w.HTML("Filter windows are full widths in plastic-strain percentage points. WH settings are shared across the work-hardening plots and Considère criterion."),
                     *[self.controls[k] for k in ("despike", "despike_window", "despike_sigma", "median", "median_window", "smooth", "smooth_window", "poly_order")]
                 ])], selected_index=None)
                 filters.set_title(0, "WH filters")
@@ -2825,12 +2880,16 @@ class TensileWorkbench:
                                   for group in ordered_groups(state['groups'], state.get('group_order', []))
                                   if chart['settings'].get('properties_by_specimen_groups') is None
                                   or group in chart['settings']['properties_by_specimen_groups'])
+                elif family == CONSIDERE_SPECIMEN:
+                    charts.extend((family, None, group) for group in ordered_groups(state['groups'], state.get('group_order', [])))
                 else:
                     charts.append((family, None, None))
             for family, chart, group in charts:
                 chart_state = {**state, **chart['settings']} if chart else state
                 individual_chart = family == SPECIMEN_FAMILY
-                for individuals in ([True] if individual_chart else variants):
+                plot_variants = ([(False, 'full'), (False, 'necking')] if family in CONSIDERE_FAMILIES else
+                                 [(v, None) for v in ([True] if individual_chart else variants)])
+                for individuals, region in plot_variants:
                     label = dict((value, label) for label, value in FAMILIES)[family]
                     chart_state = {**state, **chart['settings']} if chart else state
                     chart_key = ''
@@ -2840,17 +2899,23 @@ class TensileWorkbench:
                         chart_state['property_chart_id'] = chart['id']
                         chart_state['property_chart_name'] = chart['name']
                     if group is not None:
-                        chart_state['groups'] = [group]
+                        chart_state = {**chart_state, 'groups': [group]}
                         label += ' · ' + self.session.engine.get_display_name(group, self._current()['definition'].get('name_overrides', {}))
                         chart_key += '_' + hashlib.sha256(group.encode()).hexdigest()[:12]
                     subtitle = 'individual specimens' if individual_chart else ("with individuals" if individuals else "without individuals")
                     item = {"key": family + chart_key + ("_with" if individuals else "_without"), "label": label + " · " + subtitle}
+                    if region:
+                        label += ' · ' + ('Full range' if region == 'full' else 'Necking region')
+                        item = {"key": family + chart_key + '_' + region, "label": label}
+                        chart_state = {**chart_state, 'considere_region': region}
                     try:
                         if family in PROPERTY_FAMILIES:
                             item['warning'] = self.session.scatter_omission_warning(state, self._current()['definition'], family)
                         result = self.session.render({**chart_state, "graph_index": self._index(), "family": family, "show_individuals": individuals})
                         if chart:
                             item['warning'] = getattr(result['figure'], '_tensile_variable_warning', '')
+                        if region == 'full':
+                            item['summary_html'] = summary_html(result['figure']._considere_rows, family == CONSIDERE_SPECIMEN)
                         self._results.append(result)
                         items.append({**item, "result": result})
                         messages.append(label + ":\n" + result["log"])
