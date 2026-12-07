@@ -737,7 +737,8 @@ class PlotlyView:
                 body = [heading, button, frame]
                 self._owned += [button, probe, placeholder, frame]
             else:
-                message = self.w.HTML('Unavailable: ' + escape(item.get('error', 'No valid curves.')))
+                message = self.w.HTML('Waiting to calculate.' if item.get('pending') else
+                                      'Unavailable: ' + escape(item.get('error', 'No valid curves.')))
                 self._owned.append(message)
                 body = [heading, message]
             if item.get('warning'):

@@ -150,7 +150,7 @@ AXIS_DEFAULTS = {'tensile_xlim': [0, 30], 'tensile_ylim': [0, 1000],
                     for suffix, limits in (('_xlim', [0, 30]), ('_ylim', [0, 1000]))}}
 
 # These settings change the viewer, not the calculations or figure contents.
-VIEW_ONLY_SETTINGS = ('columns', 'plot_width', 'renderer', 'live_update', 'export_tables')
+VIEW_ONLY_SETTINGS = ('columns', 'plot_width', 'renderer', 'live_update', 'export_tables', 'gallery_alignment', 'gallery_sizing')
 
 
 class PreviewSession:
@@ -1460,7 +1460,13 @@ class TensileWorkbench:
         self.update_button = w.Button(description="Update plots", button_style="primary")
         self.reload_button = w.Button(description="Reload data")
         self.export_button = w.Button(description="Export plot set", tooltip="Export all generated plots in this set, including when one is enlarged.", disabled=True)
-        self.viewer = DualPlotView(w, self.controls["columns"], self.controls["plot_width"], self.controls["renderer"])
+        self.controls['gallery_alignment'] = w.Dropdown(description='Align:',
+            options=[('Left', 'left'), ('Centre', 'centre')], value='left', layout=w.Layout(width='155px'))
+        self.controls['gallery_sizing'] = w.Dropdown(description='Plots:',
+            options=[('Same size', 'same'), ('Fill space', 'fill')], value='same', layout=w.Layout(width='180px'))
+        self.viewer = DualPlotView(w, self.controls["columns"], self.controls["plot_width"], self.controls["renderer"],
+                                   alignment=self.controls['gallery_alignment'], sizing=self.controls['gallery_sizing'])
+        self.viewer.on_unfold = self._refresh_open_plots
         self.board = self.viewer.board
         self.details = w.Textarea(disabled=True, layout=w.Layout(width="98%", height="180px"))
         self.tables = PropertyTablesView(w, on_selection=self._specimen_changed,
@@ -1674,32 +1680,39 @@ class TensileWorkbench:
             w.HTML("<h3>Plot views</h3>"), self.plot_display_css, self.plot_display_options,
             self.plot_options,
             plot_actions,
-            self.status, self.viewer.ui,
-            self._row([self.export_button, self.controls["export_tables"]]), log,
         ], layout=w.Layout(width="100%", min_width="0"))
+        # Results are a sibling of the width-limited tabs. A CSS breakout
+        # inside the tab would be clipped by the notebook widget container.
+        self.results_ui = w.VBox([self.status, self.viewer.ui,
+            self._row([self.export_button, self.controls["export_tables"]]), log],
+            layout=w.Layout(width="100%", min_width="0"))
+        self.results_ui.add_class('tw-wide-plot-results')
         self.saved_overrides = SavedOverridesView(w, self.store, self.session,
             before_apply=self.save_current, after_apply=self._saved_overrides_applied)
         for component in (self.move_review, self.saved_overrides, self.tables.inspector,
                           self.tables.group_review, self.tables.yield_review, self.tables.comparison, self.viewer):
             component.activity = self.activity
-        self.pages = w.Tab(children=[self.analysis_ui, self.saved_overrides.ui],
-                           layout=w.Layout(width='100%', min_width='0'))
+        from tensile_page_layout import preferred_width
+        self.pages = w.Tab(children=[self.analysis_ui, self.saved_overrides.ui], layout=preferred_width(w))
         self.pages.add_class('tw-page-tabs')
         self.pages.set_title(0, 'Analysis')
         self.pages.set_title(1, 'Saved specimen overrides')
-        self.pages.observe(lambda change: self.saved_overrides.refresh() if change['new'] == 1 else None,
-                           names='selected_index')
+        def switch_page(change):
+            self.results_ui.layout.display = '' if change['new'] == 0 else 'none'
+            if change['new'] == 1:
+                self.saved_overrides.refresh()
+        self.pages.observe(switch_page, names='selected_index')
         # The launcher owns the shared overlay when embedded; standalone
         # notebook use gets its own indicator and width control.
         if activity is None:
             from tensile_page_layout import ContentWidth
-            contents = [self.activity, ContentWidth(), self.pages]
+            contents = [self.activity, w.VBox([ContentWidth()], layout=preferred_width(w)),
+                        self.pages, self.results_ui]
         else:
-            contents = [self.pages]
+            contents = [self.pages, self.results_ui]
         self.help_tooltips = HelpTooltips(layout=w.Layout(display='none'))
         self.ui = w.VBox([self.help_tooltips, *contents], layout=w.Layout(
-            width='var(--tw-content-width, 1600px)' if activity is None else '100%',
-            min_width='0', max_width='100%'))
+            width='100%', min_width='0', max_width='100%'))
         self.ui.add_class('tw-workbench')
         self._refresh_graph_options()
         self._apply_graph(self.store.data["selected_graph"])
@@ -1790,7 +1803,9 @@ class TensileWorkbench:
             'color_palette': 'Set the group colours for this analysis. Explicit group colour overrides take precedence.',
             'export_tables': 'Include Excel property tables and curve data. Curve workbooks include every loaded specimen from the selected groups, with exclusions marked.',
             'columns': 'Choose how many plot panels fit across the results area. Exported figures are unchanged.',
-            'plot_width': 'Set the preferred preview width. Panels also adapt to the space available.',
+            'plot_width': 'Initial size before the browser measures the preview.',
+            'gallery_alignment': 'Align each row of plots to the left or centre.',
+            'gallery_sizing': 'Use a consistent width, or let each row fill the available space.',
             'landmark_points': 'Number of plotting-grid points in each aligned curve stage; raw measurements are retained.',
             'pointwise_points': 'Number of strain-grid points used for the pointwise tensile average.',
             'wh_points': 'Number of points on the common true plastic-strain grid for work hardening.',
@@ -2017,7 +2032,7 @@ class TensileWorkbench:
             self.considere_overview_x_min_auto.value = state.get(
                 'considere_overview_x_min_auto', not state.get('considere_min_true_strain', 0))
             for key, control in self.controls.items():
-                value = state.get(key, {"color_palette": DEFAULT_PALETTE, "export_tables": False, "live_update": False, "plot_width": 640, "renderer": "static", "considere_min_true_strain": 0.0, "considere_max_true_strain": 0.0, **NECKING_DEFAULTS, **PROPERTY_DEFAULTS, **GROUP_DEFAULTS}.get(key, control.value))
+                value = state.get(key, {"color_palette": DEFAULT_PALETTE, "export_tables": False, "live_update": False, "plot_width": 640, "renderer": "static", "gallery_alignment": "left", "gallery_sizing": "same", "considere_min_true_strain": 0.0, "considere_max_true_strain": 0.0, **NECKING_DEFAULTS, **PROPERTY_DEFAULTS, **GROUP_DEFAULTS}.get(key, control.value))
                 if key == "groups":
                     value = tuple(self.session.visible_groups(value))
                 if key == 'considere_min_true_strain' and self.considere_overview_x_min_auto.value:
@@ -3134,11 +3149,17 @@ class TensileWorkbench:
                 field.value = ('—' if not distinct else f'{distinct[0]:g}' if len(distinct) == 1
                                else f'{distinct[0]:g} to {distinct[-1]:g}')
 
+    def _refresh_open_plots(self):
+        if not self._paused:
+            self.update(save=False, reuse_ready=True)
+
     @busy('Preparing selected plots…')
-    def update(self, save=True):
+    def update(self, save=True, *, reuse_ready=False):
         if self._busy or (save and not self.save_current()):
             return
         state = self.state()
+        previous = ({item['key']: item for item in self.viewer.items if item.get('result') is not None}
+                    if reuse_ready and self._signature == self._current_signature() else {})
         self._results, self._signature = [], None
         self._refresh_considere_axis_readouts(self.plot_picker._settings_family)
         self.export_button.disabled = True
@@ -3150,7 +3171,7 @@ class TensileWorkbench:
         self._busy = True
         self.update_button.disabled = True
         self.status.value = "Updating selected plots…"
-        start, items, messages, failed = perf_counter(), [], [], 0
+        start, items, messages, failed, deferred = perf_counter(), [], [], 0, 0
         try:
             variants = [False, True] if state["show_both_versions"] else [state["show_individuals"]]
             charts = []
@@ -3197,6 +3218,16 @@ class TensileWorkbench:
                         item = {"key": family + chart_key + '_' + region, "label": label}
                         chart_state = {**chart_state, 'considere_region': region}
                     item['gallery'] = location
+                    if self.viewer.is_folded(location):
+                        items.append({**item, 'pending': True})
+                        deferred += 1
+                        continue
+                    if item['key'] in previous:
+                        ready = previous[item['key']]
+                        items.append(ready)
+                        self._results.append(ready['result'])
+                        messages.append(label + ":\n" + ready['result']['log'])
+                        continue
                     try:
                         if family in PROPERTY_FAMILIES:
                             item['warning'] = self.session.scatter_omission_warning(state, self._current()['definition'], family)
@@ -3221,7 +3252,10 @@ class TensileWorkbench:
             if any(r['state']['family'] in CONSIDERE_FAMILIES for r in self._results):
                 messages.insert(0, 'Considère: UTS and necking metrics are included in the calculation log and CSV when exporting plots.')
             self.details.value = "\n\n".join(messages)
-            self.status.value = f"{len(self._results)} plots ready in {perf_counter()-start:.2f} s" + (f" · {failed} unavailable (see details)" if failed else "") + " · no results exported."
+            self.status.value = (f"{len(self._results)} plots ready in {perf_counter()-start:.2f} s"
+                                 + (f" · {deferred} folded (calculate when opened)" if deferred else "")
+                                 + (f" · {failed} unavailable (see details)" if failed else "")
+                                 + " · no results exported.")
             self.export_button.disabled = not self._results
         finally:
             self._busy = False

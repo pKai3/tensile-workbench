@@ -141,7 +141,10 @@ Research exclusions use file paths relative to the data folder, not absolute mac
 
 **Plot gallery:** results follow the picker from Tensile response through Work
 hardening to Properties & trends. Each category and plot card folds independently.
-Plots in a card share the available page width and wrap on narrower windows.
+The gallery uses the window width independently of Page width. Choose Left or
+Centre, and Same size or Fill space. Folded sections skip plot updates and show
+a placeholder until reopened and calculated. Export uses the ready results
+without calculating any deferred plots.
 Considère metrics are included in the calculation log and CSV on plot export;
 the preview’s calculation details show only a short status note.
 

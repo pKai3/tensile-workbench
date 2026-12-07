@@ -78,7 +78,9 @@ class PlotView:
             heading = self.w.HTML('<b>' + escape(item['label']) + '</b>')
             self._owned.append(heading)
             if item.get('result') is None:
-                body = self.w.HTML('Unavailable: ' + escape(item.get('error', 'No valid curves.')))
+                message = ('Waiting to calculate.' if item.get('pending') else
+                           'Unavailable: ' + escape(item.get('error', 'No valid curves.')))
+                body = self.w.HTML(message)
                 card = self.w.VBox([heading, body], layout=self.w.Layout(width='100%', min_width='0'))
                 self._owned.extend([body, card])
             else:
@@ -169,10 +171,13 @@ class PlotView:
 
 class DualPlotView:
     """Switch between the static SVG gallery and a lazy Plotly alternative."""
-    def __init__(self, widgets, columns, plot_width, renderer):
+    def __init__(self, widgets, columns, plot_width, renderer, *, alignment=None, sizing=None):
         self.w, self.columns, self.plot_width, self.renderer = widgets, columns, plot_width, renderer
+        self.alignment, self.sizing = alignment, sizing
+        self.on_unfold = None
         self._folds = {}
         self.static = PlotView(widgets, columns, plot_width, folds=self._folds)
+        self.static.gallery.on_fold_change = self._fold_changed
         self.plotly = None
         self._items = []
         self._plotly_current = False
@@ -194,6 +199,7 @@ class DualPlotView:
             if self.plotly is None:
                 from tensile_plotly import PlotlyView
                 self.plotly = PlotlyView(self.w, self.columns, self.plot_width, folds=self._folds)
+                self.plotly.gallery.on_fold_change = self._fold_changed
                 self.set_toolbar_actions(self._toolbar_actions)
             if not self._plotly_current:
                 self.plotly.set_items(self._items)
@@ -218,13 +224,44 @@ class DualPlotView:
             self.plotly.clear(message)
         self._plotly_current = False
 
+    def is_folded(self, location):
+        category, card, _ = location
+        return any(self._folds.get(key, False) for key in [(category,), (category, card)])
+
+    @property
+    def items(self):
+        return self._items
+
+    def _fold_changed(self, key, folded):
+        if folded:
+            changed, items = False, []
+            for item in self._items:
+                location = item.get('gallery')
+                if location and location[:len(key)] == key and not item.get('pending'):
+                    # Clear the widget while hidden, so even the first frame
+                    # of a reopened section has no stale curve.
+                    item = {**item, 'pending': True}
+                    item.pop('result', None)
+                    item.pop('error', None)
+                    changed = True
+                items.append(item)
+            if changed:
+                self.set_items(items)
+        elif self.on_unfold and any(item.get('pending') and not self.is_folded(item['gallery'])
+                                    for item in self._items):
+            self.on_unfold()
+
     def apply_layout(self):
-        self.static.apply_layout()
-        if self.plotly is not None:
-            self.plotly.apply_layout()
+        alignment = self.alignment.value if self.alignment is not None else 'left'
+        sizing = self.sizing.value if self.sizing is not None else 'same'
+        for view in (self.static, self.plotly):
+            if view is not None:
+                view.apply_layout()
+                view.gallery.apply_layout(alignment, sizing)
 
     def set_toolbar_actions(self, actions):
         self._toolbar_actions = tuple(actions)
         for view in (self.static, self.plotly):
             if view is not None:
-                view.toolbar.children = (*self._toolbar_actions, view.hint)
+                controls = tuple(widget for widget in (self.alignment, self.sizing) if widget is not None)
+                view.toolbar.children = (*controls, *self._toolbar_actions, view.hint)

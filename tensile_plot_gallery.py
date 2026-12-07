@@ -5,7 +5,9 @@ from collections import OrderedDict
 class GalleryGroups:
     def __init__(self, widgets, board, folds):
         self.w, self.board, self.folds = widgets, board, folds
-        self._owned, self._panels = [], {}
+        self._owned, self._panels, self._grids = [], {}, []
+        self.on_fold_change = None
+        self._syncing = False
         self.grouped = False
 
     def clear(self):
@@ -13,7 +15,7 @@ class GalleryGroups:
         self.board.remove_class('tw-grouped-plot-board')
         for item in reversed(self._owned):
             item.close()
-        self._owned, self._panels = [], {}
+        self._owned, self._panels, self._grids = [], {}, []
         self.grouped = False
 
     def _panel(self, key, title, body, kind):
@@ -22,16 +24,36 @@ class GalleryGroups:
                             selected_index=None if self.folds.get(key, False) else 0,
                             layout=w.Layout(width='100%', min_width='0', margin='0'))
         panel.add_class('tw-plot-results-' + kind)
-        panel.observe(lambda change: self.folds.__setitem__(key, change['new'] is None),
-                      names='selected_index')
+        def changed(change):
+            if self._syncing:
+                return
+            folded = change['new'] is None
+            self.folds[key] = folded
+            if self.on_fold_change is not None:
+                self.on_fold_change(key, folded)
+        panel.observe(changed, names='selected_index')
         self._panels[key] = panel
         self._owned.append(panel)
         return panel
 
     def sync(self):
         """Keep collapsed branches alike when switching between static and interactive."""
-        for key, panel in self._panels.items():
-            panel.selected_index = None if self.folds.get(key, False) else 0
+        self._syncing = True
+        try:
+            for key, panel in self._panels.items():
+                panel.selected_index = None if self.folds.get(key, False) else 0
+        finally:
+            self._syncing = False
+
+    def apply_layout(self, alignment='left', sizing='same'):
+        for grid, cards in self._grids:
+            grid.layout.justify_content = 'center' if alignment == 'centre' else 'flex-start'
+            for card in cards:
+                # One width across the whole gallery, or distribute each row's
+                # available width among however many plots it contains.
+                card.layout.flex = ('1 1 min(100%, 420px)' if sizing == 'fill' else
+                                    '0 0 min(100%, 520px)')
+                card.layout.max_width = '100%'
 
     def show(self, items, cards):
         self.clear()
@@ -53,9 +75,10 @@ class GalleryGroups:
             for (key, label), members in entries.items():
                 count = len(members)
                 total += count
-                grid = w.GridBox(children=members, layout=w.Layout(
+                grid = w.Box(children=members, layout=w.Layout(
                     width='100%', min_width='0', grid_gap='16px', align_items='flex-start',
-                    grid_template_columns='repeat(auto-fit, minmax(min(100%, 420px), 1fr))'))
+                    display='flex', flex_flow='row wrap'))
+                self._grids.append((grid, members))
                 self._owned.append(grid)
                 subgroups.append(self._panel((category, key),
                     f'{label} ({count})', grid, 'card'))

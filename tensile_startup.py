@@ -162,8 +162,10 @@ class WorkbenchLauncher:
         ])
         self.folders = w.Accordion(children=[content], selected_index=0)
         self.folders.set_title(0, 'Projects · first-run setup' if not saved else 'Projects · source and output folders')
-        self.ui = w.VBox([self.activity, ContentWidth(), self.folders, self.backups.ui, self.body], layout=w.Layout(
-            width='var(--tw-content-width, 1600px)', max_width='100%', min_width='0'))
+        from tensile_page_layout import preferred_width
+        controls = w.VBox([ContentWidth(), self.folders, self.backups.ui], layout=preferred_width(w))
+        self.ui = w.VBox([self.activity, controls, self.body], layout=w.Layout(
+            width='100%', max_width='100%', min_width='0'))
         self.ui.add_class('tw-launcher')
         self.save_button.on_click(self._save)
         self.defaults_button.on_click(self._defaults)

@@ -16,13 +16,14 @@ if str(root) not in sys.path:
 from migrate_tensile_project import migrate
 from tensile_startup import launch
 from tensile_header import app_header
+from tensile_page_layout import preferred_width
 
 display(w.HTML('''<style>
 html { scrollbar-gutter: stable; }
 body { background: var(--tw-page-bg, #f5f7fa); }
 .jp-VoilaCell { padding: 0 !important; }
 .jp-OutputArea-output { width: 100%; min-width: 0; box-sizing: border-box; }
-.tw-webapp { width: var(--tw-content-width, 1600px); max-width: 100%; min-width: 0; margin: 0 auto; padding: 16px 24px 32px; box-sizing: border-box; }
+.tw-webapp { width: 100%; max-width: 100%; min-width: 0; margin: 0 auto; padding: 16px 24px 32px; box-sizing: border-box; }
 .tw-webapp .tw-specimens table { width: max-content; }
 .tw-webapp .widget-label { color: var(--tw-label, #26374a); }
 .tw-webapp h1 { font-size: 28px; margin-bottom: 4px; color: var(--tw-text, #203650); }
@@ -54,9 +55,9 @@ footer = w.HTML('<footer class="tw-copyright">' + escape(copyright_notice.replac
     + '<p>Third-party dependencies retain their own licences. This software licence does not change '
       'the rights applying to imported datasets or generated results.</p></details></footer>')
 page = w.VBox([
-    app_header(w, root),
+    w.VBox([app_header(w, root)], layout=preferred_width(w)),
     workbench.ui,
-    footer,
-], layout=w.Layout(width='var(--tw-content-width, 1600px)', max_width='100%', min_width='0'))
+    w.VBox([footer], layout=preferred_width(w)),
+], layout=w.Layout(width='100%', max_width='100%', min_width='0'))
 page.add_class('tw-webapp')
 display(page)

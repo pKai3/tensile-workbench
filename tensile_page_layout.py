@@ -6,6 +6,11 @@ from pathlib import Path
 _STATIC = Path(__file__).resolve().parent / 'web' / 'static'
 
 
+def preferred_width(widgets):
+    return widgets.Layout(width='var(--tw-content-width, 1600px)', max_width='100%',
+                          min_width='0', margin='0 auto')
+
+
 class ContentWidth(anywidget.AnyWidget):
     """Explicit preferred width, capped to the viewport and remembered locally."""
     _css = _STATIC.joinpath('tensile-theme.css').read_text(encoding='utf-8') + """
