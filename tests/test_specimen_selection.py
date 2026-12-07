@@ -55,6 +55,24 @@ class SelectionTests(FixtureTests):
         self.assertEqual(frame['uniform_elongation_summary']['n'].iloc[0], 2)
         self.assertTrue(self.app.export_button.disabled)
 
+    def test_summary_counts_properties_full_shape_and_pre_uts_separately(self):
+        from tensile_tables import summary_copy_frame, summary_html
+        self.app._specimen_changed('Alloy A/coupon_2.csv', True, '', action='mode', mode='exclude_shape')
+        self.app._specimen_changed('Alloy A/coupon_3.csv', True, '', action='mode', mode='after_uts')
+        frames = self.frames()
+        row = frames['tensile_summary'].iloc[0]
+        self.assertEqual((row['Available n'], row['Properties n'],
+                          row['Tensile shape n'], row['Pre-UTS shape n']), (3, 3, 1, 2))
+        self.assertEqual(row['UTS (MPa) · Calc · n'], 3)
+        html = summary_html(frames['tensile_summary_details'])
+        for label, count in (('Properties', 3), ('Tensile shape', 1), ('Pre-UTS shape', 2)):
+            self.assertIn(f'{label}</span><span>{count} / 3</span>', html)
+        copied = summary_copy_frame(frames['tensile_summary'], group_counts=True)
+        self.assertEqual(list(copied.columns[3:6]), ['Properties n', 'Tensile shape n', 'Pre-UTS shape n'])
+        self.exclude('coupon_1.csv')
+        row = self.frames()['tensile_summary'].iloc[0]
+        self.assertEqual((row['Properties n'], row['Tensile shape n'], row['Pre-UTS shape n']), (2, 0, 1))
+
     def test_global_inclusion_persists_and_graph_override_survives_reopen_and_copy(self):
         self.exclude()
         self.app.graph.value = '1'

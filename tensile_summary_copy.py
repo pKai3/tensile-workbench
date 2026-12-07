@@ -235,7 +235,7 @@ class SummaryCopyTable(anywidget.AnyWidget):
           indices.forEach((index,c)=>{const value=row[index],cell=tr.insertCell(),label=order[c];
             cell.dataset.r=r+1;cell.dataset.c=c;cell.tabIndex=-1;
             if(typeof value==='number') {cell.className='number';
-              cell.textContent=label==='Included n' || label==='Available n' || label.endsWith(' · n') ?
+              cell.textContent=label.endsWith(' n') ?
                 String(value) : value.toFixed(2);cell.title=String(value);
             } else cell.textContent=value ?? '';
             if(label==='Group' && model.get('color_map')[value]){

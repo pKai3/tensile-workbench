@@ -8,13 +8,19 @@ import pandas as pd
 import uuid
 import json
 import hashlib
-from tensile_selection import specimen_id, selection_state, DATA_MODES, property_allowed, analysis_properties
+from tensile_selection import specimen_id, selection_state, DATA_MODES, property_allowed, analysis_properties, curve_allowed
 from tensile_specimens import SpecimenTable
 from tensile_summary_copy import SummaryCopyTable, summary_copy_rows
 from tensile_properties import EL_SOURCE_FIELDS, elongation_report
 from tensile_fit import fit_display_places
 from tensile_order import sort_group_frame
 from tensile_colors import group_badge
+
+GROUP_COUNTS = (
+    ('Properties n', 'Properties'),
+    ('Tensile shape n', 'Tensile shape'),
+    ('Pre-UTS shape n', 'Pre-UTS shape'),
+)
 
 PATH_COLUMNS = frozenset(('Source File', 'Instron Summary File', 'Instron Summary CSV'))
 
@@ -309,6 +315,7 @@ def property_tables(records, spec, engine, instron, project=None):
     for group, rows in records.items():
         properties, references = [], []
         elongations = []
+        group_counts = dict.fromkeys((key for key, _ in GROUP_COUNTS), 0)
         for row in rows:
             p = engine.specimen_properties(row, fractions, engine.LANDMARK_YIELD_R2_WARNING, apply_policy=False)
             measured = engine.specimen_properties(row.get('_measured_record', row), fractions, engine.LANDMARK_YIELD_R2_WARNING, apply_policy=False)
@@ -324,6 +331,17 @@ def property_tables(records, spec, engine, instron, project=None):
                     for key, value in reference['values'].items()}})
                 elongations.append({key: value if property_allowed(mode, 'el') else np.nan
                                     for key, value in el_report.items()})
+                group_counts['Tensile shape n'] += curve_allowed({'_data_mode': mode})
+                group_counts['Pre-UTS shape n'] += curve_allowed({'_data_mode': mode}, prepeak=True)
+                # Count a specimen once if it contributes to any displayed property or source.
+                valid = [elongations[-1][key] for _, key in EL_SOURCE_FIELDS]
+                for label, _, field, ref_key in METRICS:
+                    if label == 'Failure elongation':
+                        continue
+                    for source, _ in property_table_sources(label):
+                        valid.append(properties[-1][field] if source == 'Calculated' else
+                                     references[-1]['values'].get(ref_key, np.nan))
+                group_counts['Properties n'] += bool(np.isfinite(np.asarray(valid, dtype=float)).any())
             identity = {'Included': included, 'Group': group, 'Sample': row['sample'],
                         'Data use mode': mode, 'Data use': DATA_MODES[mode],
                         'Global data use mode': selection['global_mode'],
@@ -428,7 +446,8 @@ def property_tables(records, spec, engine, instron, project=None):
                         for source, _ in property_table_sources(label)])
             for source, values in sources:
                 summaries.append({'Group': group, 'Property': label, 'Unit': unit, 'Source': source,
-                                  'Selected Specimens': len(properties), 'Available Specimens': len(rows), **_stats(values)})
+                                  'Selected Specimens': len(properties), 'Available Specimens': len(rows),
+                                  **group_counts, **_stats(values)})
         stats = _stats([p['Uniform elongation (%)'] for p in properties])
         uniform.append({'Group': group, 'n': stats['n'], 'Uniform Elongation Mean (%)': stats['Mean'],
                         'Uniform Elongation SD (%)': stats['SD']})
@@ -470,6 +489,7 @@ def summary_wide(details):
     for group, data in details.groupby('Group', sort=False):
         row = {'Group': group, 'Included n': int(data.iloc[0]['Selected Specimens']),
                'Available n': int(data.iloc[0]['Available Specimens'])}
+        row.update({key: int(data.iloc[0][key]) for key, _ in GROUP_COUNTS if key in data})
         for label, unit, _, _ in METRICS:
             for source, short in property_table_sources(label):
                 item = data[(data.Property == label) & (data.Source == source)].iloc[0]
@@ -493,6 +513,7 @@ def summary_copy_frame(summary, *, source='calc', statistics='mean', properties=
     columns = ['Group']
     if group_counts:
         columns.extend(('Included n', 'Available n'))
+        columns.extend(key for key, _ in GROUP_COUNTS if key in summary)
     for label, unit, _, _ in METRICS:
         if properties == 'core' and label not in core:
             continue
@@ -534,6 +555,8 @@ def summary_html(details, color_map=None, group_labels=None):
       .tw-summary td:first-child {position:sticky;left:0;text-align:left;z-index:1;}
       .tw-summary th:first-child[rowspan] {left:0;z-index:3;}
       .tw-summary small {display:block;color:var(--tw-muted, #526170);}
+      .tw-summary .tw-counts {display:grid;grid-template-columns:auto auto;column-gap:1ch;row-gap:1px;}
+      .tw-summary .tw-count-label {text-align:left;color:var(--tw-muted, #526170);}
       .tw-summary .property-start {border-left:1px solid var(--tw-border, #cbd5e1);}
       .tw-summary .tw-summary-stat {display:inline-grid;grid-template-columns:var(--tw-mean-width) var(--tw-pm-width) var(--tw-sd-width);column-gap:var(--tw-stat-gap);align-items:baseline;text-align:right;}
       .tw-summary .tw-summary-pm {text-align:center;}
@@ -551,7 +574,14 @@ def summary_html(details, color_map=None, group_labels=None):
         included = int(data.iloc[0]['Selected Specimens'])
         available = int(data.iloc[0]['Available Specimens'])
         badge = group_badge(group, (color_map or {}).get(group), (group_labels or {}).get(group))
-        result.append(f'<tr><td>{badge}</td><td>{included}<small>of {available}</small></td>')
+        count_lines = [(label, int(data.iloc[0][key])) for key, label in GROUP_COUNTS if key in data]
+        if count_lines:
+            counts = ''.join(f'<span class="tw-count-label">{label}</span><span>{n} / {available}</span>'
+                             for label, n in count_lines)
+            count_cell = f'<div class="tw-counts">{counts}</div>'
+        else:
+            count_cell = f'{included}<small>of {available}</small>'
+        result.append(f'<tr><td>{badge}</td><td>{count_cell}</td>')
         for label, unit, _, _ in METRICS:
             for index, (source, _) in enumerate(property_table_sources(label)):
                 item = data[(data.Property == label) & (data.Source == source)].iloc[0]
@@ -924,6 +954,10 @@ class PropertyTablesView:
                 labels.append(escape(str(group)) + ': ' + escape(basis))
             basis_note = help_html('EL sources by group', '; '.join(labels) + '. Instron EL is reported separately, never used for identity verification.')
         self.panels[0].value = (help_html('Summary definitions', '<p>Mean ± sample SD of included specimens, not properties of an average curve. '
+                               'Properties n counts specimens supplying at least one valid Calc, Instron or reconstructed value. '
+                               'Tensile shape n counts specimens eligible for the full curve; Pre-UTS shape n also includes '
+                               'specimens usable only through UTS. Shape counts show selection eligibility, not fit success. '
+                               'Counts use loaded specimens as the denominator. '
                                'Instron uses available matched values; differing valid counts are shown in each cell. '
                                'SD requires at least two values. “—” means unavailable. '
                                'Use <b>Selectable summary table</b> to select a rectangle of cells and copy CSV/TSV with separate Mean, SD and n values. '
