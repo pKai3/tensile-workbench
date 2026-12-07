@@ -1,4 +1,4 @@
-# Tensile Workbench 1.0.24
+# Tensile Workbench 1.0.25
 
 - The **Considère criterion** card under Work hardening offers group-average
   and individual-specimen plots. Compare true stress with the hardening rate,
