@@ -70,6 +70,23 @@ class InspectorLayoutTests(unittest.TestCase):
             if theme == 'light':
                 self.assertEqual(calc.marker.color, '#d97706')
 
+    def test_dark_uts_widget_starts_with_explicit_marker_colours(self):
+        self.inspector._probe.theme = 'dark'
+        self.inspector.view.value = 'uts'
+        original = self.inspector.uts_chart
+        original.update_xaxes(range=(6, 8), autorange=False)
+        for theme in ('dark', 'light', 'dark'):
+            self.inspector._apply_theme(theme)
+            chart = self.inspector.uts_chart
+            marker = next(trace['marker'] for trace in chart._widget_data
+                          if trace['name'] == 'Calc UTS crossing')
+            self.assertEqual(marker['symbol'], 'triangle-up')
+            self.assertEqual(marker['color'], '#d97706')
+            self.assertEqual(marker['line']['color'], '#d97706')
+            self.assertEqual(tuple(chart.layout.xaxis.range), (6, 8))
+            self.assertEqual(chart._tw_theme, theme)
+        self.assertIsNot(chart, original)
+
     def test_space_between_specimen_picker_and_view_switch(self):
         _, specimen_controls, detail_controls, *_ = self.inspector.ui.children
         self.assertIn(self.inspector.choice, specimen_controls.children)

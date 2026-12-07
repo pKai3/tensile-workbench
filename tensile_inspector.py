@@ -789,7 +789,8 @@ def uts_inspection_figure(record, fit, *, reported_uts=np.nan, reported_uniform=
                         line={'color': FIT_REVIEW_COLORS['criterion'], 'dash': 'dash'})
         fig.add_scatter(x=[100*np.log1p(centre/100)], y=[fit['stress_mpa']*(1+centre/100)],
                         mode='markers', name='Calc UTS crossing',
-                        marker={'symbol': 'triangle-up', 'size': 11, 'color': FIT_REVIEW_COLORS['criterion']})
+                        marker={'symbol': 'triangle-up', 'size': 11, 'color': FIT_REVIEW_COLORS['criterion'],
+                                'line': {'color': FIT_REVIEW_COLORS['criterion'], 'width': 1}})
     if np.isfinite(reported_uts) and reported_uts > 0 and np.isfinite(instron_strain) and instron_strain >= 0:
         engineering = instron_strain / 100
         strain_label = ('Instron uniform EL (engineering)' if reported
@@ -941,7 +942,7 @@ class SpecimenInspector:
         self.group_badge = w.HTML()
         self._presentation_rows = {}
         self.status.layout.width = 'auto'
-        self.uts_chart, self._uts_payload = None, None
+        self.uts_chart, self._uts_payload, self._uts_figure = None, None, None
         self.uts_summary = w.HTML('Choose a specimen to inspect its Calc UTS fit.')
         self.uts_chart_box = w.VBox(layout=w.Layout(width='100%', min_width='0'))
         self.uts_chart_box.add_class('tw-plot-theme-host')
@@ -989,7 +990,7 @@ class SpecimenInspector:
         self.uts_chart_box.children = ()
         if self.uts_chart is not None:
             self.uts_chart.close()
-        self.uts_chart, self._uts_payload = None, None
+        self.uts_chart, self._uts_payload, self._uts_figure = None, None, None
         self.uts_summary.value = 'Choose a specimen to inspect its Calc UTS fit.'
         self.chart_box.children = ()
         self._clear_layers()
@@ -1445,7 +1446,6 @@ class SpecimenInspector:
     def _paint_uts(self):
         if self.view.value != 'uts' or self._payload is None or self._uts_payload is self._payload:
             return
-        import plotly.graph_objects as go
         record = self._payload['record']
         fit = specimen_uts(record, include_curve=True)
         settings = fit['settings']
@@ -1468,15 +1468,30 @@ class SpecimenInspector:
             'The derivative excludes the elastic region and is per unit total true strain. '
             'Post-crossing readings are shown only to inspect the fit, not as a post-necking material curve. '
             'Change smoothing under <b>Group UTS fits</b>.</p>')
-        self.uts_chart_box.children = ()
-        if self.uts_chart is not None:
-            self.uts_chart.close()
-        self.uts_chart = go.FigureWidget(uts_inspection_figure(record, fit,
-            reported_uts=values.get('uts', np.nan), reported_uniform=values.get('uniform', np.nan)))
-        if self._probe is not None:
-            apply_plot_theme(self.uts_chart, self._probe.theme)
-        self.uts_chart_box.children = (self.uts_chart,)
+        self._uts_figure = uts_inspection_figure(record, fit,
+            reported_uts=values.get('uts', np.nan), reported_uniform=values.get('uniform', np.nan))
         self._uts_payload = self._payload
+        self._mount_uts_chart(self._probe.theme if self._probe else 'light')
+
+    def _mount_uts_chart(self, theme, *, preserve_view=False):
+        import plotly.graph_objects as go
+        # Serialize the themed colors in the initial widget data. Applying a
+        # template via pre-mount restyle messages can leave the frontend using
+        # its default trace color while the Python marker is already orange.
+        figure = go.Figure(self._uts_figure)
+        apply_plot_theme(figure, theme)
+        previous = self.uts_chart
+        if preserve_view and previous is not None:
+            for name in ('xaxis', 'yaxis'):
+                old = previous.layout[name]
+                figure.layout[name].update(range=old.range, autorange=old.autorange)
+            for trace, old in zip(figure.data, previous.data):
+                trace.visible = old.visible
+        self.uts_chart = go.FigureWidget(figure)
+        self.uts_chart._tw_theme = theme
+        self.uts_chart_box.children = (self.uts_chart,)
+        if previous is not None:
+            previous.close()
 
     def _apply_theme(self, theme):
         # Shape colour updates must not be interpreted as manual-fit dragging.
@@ -1485,8 +1500,8 @@ class SpecimenInspector:
         try:
             if self.chart is not None:
                 apply_plot_theme(self.chart, theme)
-            if self.uts_chart is not None:
-                apply_plot_theme(self.uts_chart, theme)
+            if self.uts_chart is not None and self.uts_chart._tw_theme != theme:
+                self._mount_uts_chart(theme, preserve_view=True)
         finally:
             self._painting = painting
 
