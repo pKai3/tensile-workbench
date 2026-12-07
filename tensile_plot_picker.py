@@ -234,7 +234,7 @@ class PlotPicker:
         self.settings_body, self.settings_overlay = self.popup.body, self.popup.overlay
         self.settings_buttons = {}
         self._settings_family = None
-        sections = [self.clicks, self.status]
+        sections = [self.clicks]
         for heading, families in SECTIONS:
             cards = []
             for family in families:
@@ -280,7 +280,7 @@ class PlotPicker:
                 grid_template_columns='repeat(auto-fill, minmax(min(100%, max(350px, calc((100% - 36px) / 4))), 1fr))',
                 align_items='stretch'))
             sections.extend([w.HTML('<h4 class="tw-plot-section-title">' + escape(heading) + '</h4>'), grid])
-        self.ui = w.VBox([*sections, self.popup.ui], layout=w.Layout(width='100%', min_width='0'))
+        self.ui = w.VBox([*sections, self.status, self.popup.ui], layout=w.Layout(width='100%', min_width='0'))
         self.ui.add_class('tw-plot-picker')
         for family in self.cards:
             self._selected(family)

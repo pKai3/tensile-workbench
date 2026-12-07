@@ -16,6 +16,9 @@ class PlotGalleryTests(unittest.TestCase):
             root = Path(directory)
             make_fixture(root)
             app = TensileWorkbench(root)
+            controls = app.analysis_ui.children
+            self.assertLess(controls.index(app.plot_options), controls.index(app.plot_display_options))
+            self.assertIs(app.plot_picker.ui.children[-2], app.plot_picker.status)
             for key in ('work_hardening_landmark', 'landmark', 'representative', FAMILY, OVERLAY_FAMILY, 'uts_vs_el'):
                 app.family_boxes[key].value = True
             app.controls['show_both_versions'].value = True

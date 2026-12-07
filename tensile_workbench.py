@@ -1677,8 +1677,8 @@ class TensileWorkbench:
             self.move_review.ui,
             self.workspace_tools,
             self.properties_panel,
-            w.HTML("<h3>Plot views</h3>"), self.plot_display_css, self.plot_display_options,
             self.plot_options,
+            w.HTML("<h3>Plot views</h3>"), self.plot_display_css, self.plot_display_options,
             plot_actions,
         ], layout=w.Layout(width="100%", min_width="0"))
         # Results are a sibling of the width-limited tabs. A CSS breakout
