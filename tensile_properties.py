@@ -305,12 +305,13 @@ def uts_measurements(record):
             np.asarray(acquisition.get('stress', measured.get('raw_stress_mpa', measured['stress_mpa'])), float))
 
 
-def specimen_uts(record):
+def specimen_uts(record, *, include_curve=False):
     # A manual fracture-elongation override must not change Calc UTS.
     endpoint = automatic_fracture_endpoint(record.get('_measured_record', record))
     last = endpoint.get('row_before', np.nan)
     return fit_uts(*uts_measurements(record),
-                   last_row=int(last) - 1 if np.isfinite(last) else endpoint.get('supplied_index'))
+                   last_row=int(last) - 1 if np.isfinite(last) else endpoint.get('supplied_index'),
+                   include_curve=include_curve)
 
 
 def uniform_curve(record):

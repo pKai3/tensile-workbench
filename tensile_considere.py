@@ -7,6 +7,7 @@ import numpy as np
 from tensile_order import ordered_groups
 from tensile_selection import record_mode
 from tensile_properties import specimen_uts
+from tensile_uts import evaluate_uts_fit
 
 FAMILY = 'work_hardening_considere'
 SPECIMEN_FAMILY = 'work_hardening_considere_specimen'
@@ -46,6 +47,57 @@ def first_necking_crossing(x, residual):
     return None
 
 
+def matched_fit_result(fits, end, peak, modulus, *, points=800, min_plastic=0.):
+    """Sample both quantities from the same engineering-stress function.
+
+    Group fits are translated horizontally so their individual peaks align
+    to the group Calc uniform strain. Translation and a constant stress scale
+    preserve each zero engineering slope. Do not extrapolate any constituent.
+    """
+    if not fits:
+        return None
+    start = max(float(f['curve'][0][0]) + end - f['strain_pct'] for f in fits)
+    start = max(0., start)
+    if not start < end:
+        return None
+    eng = np.linspace(start, end, max(int(points), 2))
+    # Include a sample inside the common local peak segment.
+    # The display grid may otherwise jump from a noise ripple directly
+    # to the peak, hiding the resolved approach to the intersection.
+    left_support = max(f['peak_polynomial'][0] + end - f['strain_pct'] for f in fits)
+    before = (max(start, left_support) + end) / 2
+    eng = np.unique(np.append(eng, before))
+    values, slopes = [], []
+    for fit in fits:
+        query = eng - end + fit['strain_pct']
+        # The common left bound can round outside source support by one ulp.
+        query = np.maximum(query, fit['curve'][0][0])
+        query[-1] = fit['strain_pct']
+        value, slope = evaluate_uts_fit(fit, query)
+        values.append(value)
+        slopes.append(slope)
+    scale = peak / np.mean([f['stress_mpa'] for f in fits])
+    engineering = scale * np.mean(values, axis=0)
+    slope = scale * np.mean(slopes, axis=0)
+    factor = 1 + eng / 100
+    strain = np.log1p(eng / 100)
+    stress = factor * engineering
+    residual = factor**2 * (100*slope)
+    rate = stress + residual
+    if residual[-1] != 0.:
+        raise ValueError('The preprocessing fit is not stationary at Calc UTS.')
+    if min_plastic:
+        rate[:-1] = np.where((strain-stress/modulus)[:-1]*100 >= min_plastic, rate[:-1], np.nan)
+    numeric = np.gradient(stress, strain)
+    delta = np.abs(rate[1:-1] - numeric[1:-1])
+    derivative_mae = float(np.median(delta[np.isfinite(delta)])) if np.isfinite(delta).any() else None
+    x = strain*100
+    return {'strain': x, 'stress': stress, 'rate': rate, 'modulus_gpa': modulus / 1000,
+            'uts_strain': float(x[-1]), 'uts_stress': float(stress[-1]), 'uts_rate': float(rate[-1]),
+            'uts_residual': float(residual[-1]), 'intersection': float(x[-1]), 'derivative_mae': derivative_mae,
+            'status': 'Calc UTS crossing'}
+
+
 def compute_considere(engine, landmark, *, youngs_modulus_mpa, **settings):
     """Combine the unsmoothed landmark stress with its smoothed plastic derivative.
 
@@ -62,6 +114,9 @@ def compute_considere(engine, landmark, *, youngs_modulus_mpa, **settings):
         raise ValueError('The work-hardening elastic modulus must be positive and finite.')
     if not np.isfinite(end) or not np.isfinite(peak) or end <= -100:
         return None
+    if 'uts_fits' in landmark:
+        return matched_fit_result(landmark['uts_fits'], end, peak, E,
+            points=settings.get('num_points', 800), min_plastic=settings.get('min_plastic_strain_percent', 0.))
     eng, stress_eng = np.asarray(landmark['x']), np.asarray(landmark['y'])
     valid = np.isfinite(eng) & np.isfinite(stress_eng) & (eng > -100) & (eng < end)
     eng, indices = np.unique(eng[valid], return_index=True)
@@ -133,12 +188,15 @@ def compute_considere(engine, landmark, *, youngs_modulus_mpa, **settings):
             'intersection': intersection, 'derivative_mae': derivative_mae, 'status': status}
 
 
-def prepeak_specimen_curve(engine, record):
+def prepeak_specimen_curve(engine, record, *, include_fit=False):
     x, y = engine.uniform_curve(record)
     if len(x) > 1:
         i = len(x) - 1
         result = {'x': x, 'y': y, 'knots': (None, None, x[i]), 'mean_uts': y[i],
                   'calc_uts_endpoint': True}
+        if include_fit:
+            result['uts_fits'] = [specimen_uts(record, include_curve=True)]
+            return result
         acquisition = record.get('_measured_record', record).get('_acquisition', {})
         if record_mode(record) != 'after_uts' and 'strain' in acquisition and 'stress' in acquisition:
             first = specimen_uts(record)['bracket'][1]
@@ -163,7 +221,7 @@ def specimen_models(engine, records, group_label, swatches):
     for index, (record, label) in enumerate(zip(records, engine.scatter_specimen_labels(records))):
         key = record['specimen_id']
         models[key] = {'label': label, 'sample_group': group_label,
-                       'landmark': prepeak_specimen_curve(engine, record)}
+                       'landmark': prepeak_specimen_curve(engine, record, include_fit=True)}
         colors[key] = swatches[index % len(swatches)]
     return models, colors
 

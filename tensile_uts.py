@@ -7,7 +7,7 @@ UTS_GRID_STEP_PCT = .01
 MAX_STRAIN_RECOIL_PCT = .10
 
 
-def fit_uts(strain_pct, stress_mpa, *, last_row=None):
+def fit_uts(strain_pct, stress_mpa, *, last_row=None, include_curve=False):
     """Smooth the measured curve, then find its strongest descending crossing.
 
     For engineering stress S(e), with e dimensionless:
@@ -91,5 +91,36 @@ def fit_uts(strain_pct, stress_mpa, *, last_row=None):
     if len(crossing):
         before = int(crossing[np.argmin(abs(crossing - peak))])
         after = before + 1
-    return {**result, 'strain_pct': strain, 'stress_mpa': stress,
-            'fit_rows': (lo, hi - 1), 'bracket': (before, after)}
+    result.update(strain_pct=strain, stress_mpa=stress,
+                  fit_rows=(lo, hi - 1), bracket=(before, after))
+    if include_curve:
+        slopes = np.gradient(smoothed, grid)
+        # These are the same three grid samples and quadratic used above
+        # to locate Calc UTS. The Hermite segments reproduce it exactly.
+        slopes[j-1:j+2] = (b + 2*a*np.arange(-1, 2)) / step
+        result['curve'] = (grid, smoothed, slopes)
+        result['peak_polynomial'] = (grid[j-1], grid[j+1], a/step**2)
+    return result
+
+
+def evaluate_uts_fit(fit, strain_pct):
+    """Value and analytic slope (MPa per percentage point) of one smooth fit."""
+    x, y, slope = fit['curve']
+    query = np.asarray(strain_pct, float)
+    i = np.clip(np.searchsorted(x, query, side='right') - 1, 0, len(x)-2)
+    h = x[i+1] - x[i]
+    t = (query - x[i]) / h
+    d = y[i+1] - y[i]
+    m0, m1 = h*slope[i], h*slope[i+1]
+    a, b = m0 + m1 - 2*d, 3*d - 2*m0 - m1
+    value = y[i] + t*(m0 + t*(b + t*a))
+    derivative = (m0 + t*(2*b + t*3*a)) / h
+    left, right, curvature = fit['peak_polynomial']
+    peak_region = (query >= left) & (query <= right)
+    delta = query - fit['strain_pct']
+    # Evaluate in vertex form near the peak; the analytic slope is exactly
+    # zero there without replacing a numerically differentiated endpoint.
+    value = np.where(peak_region, fit['stress_mpa'] + curvature*delta**2, value)
+    derivative = np.where(peak_region, 2*curvature*delta, derivative)
+    valid = (query >= x[0]) & (query <= x[-1])
+    return np.where(valid, value, np.nan), np.where(valid, derivative, np.nan)

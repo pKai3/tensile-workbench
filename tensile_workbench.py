@@ -992,13 +992,23 @@ class PreviewSession:
                             item = representatives.get(group)
                             if item:
                                 record = item['record']
-                                selected_models[group] = {'landmark': prepeak_specimen_curve(e, record),
+                                selected_models[group] = {'landmark': prepeak_specimen_curve(e, record, include_fit=True),
                                     'representative': item['label'], 'representative_id': record['specimen_id']}
                             else:
                                 selected_models[group] = {'landmark_diagnostic': 'No eligible representative specimen'}
                     else:
                         selected_models = {group: models.get(group, {'landmark_diagnostic': 'No included usable specimens'})
                                            for group in self.visible_groups(state['groups'])}
+                        from tensile_properties import specimen_uts
+                        for group, model in list(selected_models.items()):
+                            landmark = model.get('landmark')
+                            if not landmark:
+                                continue
+                            cohort = set(landmark['shape_specimens'])
+                            fits = [specimen_uts(r, include_curve=True) for r in shape_records.get(group, [])
+                                    if specimen_id(r) in cohort]
+                            selected_models[group] = {**model, 'landmark': {
+                                **landmark, 'uts_fits': [f for f in fits if 'curve' in f]}}
                     fig = render_considere(e, selected_models, title=title, region=region,
                         color_map=colors, name_overrides=common['name_overrides'], group_order=order,
                         specimen_group=specimen_group, overlay=family == CONSIDERE_OVERLAY, display_min=state.get('considere_min_true_strain', 0.0),
@@ -1622,7 +1632,7 @@ class TensileWorkbench:
                                  'uses each property’s own eligible values, matching the summary, with separate counts. '
                                  'Individual dots always require both values; independent means need not centre on those dots. '
                                  'Show individuals adds specimen points; SD bars show specimen scatter, not confidence intervals.')])]
-            if family in ("landmark", "comparison", "work_hardening_landmark", "work_hardening_comparison", CONSIDERE):
+            if family in ("landmark", "comparison", "work_hardening_landmark", "work_hardening_comparison"):
                 local.append(self.controls["landmark_points"])
             if family in ("landmark", "comparison"):
                 local.append(self.controls["landmark_error_bars"])
@@ -1634,13 +1644,17 @@ class TensileWorkbench:
             if wh:
                 local += [self.controls[k] for k in ("wh_points", "modulus_gpa", "respect_modulus_overrides", "min_plastic_strain")]
                 filters = w.Accordion(children=[w.VBox([
-                    w.HTML("Filter windows are full widths in plastic-strain percentage points. WH settings are shared across the work-hardening plots and Considère criterion."),
+                    w.HTML("Filter windows are full widths in plastic-strain percentage points. These settings apply to work-hardening plots, not Considère."),
                     *[self.controls[k] for k in ("despike", "despike_window", "despike_sigma", "median", "median_window", "smooth", "smooth_window", "poly_order")]
                 ])], selected_index=None)
                 filters.set_title(0, "WH filters")
                 modulus = w.Accordion(children=[w.VBox([self.override_group, self.override_e_enabled, self.override_e, self.override_button])], selected_index=None)
                 modulus.set_title(0, "Per-group WH modulus")
-                local += [filters, modulus]
+                if family in CONSIDERE_FAMILIES:
+                    local += [w.HTML("Stress and slope use the same preprocessing fit as Calc UTS. "
+                                     "The modulus and minimum plastic strain only control where the dashed line starts."), modulus]
+                else:
+                    local += [filters, modulus]
             if family in ("work_hardening_representative", CONSIDERE):
                 local.append(w.HTML('Representative plots use the specimen selected in '
                                     '<b>Representative tensile curves → Settings</b>.'))

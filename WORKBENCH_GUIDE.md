@@ -150,32 +150,26 @@ the preview’s calculation details show only a short status note.
 
 **Representative work hardening** and **Considère → Representative** use one
 specimen per group, matching **Representative tensile curves**. Change the
-selection in **Representative tensile curves → Settings**. Both plots are shown
-only through measured UTS and use the shared work-hardening settings. When usable
-post-peak measurements are available, they support the local derivative near UTS
-without being plotted. Specimens marked usable only through UTS retain a one-sided
-endpoint estimate; group landmark averages are unchanged.
+selection in **Representative tensile curves → Settings**. Both stop at Calc
+UTS. Representative work hardening uses the shared work-hardening settings;
+Considère uses the preprocessing fit that defines Calc UTS.
 The curve workbook identifies the selected specimens on separate sheets.
 
 **Considère criterion:** tick any combination of **Group average**, **Specimens by group**, **Representative**, and **All specimens overlaid** under **Work hardening**, then
 **Update plots**. **Specimens by group** creates one panel per group; **All specimens overlaid** overlays eligible specimens with one colour and specimen count per group, without averaging. Under **Plot layouts**, choose any combination: full
 pre-UTS response, the necking region on its own, and full range with that
-region enlarged in a framed inset. The window follows the measured UTS
+region enlarged in a framed inset. The window follows the Calc UTS
 points by default. In **Axis limits**, untick **Automatic necking window**
 to set both bounds.
 The **Axis limits** tab puts Overview and Necking region side by side. Each section
 has X and Y Min/Max fields. The overview X minimum and maximum can be set
-independently. Axis limits crop the display only; the minimum plastic strain in
-General still controls the hardening calculation.
-For each selected group,
-solid is true stress, dashed is hardening per unit total true strain, and
-the triangle is the UTS landmark. The plot uses
-the same pre-peak population, elastic modulus, group modulus overrides and
-filters as landmark work hardening. Set the shared modulus to 115 GPa to
-match the prototype. The table compares stress
-and rate at UTS, the residual and the first descending crossing where both
-curves are supported. A nonzero UTS residual can result from smoothing and
-landmark averaging. The median derivative difference is a check against the
+independently. Axis limits crop the display only. Modulus and the minimum plastic
+strain control where the dashed line starts, not the fit or intersection.
+Solid is true stress and dashed is its derivative per unit total true strain.
+Both end at the Calc UTS intersection marked by a triangle. In the group view,
+eligible preprocessing fits are aligned at the group Calc uniform strain and
+scaled together to the group mean Calc UTS. Neither curve extrapolates beyond
+the measured support. The median derivative difference is a check against the
 unsmoothed true stress curve, not an uncertainty estimate. Export plots to
 save the selected layouts and the metrics CSV; include tables to export the plotted
 curves too. **Specimens by group** instead gives each selected group its

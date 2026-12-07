@@ -41,6 +41,22 @@ class ConsidereNumerics(unittest.TestCase):
                 self.assertTrue(np.isnan(result['rate'][0]))
                 self.assertIsNone(result['intersection'])
 
+    def test_preprocessing_stress_and_rate_share_the_calc_uts_crossing(self):
+        eng = np.linspace(.02, .10, 801)
+        y = 800 - 125000*(eng-.06013)**2
+        record = {'strain_pct': eng*100, 'stress_mpa': y,
+                  '_acquisition': {'strain': eng*100, 'stress': y}}
+        model = prepeak_specimen_curve(tensile_core, record, include_fit=True)
+        a = compute_considere(tensile_core, model, youngs_modulus_mpa=115000,
+                              num_points=400, smooth_enabled=False)
+        b = compute_considere(tensile_core, model, youngs_modulus_mpa=115000,
+                              num_points=400, smooth_enabled=True)
+        self.assertAlmostEqual(a['uts_strain'], 100*np.log1p(.06013))
+        self.assertEqual(a['strain'][-1], a['intersection'])
+        self.assertEqual(a['stress'][-1], a['rate'][-1])
+        self.assertGreater(a['rate'][-2], a['stress'][-2])
+        np.testing.assert_array_equal(a['rate'], b['rate'])
+
     def test_fit_uses_measured_neighbors_after_uts_but_does_not_plot_them(self):
         eng = np.linspace(.02, .10, 801)
         peak = 400
@@ -182,6 +198,10 @@ class ConsidereIntegration(unittest.TestCase):
             cropped, = app._results
             self.assertEqual(cropped['figure'].axes[0].get_xlim()[0], 1)
             self.assertEqual(cropped['figure']._considere_rows, full['figure']._considere_rows)
+            for curve in full['figure']._considere_data.values():
+                self.assertEqual(curve['strain'][-1], curve['intersection'])
+                self.assertEqual(curve['stress'][-1], curve['rate'][-1])
+                self.assertGreater(curve['rate'][-2], curve['stress'][-2])
             for column in ('strain', 'stress', 'rate'):
                 np.testing.assert_array_equal(cropped['figure']._considere_data[group][column],
                                               full['figure']._considere_data[group][column])
@@ -396,6 +416,9 @@ class ConsidereIntegration(unittest.TestCase):
             expected = {f'Alloy A/coupon_{i}.csv' for i in (1,2,3)}
             expected.update({f'Alloy B/coupon_{i}.csv' for i in (1,2)})
             self.assertEqual(set(figure._considere_data), expected)
+            for curve in figure._considere_data.values():
+                self.assertEqual(curve['strain'][-1], curve['intersection'])
+                self.assertEqual(curve['stress'][-1], curve['rate'][-1])
             self.assertEqual(len(figure.axes[0].lines), 15)
             self.assertEqual(len(inset['figure']._considere_inset.lines), 15)
             self.assertEqual(figure.axes[0].get_legend_handles_labels()[1],
