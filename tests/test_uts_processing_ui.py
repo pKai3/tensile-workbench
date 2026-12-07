@@ -14,6 +14,52 @@ from workbench_project import validate_project
 
 
 class UtsProcessingControlsTests(unittest.TestCase):
+    def test_matched_instron_uts_marker_uses_csv_peak_and_yield_review_colours(self):
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            root = Path(tmp)
+            make_fixture(root)
+            app = TensileWorkbench(root)
+            self.addCleanup(app.tables.clear)
+            view = app.tables.uts_review
+            load = view.loader
+
+            def matched(group):
+                records = load(group)
+                # The first report has a verified value; the next has only
+                # an unverified candidate and must not get a marker.
+                return [{**record, '_review_reference': reference}
+                        for record, reference in zip(records, [
+                            {'values': {'uts': 772.25}},
+                            {'values': {}, 'candidate_values': {'uts': 850.0}},
+                            {'values': {}},
+                        ])]
+
+            view.loader = matched
+            app.tables.show_group_uts()
+            first, missing, _ = view.entries
+            fit = first['calculation']['fit']
+            traces = {trace.name: trace for trace in first['figure'].data}
+            self.assertEqual(traces['Raw true stress'].marker.color, '#334155')
+            self.assertEqual(traces['Fitted true stress'].line.color, '#16a085')
+            self.assertEqual(traces['Fitted derivative'].line.color, '#d97706')
+            self.assertEqual(traces['Calc UTS crossing'].marker.color, '#d97706')
+            marker = traces['Instron UTS']
+            self.assertEqual(marker.marker.symbol, 'diamond-open')
+            self.assertEqual(marker.marker.color, '#be185d')
+            strain = fit['raw_strain_pct'] / 100
+            self.assertAlmostEqual(marker.x[0], 100 * np.log1p(strain))
+            self.assertAlmostEqual(marker.y[0], 772.25 * (1 + strain))
+            self.assertEqual(marker.customdata[0][0], 772.25)
+            self.assertIn('CSV peak engineering strain', marker.hovertemplate)
+            self.assertIn('Instron UTS 772.25 MPa (engineering)', view.grid.children[0].children[0].value)
+            self.assertNotIn('Instron UTS', [trace.name for trace in missing['figure'].data])
+            self.assertNotIn('Instron UTS', view.grid.children[1].children[0].value)
+            for shared in (False, True):
+                view.shared_axes.value = shared
+                self.assertLessEqual(first['figure'].layout.xaxis.range[0], marker.x[0])
+                self.assertGreaterEqual(first['figure'].layout.xaxis.range[1], marker.x[0])
+                self.assertGreaterEqual(first['figure'].layout.yaxis.range[1], marker.y[0])
+
     def test_group_preview_apply_and_inspect(self):
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
             root = Path(tmp)

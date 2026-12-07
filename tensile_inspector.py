@@ -17,6 +17,11 @@ from tensile_gauge import gauge_record
 from tensile_activity import busy
 from tensile_plot_theme import apply_plot_theme, source_color, swatch_style
 
+# Shared colour roles for the yield and UTS fit reviews.
+FIT_REVIEW_COLORS = {
+    'measured': '#334155', 'fit': '#16a085', 'criterion': '#d97706', 'instron': '#be185d',
+}
+
 # Stable display-layer IDs: visibility never changes measurements/calculations.
 INSPECTOR_LAYERS = {
     'measured': ('Curves', True),
@@ -51,7 +56,7 @@ def layer_swatch(color, symbol=None, dash=None):
     """Small text/CSS key outside the Plotly canvas; no image assets needed."""
     colors = swatch_style(color)
     if symbol:
-        glyph = {'diamond-open': '◇', 'diamond': '◆', 'triangle-up-open': '△',
+        glyph = {'diamond-open': '◇', 'diamond': '◆', 'triangle-up': '▲', 'triangle-up-open': '△',
                  'circle-open': '○', 'circle': '●', 'x': '×'}.get(str(symbol), '●')
         return f'<span class="tw-plot-swatch" aria-hidden="true" style="{colors};font:22px/24px Arial">{glyph}</span>'
     style = 'dotted' if dash == 'dot' else 'dashed' if dash and dash != 'solid' else 'solid'
@@ -217,7 +222,7 @@ def inspection_figure(payload, mode='yield', edit=None, show_gauge=False):
     # Keep acquisition order, including repeated/reversing strain at collapse.
     # Fit points remain the prepared points used by the yield calculation.
     line('Measured CSV', np.where(valid, measured_x, np.nan), np.where(valid, measured_y, np.nan),
-         '#334155', layer='measured', width=2)
+         FIT_REVIEW_COLORS['measured'], layer='measured', width=2)
     if show_gauge:
         preview = payload.get('gauge_preview')
         if preview and preview['_gauge']['Gauge correction status'] == 'Applied':
@@ -228,7 +233,7 @@ def inspection_figure(payload, mode='yield', edit=None, show_gauge=False):
                    [preview['_gauge']['Failure endpoint stress (MPa)']], '#e76f00', 'x', 12, layer='fracture_reconstructed')
     mask = calculation['elastic_mask']
     if mask.any():
-        points('Fit points', x[mask], y[mask], '#16a085', size=6, layer='fit_points')
+        points('Fit points', x[mask], y[mask], FIT_REVIEW_COLORS['fit'], size=6, layer='fit_points')
         fig.add_shape(type='rect', name='inspector:fit_points', x0=float(x[mask].min()), x1=float(x[mask].max()),
             y0=p['Fit lower stress (MPa)'], y1=p['Fit upper stress (MPa)'],
             fillcolor='rgba(22,160,133,0.10)', line_width=0, layer='below', editable=False)
@@ -237,8 +242,8 @@ def inspection_figure(payload, mode='yield', edit=None, show_gauge=False):
         # Define the lines over the visible stress range, not to full fracture strain.
         stresses = np.array([0., max(1., p['Recorded peak stress (MPa)']) * 1.10])
         strains = (stresses - p['Elastic intercept (MPa)']) / modulus * 100
-        line('Elastic fit', strains, stresses, '#16a085', layer='elastic_fit', dash='dash', width=1.8)
-        line('0.2% offset', strains + .2, stresses, '#d97706', layer='offset', dash='dash', width=1.8)
+        line('Elastic fit', strains, stresses, FIT_REVIEW_COLORS['fit'], layer='elastic_fit', dash='dash', width=1.8)
+        line('0.2% offset', strains + .2, stresses, FIT_REVIEW_COLORS['criterion'], layer='offset', dash='dash', width=1.8)
     automatic = calculation.get('automatic_calculation')
     if automatic and np.isfinite(automatic['properties']['Fitted E (GPa)']):
         ap = automatic['properties']
@@ -246,7 +251,7 @@ def inspection_figure(payload, mode='yield', edit=None, show_gauge=False):
         strains = (stresses - ap['Elastic intercept (MPa)']) / (ap['Fitted E (GPa)'] * 1000) * 100
         line('Automatic fit', strains, stresses, '#94a3b8', layer='automatic_fit', dash='dot', width=1.3)
     if p['Yield status'] == 'resolved':
-        points('Calc YS', [p['Yield strain (%)']], [p['Yield (MPa)']], '#d97706', 'diamond', 12, layer='yield_calc')
+        points('Calc YS', [p['Yield strain (%)']], [p['Yield (MPa)']], FIT_REVIEW_COLORS['criterion'], 'diamond', 12, layer='yield_calc')
     raw_peak = acquisition.get('peak')
     raw_peak_valid = (raw_peak is not None and np.isfinite(acquisition['strain'][raw_peak])
                       and np.isfinite(acquisition['stress'][raw_peak]))
@@ -286,7 +291,7 @@ def inspection_figure(payload, mode='yield', edit=None, show_gauge=False):
         if np.isfinite(strain_at_reported_ys):
             fig.add_trace(go.Scatter(x=[strain_at_reported_ys], y=[float(reported)],
                 name='Instron YS', mode='markers', meta={'inspector_layer': 'yield_instron'},
-                marker=dict(color='#be185d', symbol='diamond-open', size=13, line=dict(width=2)),
+                marker=dict(color=FIT_REVIEW_COLORS['instron'], symbol='diamond-open', size=13, line=dict(width=2)),
                 hovertemplate='Instron YS: %{y:.2f} MPa<br>CSV-interpolated strain: %{x:.5f}%'
                               '<br>First ascending pre-UTS crossing; strain is not an Instron yield result<extra></extra>'))
     el_marker = instron_el_marker(payload)
@@ -717,7 +722,7 @@ def inspection_summary(payload):
     return ''.join(result)
 
 
-def uts_inspection_figure(record, fit):
+def uts_inspection_figure(record, fit, *, reported_uts=np.nan):
     """Inspect the raw and fitted true stress and the analytic Considère crossing."""
     import plotly.graph_objects as go
     fig = go.Figure()
@@ -729,7 +734,7 @@ def uts_inspection_figure(record, fit):
     visible = np.isfinite(x) & np.isfinite(y) & (x >= max(0., centre-half_width)) & (x <= centre+half_width)
     raw_x, raw_y = x[visible]/100, y[visible]
     fig.add_scatter(x=100*np.log1p(raw_x), y=(1+raw_x)*raw_y, mode='markers', name='Raw true stress',
-                    marker={'color': '#94a3b8', 'size': 4, 'opacity': .55})
+                    marker={'color': FIT_REVIEW_COLORS['measured'], 'size': 4, 'opacity': .55})
     if 'curve' in fit:
         knots = fit['curve'][0]
         lo, hi = max(knots[0], centre-half_width), min(knots[-1], centre+half_width)
@@ -739,11 +744,25 @@ def uts_inspection_figure(record, fit):
         factor = 1 + fitted_x/100
         true_x, true_y = 100*np.log1p(fitted_x/100), factor*fitted_y
         fig.add_scatter(x=true_x, y=true_y, mode='lines', name='Fitted true stress',
-                        line={'color': '#2563eb'})
+                        line={'color': FIT_REVIEW_COLORS['fit']})
         fig.add_scatter(x=true_x, y=true_y+100*factor**2*slope, mode='lines', name='Fitted derivative',
-                        line={'color': '#d97706', 'dash': 'dash'})
+                        line={'color': FIT_REVIEW_COLORS['criterion'], 'dash': 'dash'})
         fig.add_scatter(x=[100*np.log1p(centre/100)], y=[fit['stress_mpa']*(1+centre/100)],
-                        mode='markers', name='Calc UTS crossing', marker={'symbol': 'triangle-up', 'size': 11, 'color': '#be185d'})
+                        mode='markers', name='Calc UTS crossing',
+                        marker={'symbol': 'triangle-up', 'size': 11, 'color': FIT_REVIEW_COLORS['criterion']})
+    # Instron provides engineering UTS, not the strain at peak. Use the
+    # independently measured CSV peak strain for the display conversion only.
+    raw_peak_strain = fit['raw_strain_pct']
+    if np.isfinite(reported_uts) and reported_uts > 0 and np.isfinite(raw_peak_strain) and raw_peak_strain >= 0:
+        engineering = raw_peak_strain / 100
+        fig.add_scatter(x=[100*np.log1p(engineering)], y=[reported_uts*(1+engineering)],
+                        mode='markers', name='Instron UTS', customdata=[[float(reported_uts), float(raw_peak_strain)]],
+                        marker={'symbol': 'diamond-open', 'size': 13, 'color': FIT_REVIEW_COLORS['instron'],
+                                'line': {'width': 2}},
+                        hovertemplate='Instron UTS (engineering): %{customdata[0]:.2f} MPa'
+                                      '<br>CSV peak engineering strain: %{customdata[1]:.3f}%'
+                                      '<br>Converted true stress: %{y:.2f} MPa'
+                                      '<br>Instron strain not reported<extra></extra>')
     fig.update_layout(xaxis_title='Total true strain (%)', yaxis_title='Stress and hardening rate (MPa)',
                       height=400, margin={'l': 75, 'r': 20, 't': 25, 'b': 55},
                       legend={'orientation': 'h', 'y': 1.02}, hovermode='closest')
@@ -1406,7 +1425,8 @@ class SpecimenInspector:
         self.uts_chart_box.children = ()
         if self.uts_chart is not None:
             self.uts_chart.close()
-        self.uts_chart = go.FigureWidget(uts_inspection_figure(record, fit))
+        self.uts_chart = go.FigureWidget(uts_inspection_figure(record, fit,
+            reported_uts=self._payload['reference'].get('values', {}).get('uts', np.nan)))
         if self._probe is not None:
             apply_plot_theme(self.uts_chart, self._probe.theme)
         self.uts_chart_box.children = (self.uts_chart,)

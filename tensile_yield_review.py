@@ -8,7 +8,8 @@ import uuid
 import numpy as np
 
 from tensile_activity import busy
-from tensile_inspector import inspection_figure, inspection_ranges, layer_swatch, uts_inspection_figure
+from tensile_inspector import (FIT_REVIEW_COLORS, inspection_figure, inspection_ranges,
+                               layer_swatch, uts_inspection_figure)
 from tensile_properties import DEFAULT_FIT_FRACTIONS, specimen_calculation, specimen_uts
 from tensile_settings import UTS_DEFAULTS, uts_processing
 from tensile_selection import DATA_MODES, specimen_id
@@ -80,10 +81,11 @@ class GroupYieldReview:
         self.shared_axes.tooltip = 'Use identical strain and stress ranges to compare specimen fits directly.'
         self.show_excluded.tooltip = 'Show excluded specimens for review without changing their inclusion.'
         self.status = w.HTML()
-        legend = ' &nbsp; '.join(layer_swatch(color, symbol, dash) + ' ' + label for label, color, symbol, dash in [
-            ('Measured CSV', '#334155', None, None), ('Fit points', '#16a085', 'circle', None),
-            ('Elastic fit', '#16a085', None, 'dash'), ('0.2% offset', '#d97706', None, 'dash'),
-            ('Calc YS', '#d97706', 'diamond', None), ('Instron YS', '#be185d', 'diamond-open', None)])
+        colors = FIT_REVIEW_COLORS
+        legend = ' &nbsp; '.join(layer_swatch(colors[role], symbol, dash) + ' ' + label for label, role, symbol, dash in [
+            ('Measured CSV', 'measured', None, None), ('Fit points', 'fit', 'circle', None),
+            ('Elastic fit', 'fit', None, 'dash'), ('0.2% offset', 'criterion', None, 'dash'),
+            ('Calc YS', 'criterion', 'diamond', None), ('Instron YS', 'instron', 'diamond-open', None)])
         self.grid = w.GridBox(layout=w.Layout(width='100%', min_width='0', grid_gap='14px',
                                               grid_template_columns='repeat(3, minmax(0, 1fr))'))
         self.plot = w.VBox(layout=w.Layout(width='100%', min_width='0'))
@@ -92,12 +94,15 @@ class GroupYieldReview:
                    'Use <b>Inspect / adjust</b> to open the specimen inspector. '
                    'Exclusions remain visible for review and are labelled on each card.</p>')
         if self.uts:
-            legend = ' &nbsp; '.join(layer_swatch(color, symbol, dash) + ' ' + label for label, color, symbol, dash in [
-                ('Raw true stress', '#94a3b8', 'circle', None), ('Fitted true stress', '#2563eb', None, None),
-                ('Fitted derivative', '#d97706', None, 'dash'), ('Calc UTS', '#be185d', 'triangle-up', None)])
+            legend = ' &nbsp; '.join(layer_swatch(colors[role], symbol, dash) + ' ' + label for label, role, symbol, dash in [
+                ('Raw true stress', 'measured', 'circle', None), ('Fitted true stress', 'fit', None, None),
+                ('Fitted derivative', 'criterion', None, 'dash'), ('Calc UTS', 'criterion', 'triangle-up', None),
+                ('Instron UTS', 'instron', 'diamond-open', None)])
             review_help = help_widget(w, 'Reviewing UTS fits',
                 'Compare specimens on the same axes. Preview applies the settings only to this grid; '
-                'Apply saves them for Calc UTS, uniform elongation and Considère across all analyses.')
+                'Apply saves them for Calc UTS, uniform elongation and Considère across all analyses. '
+                'A hollow diamond shows matched Instron engineering UTS converted to true stress at the measured CSV peak strain. '
+                'The strain comes from the CSV, not the Instron report.')
         self.ui = w.VBox([
             control_row(w, [self.group, self.show_excluded, review_help]),
             self.group_badge, *([self._build_uts_controls()] if self.uts else []),
@@ -299,9 +304,11 @@ class GroupYieldReview:
                     if self._draft_settings is not None:
                         record = {**record, '_uts_processing': self._draft_settings}
                     fit = specimen_uts(record, include_curve=True)
-                    figure = uts_inspection_figure(record, fit)
+                    reported_uts = record.get('_review_reference', {}).get('values', {}).get('uts', np.nan)
+                    figure = uts_inspection_figure(record, fit, reported_uts=reported_uts)
                     ranges = self._uts_ranges(figure)
-                    calculation = {'fit': fit, 'figure': figure, 'properties': {'Fit review required': bool(fit['reason'])}}
+                    calculation = {'fit': fit, 'figure': figure, 'instron_uts': reported_uts,
+                                   'properties': {'Fit review required': bool(fit['reason'])}}
                 else:
                     calculation = specimen_calculation(record, record.get('_review_fit_fractions', DEFAULT_FIT_FRACTIONS))
                     ranges = inspection_ranges(calculation, 'yield',
@@ -338,6 +345,8 @@ class GroupYieldReview:
                     info += ('<br>' + escape(fit['reason']) if fit['reason'] else
                              '<br>Calc UTS ' + number(fit['stress_mpa']) + ' MPa · uniform EL '
                              + number(fit['strain_pct']) + '%')
+                    if np.isfinite(calculation['instron_uts']) and calculation['instron_uts'] > 0:
+                        info += '<br>Instron UTS ' + number(calculation['instron_uts']) + ' MPa (engineering)'
                     figure = calculation.pop('figure')
                     figure.update_layout(height=300, showlegend=False, autosize=False,
                                          margin={'l': 60, 'r': 12, 't': 25, 'b': 52}, font={'size': 11})
