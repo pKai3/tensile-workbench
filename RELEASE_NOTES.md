@@ -12,5 +12,11 @@
 
 - **Group UTS fits** shares the yield-review colours and shows matched Instron UTS with a hollow red triangle around the solid orange Calc marker when they coincide.
 
+- **Group UTS fits** and the **Calculation inspector** show matched Instron uniform elongation
+  when reported. If using the CSV peak strain to place the marker, the review labels it as a proxy.
+- Set one shared smoothing and filter policy for Calc UTS, Work Hardening and Considère in
+  **Group UTS fits**, with optional overrides by sample group. Separate chart filter controls
+  no longer apply; the saved Calc UTS settings are the starting defaults.
+
 Use **Check for updates → Install update and restart** in the desktop app.
 Saved analyses, specimen overrides, data and output folders are preserved.

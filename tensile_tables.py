@@ -380,7 +380,7 @@ def property_tables(records, spec, engine, instron, project=None):
                                 'Uniform elongation peak span (%)': p.get('Uniform elongation peak span (%)', np.nan),
                                 **{k: p.get(k) for k in ('Calc UTS method', 'Calc UTS status',
                                     'Recorded peak stress (MPa)', 'Recorded peak strain (%)',
-                                    'Calc UTS smoothing window (%)', 'Calc UTS polynomial order',
+                                    'Calc UTS polynomial smoothing', 'Calc UTS smoothing window (%)', 'Calc UTS polynomial order',
                                     'Calc UTS smoothing domain', 'Calc UTS Hampel despiking', 'Calc UTS rolling median')},
                                 'UTS-compatible rows (review only)': reference.get('identity_review_note', ''),
                                 **fit_fields, 'Source File': row['source_file'], 'Source SHA256': row.get('source_sha256', ''),
@@ -772,7 +772,7 @@ class PropertyTablesView:
         self.yield_review = GroupYieldReview(w, loader=group_loader, on_inspect=self.open_inspector)
         from tensile_settings import uts_processing
         self.uts_review = GroupYieldReview(w, loader=uts_group_loader, on_inspect=self.open_uts_inspector,
-            get_uts_settings=get_uts_settings or (lambda: uts_processing({})), apply_uts_settings=apply_uts_settings)
+            get_uts_settings=get_uts_settings or (lambda group=None: uts_processing({}) if group is None else None), apply_uts_settings=apply_uts_settings)
         summary_panel = w.VBox([w.HBox([self.summary_data_button]), self.panels[0], self.comparison.ui],
                                layout=w.Layout(width='100%', min_width='0'))
         self.tabs = w.Tab(children=[summary_panel, specimen_panel, self.group_review.ui,

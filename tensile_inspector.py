@@ -704,7 +704,7 @@ def inspection_summary(payload):
         result.append(f'<p>0.2% YS is interpolated between {xs[0]:.5f}% and {xs[1]:.5f}% strain, '
                       'at the first eligible crossing after the elastic-fit region and before UTS.</p>')
     result.append('<p><b>Calc UTS:</b> ' + escape(p['Calc UTS status']) +
-                  '. Uniform elongation uses the engineering strain at the Considère crossing of a local quadratic fit. '
+                  '. Uniform elongation uses the engineering strain at the Considère crossing of the preprocessed curve. '
                   'Recorded peak stress: ' + number(p['Recorded peak stress (MPa)']) +
                   ' MPa. Tensile plots, fracture EL and '
                   'toughness use the selected CSV endpoint, or its reconstruction when enabled. Missing detection '
@@ -724,14 +724,34 @@ def inspection_summary(payload):
     return ''.join(result)
 
 
-def uts_inspection_figure(record, fit, *, reported_uts=np.nan):
+def instron_uts_comparison(fit, values):
+    """Use verified reported uniform strain, or label the CSV peak proxy."""
+    uts = values.get('uts', np.nan)
+    uniform = values.get('uniform', np.nan)
+    reported = bool(np.isfinite(uniform) and uniform >= 0)
+    return uts, uniform if reported else fit['raw_strain_pct'], reported
+
+
+def instron_uts_summary(fit, values):
+    uts, strain, reported = instron_uts_comparison(fit, values)
+    text = f'Instron UTS {uts:.2f} MPa (engineering)' if np.isfinite(uts) and uts > 0 else 'Instron UTS unavailable'
+    if reported:
+        return text + f' · uniform EL {strain:.2f}% (reported)'
+    if np.isfinite(uts) and uts > 0 and np.isfinite(strain) and strain >= 0:
+        return text + f' · uniform EL {strain:.2f}% (from CSV peak, not reported)'
+    return text + ' · uniform EL not reported'
+
+
+def uts_inspection_figure(record, fit, *, reported_uts=np.nan, reported_uniform=np.nan):
     """Inspect the raw and fitted true stress and the analytic Considère crossing."""
     import plotly.graph_objects as go
     fig = go.Figure()
     x, y = uts_measurements(record)
     centre = fit['strain_pct'] if 'curve' in fit else fit['raw_strain_pct']
+    reported_uts, instron_strain, reported = instron_uts_comparison(
+        fit, {'uts': reported_uts, 'uniform': reported_uniform})
     if not np.isfinite(centre):
-        return fig
+        centre = instron_strain
     half_width = max(1., 2*fit['settings']['window_pct'])
     visible = np.isfinite(x) & np.isfinite(y) & (x >= max(0., centre-half_width)) & (x <= centre+half_width)
     raw_x, raw_y = x[visible]/100, y[visible]
@@ -752,19 +772,17 @@ def uts_inspection_figure(record, fit, *, reported_uts=np.nan):
         fig.add_scatter(x=[100*np.log1p(centre/100)], y=[fit['stress_mpa']*(1+centre/100)],
                         mode='markers', name='Calc UTS crossing',
                         marker={'symbol': 'triangle-up', 'size': 11, 'color': FIT_REVIEW_COLORS['criterion']})
-    # Instron provides engineering UTS, not the strain at peak. Use the
-    # independently measured CSV peak strain for the display conversion only.
-    raw_peak_strain = fit['raw_strain_pct']
-    if np.isfinite(reported_uts) and reported_uts > 0 and np.isfinite(raw_peak_strain) and raw_peak_strain >= 0:
-        engineering = raw_peak_strain / 100
+    if np.isfinite(reported_uts) and reported_uts > 0 and np.isfinite(instron_strain) and instron_strain >= 0:
+        engineering = instron_strain / 100
+        strain_label = ('Instron uniform EL (engineering)' if reported
+                        else 'CSV peak engineering strain (Instron uniform EL not reported)')
         fig.add_scatter(x=[100*np.log1p(engineering)], y=[reported_uts*(1+engineering)],
-                        mode='markers', name='Instron UTS', customdata=[[float(reported_uts), float(raw_peak_strain)]],
+                        mode='markers', name='Instron UTS', customdata=[[float(reported_uts), float(instron_strain)]],
                         zorder=1, marker={'symbol': 'triangle-up-open', 'size': 19,
                                           'color': INSTRON_UTS_COLOR, 'line': {'width': 2.4}},
                         hovertemplate='Instron UTS (engineering): %{customdata[0]:.2f} MPa'
-                                      '<br>CSV peak engineering strain: %{customdata[1]:.3f}%'
-                                      '<br>Converted true stress: %{y:.2f} MPa'
-                                      '<br>Instron strain not reported<extra></extra>')
+                                      + '<br>' + strain_label + ': %{customdata[1]:.3f}%'
+                                      '<br>Converted true stress: %{y:.2f} MPa<extra></extra>')
     fig.update_layout(xaxis_title='Total true strain (%)', yaxis_title='Stress and hardening rate (MPa)',
                       height=400, margin={'l': 75, 'r': 20, 't': 25, 'b': 55},
                       legend={'orientation': 'h', 'y': 1.02}, hovermode='closest')
@@ -1409,10 +1427,11 @@ class SpecimenInspector:
         settings = fit['settings']
         coordinate = 'true plastic strain' if settings['domain'] == 'plastic' else 'engineering strain'
         prefilters = ', '.join(name for key, name in (('despike', 'Hampel'), ('median', 'rolling median')) if settings[key])
-        methodology = (f"Moving polynomial order {settings['poly_order']} · "
-                       f"{settings['window_pct']:.2f} percentage-point window in {coordinate}."
+        methodology = ((f"Moving polynomial order {settings['poly_order']} · "
+                        f"{settings['window_pct']:.2f} percentage-point window in {coordinate}."
+                        if settings['smooth'] else f"Polynomial smoothing off · {coordinate}.")
                        + (f" Prefilters: {prefilters}." if prefilters else "")
-                       + (" Stress is obtained by integrating the original work-hardening derivative."
+                       + (" Stress is reconstructed from the fitted hardening rate."
                           if settings['domain'] == 'plastic' else ""))
         if 'curve' in fit:
             result = (f"<b>Calc UTS: {fit['stress_mpa']:.2f} MPa</b> at "
@@ -1420,7 +1439,8 @@ class SpecimenInspector:
                       f"Recorded peak: {fit['raw_stress_mpa']:.2f} MPa.")
         else:
             result = '<b>Calc UTS unavailable:</b> ' + escape(fit['reason']) + '.'
-        self.uts_summary.value = (f'<p>{result}</p><p>{methodology} '
+        values = self._payload['reference'].get('values', {})
+        self.uts_summary.value = (f'<p>{result}<br>{instron_uts_summary(fit, values)}</p><p>{methodology} '
             'The derivative is of the fitted true-stress curve, per unit total true strain. '
             'Post-crossing readings are shown only to inspect the fit, not as a post-necking material curve. '
             'Change smoothing under <b>Group UTS fits</b>.</p>')
@@ -1428,7 +1448,7 @@ class SpecimenInspector:
         if self.uts_chart is not None:
             self.uts_chart.close()
         self.uts_chart = go.FigureWidget(uts_inspection_figure(record, fit,
-            reported_uts=self._payload['reference'].get('values', {}).get('uts', np.nan)))
+            reported_uts=values.get('uts', np.nan), reported_uniform=values.get('uniform', np.nan)))
         if self._probe is not None:
             apply_plot_theme(self.uts_chart, self._probe.theme)
         self.uts_chart_box.children = (self.uts_chart,)

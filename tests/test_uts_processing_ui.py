@@ -27,7 +27,7 @@ class UtsProcessingControlsTests(unittest.TestCase):
                 # Exercise the Workbench's real UTS loader, not a substituted
                 # loader that already has the reference attached.
                 return {
-                    'coupon_1': {'values': {'uts': 772.25}},
+                    'coupon_1': {'values': {'uts': 772.25, 'uniform': 6.45}},
                     'coupon_2': {'values': {}, 'candidate_values': {'uts': 850.0}},
                 }.get(record['sample'], {'values': {}})
 
@@ -47,12 +47,17 @@ class UtsProcessingControlsTests(unittest.TestCase):
             self.assertGreater(marker.marker.size, traces['Calc UTS crossing'].marker.size)
             self.assertGreater(marker.zorder, traces['Calc UTS crossing'].zorder or 0)
             self.assertEqual(traces['Calc UTS crossing'].marker.symbol, 'triangle-up')
-            strain = fit['raw_strain_pct'] / 100
+            strain = .0645
+            self.assertNotAlmostEqual(fit['raw_strain_pct'], 6.45)
             self.assertAlmostEqual(marker.x[0], 100 * np.log1p(strain))
             self.assertAlmostEqual(marker.y[0], 772.25 * (1 + strain))
             self.assertEqual(marker.customdata[0][0], 772.25)
-            self.assertIn('CSV peak engineering strain', marker.hovertemplate)
-            self.assertIn('Instron UTS 772.25 MPa (engineering)', view.grid.children[0].children[0].value)
+            self.assertIn('Instron uniform EL (engineering)', marker.hovertemplate)
+            self.assertIn('Instron UTS 772.25 MPa (engineering) · uniform EL 6.45% (reported)',
+                          view.grid.children[0].children[0].value)
+            proxy = uts_inspection_figure(app.session._load(view.group.value)[0], fit, reported_uts=772.25).data[-1]
+            self.assertAlmostEqual(proxy.x[0], 100 * np.log1p(fit['raw_strain_pct']/100))
+            self.assertIn('CSV peak engineering strain', proxy.hovertemplate)
             self.assertNotIn('Instron UTS', [trace.name for trace in missing['figure'].data])
             self.assertIn('Instron UTS unavailable', view.grid.children[1].children[0].value)
             record = app.session._load(view.group.value)[0]
@@ -98,7 +103,7 @@ class UtsProcessingControlsTests(unittest.TestCase):
             self.assertNotIn('uts_processing', app.store.data)
             self.assertTrue(all(entry['calculation']['fit']['settings']['domain'] == 'plastic' for entry in view.entries))
             view.uts_apply.click()
-            self.assertIn('Saved for all analyses', view.uts_status.value)
+            self.assertIn('Analysis defaults saved', view.uts_status.value)
             self.assertEqual(app.store.data['uts_processing']['domain'], 'plastic')
             self.assertEqual(app.session._wh_settings(state, spec)['wh_filter_settings']['poly_order'], 4)
             self.assertNotIn('poly_order', app._current()['settings'])
@@ -131,3 +136,65 @@ class UtsProcessingControlsTests(unittest.TestCase):
             rejected['uts_processing']['poly_order'] = 6
             with self.assertRaisesRegex(ValueError, 'order'):
                 validate_project(rejected)
+
+    def test_group_smoothing_inherits_and_overrides_across_calculations(self):
+        import json
+        import shutil
+        from tensile_settings import UTS_GROUP_OVERRIDES, uts_processing
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            root = Path(tmp)
+            project = make_fixture(root)
+            other = root / 'data' / 'Alloy B'
+            shutil.copytree(root / 'data' / 'Alloy A', other)
+            for path in other.glob('*.csv'):
+                lines = path.read_text().splitlines()
+                lines[2:] = [line.rsplit(',', 1)[0] + ',' + str(float(line.rsplit(',', 1)[1]) * .99)
+                             for line in lines[2:]]
+                path.write_text('\n'.join(lines))
+            for graph in project['graphs']:
+                graph['settings']['groups'] = ['Alloy A', 'Alloy B']
+            for name in ('tensile_workbench_defaults.json', 'tensile_workbench.project.json'):
+                (root / name).write_text(json.dumps(project))
+            app = TensileWorkbench(root)
+            self.addCleanup(app.tables.clear)
+            app.tables.show_group_uts()
+            view = app.tables.uts_review
+            view.group.value = 'Alloy A'
+            view.uts_scope.value = 'group'
+            view.uts_controls['poly_order'].value = 4
+            view.uts_controls['median'].value = True
+            view.uts_controls['smooth'].value = False
+            self.assertTrue(view.uts_controls['window_pct'].disabled)
+            view.uts_preview.click()
+            self.assertNotIn(UTS_GROUP_OVERRIDES, app.store.data)
+            self.assertEqual(view.entries[0]['calculation']['fit']['settings']['poly_order'], 4)
+            view.uts_apply.click()
+            self.assertIn('Group override saved', view.uts_status.value)
+            self.assertEqual(app.store.data[UTS_GROUP_OVERRIDES]['Alloy A']['poly_order'], 4)
+            self.assertEqual(app.session._load('Alloy A')[0]['_uts_processing']['poly_order'], 4)
+            self.assertEqual(app.session._load('Alloy B')[0]['_uts_processing']['poly_order'], 2)
+            view.group.value = 'Alloy B'
+            self.assertIn('inherits', view.uts_status.value)
+            self.assertEqual(view.uts_controls['poly_order'].value, 2)
+            view.uts_controls['poly_order'].value = 3
+            view.uts_apply.click()
+            state, spec = app.state(), app._current()['definition']
+            wh = app.session._wh_settings(state, spec)
+            self.assertEqual(wh['wh_filter_settings']['poly_order'], 3)
+            self.assertEqual(wh['wh_filter_overrides']['Alloy A']['poly_order'], 4)
+            self.assertTrue(wh['wh_filter_overrides']['Alloy A']['median_filter_enabled'])
+            self.assertFalse(wh['wh_filter_overrides']['Alloy A']['smooth_enabled'])
+            self.assertTrue(wh['wh_filter_settings']['smooth_enabled'])
+            self.assertNotIn('Alloy B', wh['wh_filter_overrides'])
+            for family in ('work_hardening', 'work_hardening_landmark', FAMILY):
+                app.session.render({**state, 'family': family, 'graph_index': app._index()})
+            app.graph.value = '1'
+            self.assertEqual(app.session.uts_settings('Alloy A')['poly_order'], 4)
+            app.tables.show_group_uts()
+            view.group.value = 'Alloy A'
+            self.assertEqual(view.uts_scope.value, 'group')
+            self.assertEqual(view.uts_controls['poly_order'].value, 4)
+            view.uts_clear.click()
+            self.assertNotIn(UTS_GROUP_OVERRIDES, app.store.data)
+            self.assertEqual(view.uts_controls['poly_order'].value, 3)
+            self.assertEqual(app.session.uts_settings('Alloy A'), uts_processing(app.store.data))

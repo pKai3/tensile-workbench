@@ -372,7 +372,7 @@ def render_considere(engine, models, *, title, region, color_map, name_overrides
                      overview_ylim=None, necking_ylim=None, overview_min_auto=None,
                      youngs_modulus_mpa, youngs_modulus_overrides=None, min_plastic_strain_percent,
                      num_points, wh_filter_settings, specimen_overlay=None, show_specimens=False,
-                     show_specimen_stress=False, log_y=False, uts_error_bars=False):
+                     show_specimen_stress=False, log_y=False, uts_error_bars=False, wh_filter_overrides=None):
     side_by_side = region == 'side_by_side'
     if side_by_side:
         fig, (ax, detail) = engine.plt.subplots(ncols=2, figsize=(12, 6.8),
@@ -391,10 +391,12 @@ def render_considere(engine, models, *, title, region, color_map, name_overrides
             identity['specimen'] = label
         elif model.get('representative') is not None:
             identity['specimen'] = model['representative']
-        E = (youngs_modulus_overrides or {}).get(model.get('overlay_group') or specimen_group or group, youngs_modulus_mpa)
+        source_group = model.get('overlay_group') or specimen_group or group
+        E = (youngs_modulus_overrides or {}).get(source_group, youngs_modulus_mpa)
+        filters = (wh_filter_overrides or {}).get(source_group, wh_filter_settings)
         result = compute_considere(engine, model.get('landmark'), youngs_modulus_mpa=E,
             min_plastic_strain_percent=min_plastic_strain_percent, num_points=num_points,
-            **wh_filter_settings)
+            **filters)
         if result is None:
             rows.append({**identity, 'modulus_gpa': E / 1000, 'status':
                          model.get('landmark_diagnostic') or 'Pre-UTS curve unavailable'})
@@ -411,8 +413,9 @@ def render_considere(engine, models, *, title, region, color_map, name_overrides
         group = item['overlay_group']
         if group not in data:
             continue
+        filters = (wh_filter_overrides or {}).get(group, wh_filter_settings)
         result = compute_considere(engine, item['landmark'], youngs_modulus_mpa=1000*data[group]['modulus_gpa'],
-            min_plastic_strain_percent=min_plastic_strain_percent, num_points=num_points, **wh_filter_settings)
+            min_plastic_strain_percent=min_plastic_strain_percent, num_points=num_points, **filters)
         if result is not None and uts_error_bars:
             samples_by_group.setdefault(group, []).append((result['uts_strain'], result['uts_stress']))
         if result is not None and show_specimens:

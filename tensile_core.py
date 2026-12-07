@@ -1014,7 +1014,7 @@ def render_work_hardening_plot(
     specimen_labels=None,
     group_order=(),
     representative_labels=None,
-    representative_support=None, use_supplied_endpoint=False,
+    representative_support=None, use_supplied_endpoint=False, wh_filter_overrides=None,
 ):
     """
     Plot theta = d(true stress)/d(true plastic strain) up to uniform elongation.
@@ -1038,6 +1038,7 @@ def render_work_hardening_plot(
     x_max = 0.0
 
     for group_name in ordered_groups(sorted(groups_curves), group_order):
+        filters = (wh_filter_overrides or {}).get(group_name, wh_filter_settings) or {}
         wh_curves = []
         wh_indices = []
         for specimen_index, (s_pct, stress_eng) in enumerate(groups_curves[group_name]):
@@ -1048,7 +1049,7 @@ def render_work_hardening_plot(
                 num_points=num_points,
                 derivative_support=(representative_support or {}).get(group_name),
                 use_supplied_endpoint=use_supplied_endpoint,
-                **(wh_filter_settings or {}),
+                **filters,
             )
             if result is None:
                 continue
@@ -1282,7 +1283,7 @@ def render_landmark_work_hardening_plot(
     youngs_modulus_mpa=YOUNGS_MODULUS_MPA, youngs_modulus_overrides=None,
     min_plastic_strain_percent=WH_MIN_PLASTIC_STRAIN_PERCENT, num_points=WH_POINTS,
     wh_filter_settings=None, preview=False, specimen_labels=None, group_order=(),
-    use_supplied_endpoint=False, log_y=False, uts_error_bars=False,
+    use_supplied_endpoint=False, log_y=False, uts_error_bars=False, wh_filter_overrides=None,
 ):
     """Plot the derivative of each landmark mean; optional faint specimen rates."""
     from tensile_considere import uts_marker
@@ -1333,7 +1334,7 @@ def render_landmark_work_hardening_plot(
     for group in ordered_groups(sorted(models), group_order):
         model = models[group]
         settings = {
-            **(wh_filter_settings or {}),
+            **((wh_filter_overrides or {}).get(group, wh_filter_settings) or {}),
             "youngs_modulus_mpa": overrides.get(group, youngs_modulus_mpa),
             "min_plastic_strain_percent": min_plastic_strain_percent,
             "num_points": num_points,

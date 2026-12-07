@@ -9,7 +9,7 @@ import numpy as np
 
 from tensile_activity import busy
 from tensile_inspector import (FIT_REVIEW_COLORS, INSTRON_UTS_COLOR, inspection_figure, inspection_ranges,
-                               layer_swatch, uts_inspection_figure)
+                               layer_swatch, uts_inspection_figure, instron_uts_summary)
 from tensile_properties import DEFAULT_FIT_FRACTIONS, specimen_calculation, specimen_uts
 from tensile_settings import UTS_DEFAULTS, uts_processing
 from tensile_selection import DATA_MODES, specimen_id
@@ -63,6 +63,7 @@ class GroupYieldReview:
         self.get_uts_settings, self.apply_uts_settings = get_uts_settings, apply_uts_settings
         self.uts = get_uts_settings is not None
         self._saved_settings, self._draft_settings = None, None
+        self._uts_scope_key, self._uts_sync = None, False
         self.rows, self.entries, self._owned = [], [], []
         self.active, self.dirty, self.syncing = False, True, False
         self.generation, self._width = None, 1200
@@ -101,9 +102,9 @@ class GroupYieldReview:
                 ('Instron UTS', 'instron', 'triangle-up-open', None)])
             review_help = help_widget(w, 'Reviewing UTS fits',
                 'Compare specimens on the same axes. Preview applies the settings only to this grid; '
-                'Apply saves them for Calc UTS, uniform elongation and Considère across all analyses. '
-                'A hollow red triangle shows matched Instron engineering UTS converted to true stress at the measured CSV peak strain. '
-                'The strain comes from the CSV, not the Instron report.')
+                'Apply saves the shared default or an override for the selected sample group. '
+                'The hollow red triangle uses Instron’s reported strain at maximum force when available. '
+                'Otherwise the CSV peak strain is used for placement and explicitly labelled as a proxy.')
         self.ui = w.VBox([
             control_row(w, [self.group, self.show_excluded, review_help]),
             self.group_badge, *([self._build_uts_controls()] if self.uts else []),
@@ -125,9 +126,11 @@ class GroupYieldReview:
             return w.BoundedFloatText(value=UTS_DEFAULTS[key], min=bounds[0], max=bounds[1],
                 step=step, description=label, style=style, layout=w.Layout(width='220px'))
         self.uts_controls = {
-            'domain': w.Dropdown(options=[('Engineering strain', 'engineering'),
-                ('True plastic strain (original WH derivative)', 'plastic')], description='Fit in:',
-                style=style, layout=w.Layout(width='min(100%, 370px)')),
+            'domain': w.Dropdown(options=[('True plastic strain (original WH method)', 'plastic'),
+                ('Engineering strain (alternate stress fit)', 'engineering')], value=UTS_DEFAULTS['domain'],
+                description='UTS fit method:', style=style, layout=w.Layout(width='min(100%, 480px)')),
+            'smooth': w.Checkbox(description='Polynomial smoothing', value=UTS_DEFAULTS['smooth'],
+                                 indent=False, layout=w.Layout(width='auto')),
             'window_pct': value('window_pct', 'Polynomial window (pp):', (.05, 5), .05),
             'poly_order': w.Dropdown(options=range(1, 6), value=2, description='Polynomial order:',
                                      style=style, layout=w.Layout(width='160px')),
@@ -139,8 +142,14 @@ class GroupYieldReview:
             'median_window': value('median_window', 'Median window (pp):', (.05, 5), .05),
         }
         self.uts_preview = w.Button(description='Preview fits', icon='eye')
-        self.uts_apply = w.Button(description='Apply to all analyses', icon='check', button_style='primary',
-                                  disabled=self.apply_uts_settings is None)
+        self.uts_scope = w.Dropdown(description='Edit:', options=[('Analysis defaults', 'default'),
+            ('Selected group', 'group')], style=style, layout=w.Layout(width='250px'))
+        self.uts_scope.observe(lambda _: self._scope_changed(), names='value')
+        self.uts_apply = w.Button(description='Save analysis defaults', icon='check', button_style='primary',
+                                  layout=w.Layout(width='auto'))
+        self.uts_clear = w.Button(description='Remove group override', icon='times',
+                                  layout=w.Layout(width='auto'))
+        self.uts_clear.on_click(lambda _: self._use_uts_settings(save=True, clear=True))
         self.uts_reset = w.Button(description='Use saved settings', icon='undo')
         self.uts_status = w.HTML()
         self.uts_preview.on_click(lambda _: self._use_uts_settings(save=False))
@@ -151,48 +160,83 @@ class GroupYieldReview:
         c = self.uts_controls
         self._sync_uts_controls()
         return w.VBox([
-            w.HTML('<b>Smoothing</b> · Windows are full widths in percentage points of the selected strain coordinate. '
-                   'Hampel and median run before the polynomial fit.'),
-            control_row(w, [c['domain'], c['window_pct'], c['poly_order'], c['modulus_gpa']]),
+            w.HTML('<b>Smoothing &amp; filters</b> · Shared by Calc UTS, work hardening and Considère. '
+                   'Groups inherit the analysis defaults unless you save an override.'),
+            control_row(w, [self.uts_scope, c['domain'], help_widget(w, 'UTS fit methods',
+                'True plastic strain uses the original work-hardening derivative to reconstruct stress. '
+                'Engineering strain smooths the measured engineering stress directly. '
+                'Both locate the Considère crossing. Window widths are in strain percentage points. '
+                'For standalone work hardening and landmark derivatives the strain basis remains true plastic strain.')]),
+            control_row(w, [c['smooth'], c['window_pct'], c['poly_order'], c['modulus_gpa']]),
             control_row(w, [c['despike'], c['despike_window'], c['despike_sigma'], c['median'], c['median_window']]),
-            control_row(w, [self.uts_preview, self.uts_apply, self.uts_reset]), self.uts_status])
+            control_row(w, [self.uts_preview, self.uts_apply, self.uts_reset, self.uts_clear]), self.uts_status])
 
     def _sync_uts_controls(self, _=None):
         c = self.uts_controls
+        c['window_pct'].disabled = c['poly_order'].disabled = not c['smooth'].value
         c['modulus_gpa'].disabled = c['domain'].value != 'plastic'
         c['despike_window'].disabled = c['despike_sigma'].disabled = not c['despike'].value
         c['median_window'].disabled = not c['median'].value
-        if self._saved_settings is not None:
+        if not self._uts_sync and self._saved_settings is not None:
             applied = self._draft_settings or self._saved_settings
             if any(ctrl.value != applied[key] for key, ctrl in c.items()):
                 self.uts_status.value = 'Settings edited. Preview to compare fits or Apply to save.'
 
-    def _read_saved_uts(self):
+    def _scope_changed(self):
+        if not self._uts_sync:
+            self._read_saved_uts()
+            if self.active:
+                self.render()
+
+    def _read_saved_uts(self, *, force=False):
         if not self.uts:
             return
-        saved = self.get_uts_settings()
-        if saved != self._saved_settings:
-            self._saved_settings, self._draft_settings = saved, None
-            for key, control in self.uts_controls.items():
-                control.value = saved[key]
-            self._sync_uts_controls()
-            self.uts_status.value = 'Showing saved settings.'
-            self.dirty = True
+        group = self.group.value
+        previous_group = self._uts_scope_key[0] if self._uts_scope_key else None
+        default = self.get_uts_settings()
+        override = self.get_uts_settings(group) if group is not None else None
+        self._uts_sync = True
+        try:
+            if group != previous_group:
+                self.uts_scope.value = 'group' if override else 'default'
+            editing_group = self.uts_scope.value == 'group'
+            key = (group, editing_group, default, override)
+            if force or key != self._uts_scope_key:
+                self._uts_scope_key = key
+                self._saved_settings = (override or default) if editing_group else default
+                self._draft_settings = None
+                for name, control in self.uts_controls.items():
+                    control.value = self._saved_settings[name]
+                self._sync_uts_controls()
+                self.dirty = True
+                self.uts_status.value = ('This group uses a saved override.' if override else
+                                         'This group inherits the analysis defaults.')
+            self.uts_apply.description = 'Save group override' if editing_group else 'Save analysis defaults'
+            self.uts_apply.disabled = self.apply_uts_settings is None or (editing_group and group is None)
+            self.uts_clear.layout.display = '' if override else 'none'
+            self.uts_clear.disabled = self.apply_uts_settings is None
+        finally:
+            self._uts_sync = False
 
     def _reset_uts_settings(self):
-        self._saved_settings = None
-        self._read_saved_uts()
+        self._read_saved_uts(force=True)
         self.render()
 
     @busy('Updating Calc UTS fits…')
-    def _use_uts_settings(self, *, save):
+    def _use_uts_settings(self, *, save, clear=False):
         try:
             settings = uts_processing({'uts_processing': {k: control.value for k, control in self.uts_controls.items()}})
             if save:
-                self.apply_uts_settings(settings)
-                self._read_saved_uts()
-                self._draft_settings = None
-                self.uts_status.value = 'Saved for all analyses. Tables are updated; use Update plots to regenerate charts.'
+                group = self.group.value if clear or self.uts_scope.value == 'group' else None
+                self.apply_uts_settings(None if clear else settings, group)
+                self._read_saved_uts(force=True)
+                if clear:
+                    status = 'Group override removed. This group now inherits the analysis defaults.'
+                elif group is not None:
+                    status = 'Group override saved.'
+                else:
+                    status = 'Analysis defaults saved. Groups with overrides are unchanged.'
+                self.uts_status.value = status + ' Use Update plots to regenerate charts.'
             else:
                 self._draft_settings = settings
                 self.uts_status.value = '<b>Preview only.</b> Saved properties and charts are unchanged.'
@@ -211,6 +255,7 @@ class GroupYieldReview:
         finally:
             self.syncing = False
         self._sync_group_badge()
+        self._read_saved_uts()
         self.dirty, self.generation = True, None
         if self.active:
             self.render()
@@ -229,6 +274,7 @@ class GroupYieldReview:
     def _changed(self, _):
         if not self.syncing:
             self._sync_group_badge()
+            self._read_saved_uts()
             self.dirty = True
             if self.active:
                 self.render()
@@ -305,10 +351,11 @@ class GroupYieldReview:
                     if self._draft_settings is not None:
                         record = {**record, '_uts_processing': self._draft_settings}
                     fit = specimen_uts(record, include_curve=True)
-                    reported_uts = record.get('_review_reference', {}).get('values', {}).get('uts', np.nan)
-                    figure = uts_inspection_figure(record, fit, reported_uts=reported_uts)
+                    values = record.get('_review_reference', {}).get('values', {})
+                    figure = uts_inspection_figure(record, fit, reported_uts=values.get('uts', np.nan),
+                                                   reported_uniform=values.get('uniform', np.nan))
                     ranges = self._uts_ranges(figure)
-                    calculation = {'fit': fit, 'figure': figure, 'instron_uts': reported_uts,
+                    calculation = {'fit': fit, 'figure': figure, 'instron_summary': instron_uts_summary(fit, values),
                                    'properties': {'Fit review required': bool(fit['reason'])}}
                 else:
                     calculation = specimen_calculation(record, record.get('_review_fit_fractions', DEFAULT_FIT_FRACTIONS))
@@ -347,12 +394,7 @@ class GroupYieldReview:
                              '<br>Calc UTS ' + number(fit['stress_mpa']) + ' MPa · uniform EL '
                              + number(fit['strain_pct']) + '%')
                     figure = calculation.pop('figure')
-                    if np.isfinite(calculation['instron_uts']) and calculation['instron_uts'] > 0:
-                        info += '<br>Instron UTS ' + number(calculation['instron_uts']) + ' MPa (engineering)'
-                        if not any(trace.name == 'Instron UTS' for trace in figure.data):
-                            info += ' · no CSV peak strain for marker'
-                    else:
-                        info += '<br>Instron UTS unavailable'
+                    info += '<br>' + calculation['instron_summary']
                     figure.update_layout(height=300, showlegend=False, autosize=False,
                                          margin={'l': 60, 'r': 12, 't': 25, 'b': 52}, font={'size': 11})
                 else:

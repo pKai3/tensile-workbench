@@ -389,6 +389,7 @@ def specimen_calculation(record, fit_fractions=DEFAULT_FIT_FRACTIONS, r2_warning
     calculation['uts'] = uts_result
     p.update({'UTS (MPa)': uts_result['stress_mpa'], 'Uniform elongation (%)': uts_result['strain_pct'],
               'Calc UTS method': UTS_METHOD, 'Calc UTS status': uts_result['reason'] or 'Resolved',
+              'Calc UTS polynomial smoothing': uts_result['settings']['smooth'],
               'Calc UTS smoothing window (%)': uts_result['settings']['window_pct'],
               'Calc UTS polynomial order': uts_result['settings']['poly_order'],
               'Calc UTS smoothing domain': uts_result['settings']['domain'],

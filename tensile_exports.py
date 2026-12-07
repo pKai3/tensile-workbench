@@ -409,7 +409,8 @@ def export_curves(results, engine, path):
                         curve = engine.compute_work_hardening_curve(*engine.uniform_curve(record), use_supplied_endpoint=True,
                             youngs_modulus_mpa=wh['youngs_modulus_overrides'].get(group, wh['youngs_modulus_mpa']),
                             min_plastic_strain_percent=wh['min_plastic_strain_percent'],
-                            num_points=wh['num_points'], **wh['wh_filter_settings'])
+                            num_points=wh['num_points'],
+                            **wh.get('wh_filter_overrides', {}).get(group, wh['wh_filter_settings']))
                     if curve is not None:
                         wx, wy, _ = curve
                         valid = np.isfinite(wx) & np.isfinite(wy)

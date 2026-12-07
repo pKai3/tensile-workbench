@@ -35,7 +35,7 @@ def graph_blocks(project):
 
 
 def references(project):
-    groups = set(project.get('display_names', {}))
+    groups = set(project.get('display_names', {})) | set(project.get('uts_processing_group_overrides', {}))
     for ident, variable in project.get('group_variables', {}).items():
         groups.update(g for g, value in variable.get('values', {}).items()
                       if ident != SPECIMEN_COUNT or value > variable.get('minimums', {}).get(g, 0))
@@ -280,6 +280,7 @@ def migrate_settings(project, proposal, *, audit=True):
     old, new, specimens = proposal['old'], proposal['new'], proposal['mapping']
     groups = {old: new} if old != new else {}
     remap_keys(result, 'display_names', groups)
+    remap_keys(result, 'uts_processing_group_overrides', groups)
     for ident, variable in result.get('group_variables', {}).items():
         if ident == SPECIMEN_COUNT:
             # Discovery may already have seeded a minimum at the new path.
@@ -354,6 +355,7 @@ def forget_group(project, group, *, live_groups=()):
     def owned(ident):
         return under(ident, group) and not any(under(ident, live) for live in live_groups)
     result.get('display_names', {}).pop(group, None)
+    result.get('uts_processing_group_overrides', {}).pop(group, None)
     for variable in result.get('group_variables', {}).values():
         variable.get('values', {}).pop(group, None)
         variable.get('minimums', {}).pop(group, None)

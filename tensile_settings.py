@@ -6,17 +6,33 @@ must not load the calculation stack or read specimen data.
 import math
 import re
 
-UTS_DEFAULTS = {'window_pct': .75, 'poly_order': 2, 'domain': 'plastic',
+UTS_DEFAULTS = {'smooth': True, 'window_pct': .75, 'poly_order': 2, 'domain': 'plastic',
                 'despike': False, 'despike_window': .30, 'despike_sigma': 4.,
                 'median': False, 'median_window': .30, 'modulus_gpa': 115.}
 
 
-def uts_processing(project):
+UTS_GROUP_OVERRIDES = 'uts_processing_group_overrides'
+
+
+def uts_processing_group_overrides(project):
+    from tensile_selection import valid_specimen_id
+    mapping = project.get(UTS_GROUP_OVERRIDES, {})
+    if not isinstance(mapping, dict):
+        raise ValueError('Smoothing overrides must be keyed by sample group.')
+    for group, settings in mapping.items():
+        if not valid_specimen_id(group) or not isinstance(settings, dict) or set(settings) != set(UTS_DEFAULTS):
+            raise ValueError('Invalid sample-group smoothing override.')
+        uts_processing({'uts_processing': settings})
+    return mapping
+
+
+def uts_processing(project, group=None):
     """Read and validate project-wide Calc UTS processing settings."""
     saved = project.get('uts_processing', {})
     if not isinstance(saved, dict):
         raise ValueError('Calc UTS processing must be a settings object.')
-    values = {**UTS_DEFAULTS, **saved}
+    override = project.get(UTS_GROUP_OVERRIDES, {}).get(group, {}) if group is not None else {}
+    values = {**UTS_DEFAULTS, **saved, **override}
     width, order = values['window_pct'], values['poly_order']
     if (isinstance(width, bool) or not isinstance(width, (int, float))
             or not math.isfinite(width) or not .05 <= width <= 5):
@@ -25,7 +41,7 @@ def uts_processing(project):
         raise ValueError('Calc UTS polynomial order must be 1–5.')
     if values['domain'] not in ('engineering', 'plastic'):
         raise ValueError('Choose engineering-strain or true-plastic-strain smoothing.')
-    for name in ('despike', 'median'):
+    for name in ('smooth', 'despike', 'median'):
         if not isinstance(values[name], bool):
             raise ValueError('Smoothing filters must be on or off.')
     for name, low, high in (('despike_window', .05, 5), ('median_window', .05, 5),

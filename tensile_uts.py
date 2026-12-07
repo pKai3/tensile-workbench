@@ -113,6 +113,8 @@ def smooth_samples(sampled, grid, settings):
         replaced = 0
     if settings['median']:
         sampled = rolling_median_filter(sampled, round(settings['median_window']/step))
+    if not settings['smooth']:
+        return sampled, replaced
     order = settings['poly_order']
     half = min((size - 1) // 2, max(2, (order + 2)//2, round(settings['window_pct'] / (2 * step))))
     offsets = np.arange(-half, half + 1) / half
@@ -183,8 +185,9 @@ def legacy_plastic_fit(knots, sample, raw_x, raw_y, settings):
     if settings['median']:
         sampled = rolling_median_filter(sampled, strain_window_to_points(grid, settings['median_window']))
     n = settings['poly_order']
-    slope = uniform_polynomial_derivative(grid, sampled,
+    slope = (uniform_polynomial_derivative(grid, sampled,
         strain_window_to_points(grid, settings['window_pct'], n+3), n)
+        if settings['smooth'] else np.gradient(sampled, grid))
     integrated = np.r_[0., np.cumsum(np.diff(grid)*(slope[1:]+slope[:-1])/2)]
     sigma = integrated - integrated[799] + raw_true
     factor = np.exp(grid/100 + sigma/E)
