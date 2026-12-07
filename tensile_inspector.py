@@ -768,17 +768,14 @@ def uts_inspection_figure(record, fit, *, reported_uts=np.nan, reported_uniform=
     if 'curve' in fit:
         knots = fit['curve'][0]
         lo, hi = max(knots[0], centre-half_width), min(knots[-1], centre+half_width)
-        near_x = np.unique(np.r_[np.linspace(lo, hi, 400), fit['peak_polynomial'][:2], centre])
-        near_y, slope = evaluate_uts_fit(fit, near_x)
-        stress_x = np.unique(np.r_[np.linspace(knots[0], knots[-1], 800), near_x]) if full_curve else near_x
-        stress_y = evaluate_uts_fit(fit, stress_x)[0] if full_curve else near_y
-        fig.add_scatter(x=100*np.log1p(stress_x/100), y=(1+stress_x/100)*stress_y,
-                        mode='lines', name='Fitted true stress', line={'color': FIT_REVIEW_COLORS['fit']})
-        # Keep the crossing on one shared MPa axis without letting rates far
-        # from UTS compress the stress trace in the full-curve view.
-        factor = 1 + near_x/100
-        fig.add_scatter(x=100*np.log1p(near_x/100), y=factor*near_y+100*factor**2*slope,
-                        mode='lines', name='Fitted derivative',
+        grid = knots if full_curve else np.linspace(lo, hi, 400)
+        fitted_x = np.unique(np.r_[grid, fit['peak_polynomial'][:2], centre])
+        fitted_y, slope = evaluate_uts_fit(fit, fitted_x)
+        factor = 1 + fitted_x/100
+        true_x, true_y = 100*np.log1p(fitted_x/100), factor*fitted_y
+        fig.add_scatter(x=true_x, y=true_y, mode='lines', name='Fitted true stress',
+                        line={'color': FIT_REVIEW_COLORS['fit']})
+        fig.add_scatter(x=true_x, y=true_y+100*factor**2*slope, mode='lines', name='Fitted derivative',
                         line={'color': FIT_REVIEW_COLORS['criterion'], 'dash': 'dash'})
         fig.add_scatter(x=[100*np.log1p(centre/100)], y=[fit['stress_mpa']*(1+centre/100)],
                         mode='markers', name='Calc UTS crossing',

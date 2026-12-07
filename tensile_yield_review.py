@@ -101,8 +101,8 @@ class GroupYieldReview:
                                                                        'Show the whole recorded curve in true coordinates'])
             self.uts_extent.observe(self._extent_changed, names='value')
             self.uts_full_note = w.HTML('<small>After necking, the converted trace is nominal true stress, '
-                                        'not the local stress in the neck. The fit excludes the elastic region; '
-                                        'the derivative is shown around UTS.</small>',
+                                        'not the local stress in the neck. Stress is shown over the full recording; '
+                                        'the fit and derivative span the full supported plastic region.</small>',
                                         layout=w.Layout(display='none'))
             extent_controls = [control_row(w, [self.uts_extent]), self.uts_full_note]
             uts_colors = {**colors, 'instron': INSTRON_UTS_COLOR}
