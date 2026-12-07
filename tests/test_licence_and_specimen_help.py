@@ -36,13 +36,15 @@ class LicenceAndSpecimenHelpTests(unittest.TestCase):
             migrate.assert_called_once_with(root)
             launch.assert_called_once_with(root)
             footer = scope['footer']
-            self.assertIs(scope['page'].children[-1], footer)
+            footer_region = scope['page'].children[-1]
+            self.assertEqual(footer_region.children, (footer,))
             self.assertIn('© 2026 Brogan Csinger, University of Queensland', footer.value)
             self.assertIn(escape(licence), footer.value)
             self.assertIn('<details><summary>MIT licence</summary>', footer.value)
             self.assertNotIn('<details open', footer.value)
             self.assertFalse((root / 'data').exists())
             scope['page'].close()
+            footer_region.close()
             footer.close()
 
     def test_specimen_prologue_collapsed_but_checks_and_table_stay_outside(self):
