@@ -100,11 +100,15 @@ class GroupYieldReview:
                                               value='zoom', tooltips=['Zoom in around UTS and the crossing',
                                                                        'Show the whole recorded curve in true coordinates'])
             self.uts_extent.observe(self._extent_changed, names='value')
+            self.uts_log_y = w.Checkbox(description='Log Y', value=False, indent=False,
+                                        layout=w.Layout(width='auto'),
+                                        tooltip='Use a logarithmic Y-axis. Zero and negative values are not shown.')
+            self.uts_log_y.observe(self._changed, names='value')
             self.uts_full_note = w.HTML('<small>After necking, the converted trace is nominal true stress, '
                                         'not the local stress in the neck. Stress is shown over the full recording; '
-                                        'the fit and derivative span the full supported plastic region.</small>',
+                                        'the derivative ends shortly after UTS in both fit methods.</small>',
                                         layout=w.Layout(display='none'))
-            extent_controls = [control_row(w, [self.uts_extent]), self.uts_full_note]
+            extent_controls = [control_row(w, [self.uts_extent, self.uts_log_y]), self.uts_full_note]
             uts_colors = {**colors, 'instron': INSTRON_UTS_COLOR}
             legend = ' &nbsp; '.join(layer_swatch(uts_colors[role], symbol, dash) + ' ' + label for label, role, symbol, dash in [
                 ('Raw true stress', 'measured', 'circle', None), ('Fitted true stress', 'fit', None, None),
@@ -333,6 +337,9 @@ class GroupYieldReview:
             values = [np.asarray(getattr(trace, field), float) for trace in figure.data]
             values = np.concatenate(values) if values else np.array([])
             values = values[np.isfinite(values)]
+            if field == 'y' and figure.layout.yaxis.type == 'log':
+                values = np.log10(values[values > 0])
+                fallback = [0., 3.]
             if len(values):
                 pad = max(.02, float(np.ptp(values)) * .06)
                 result.append([float(values.min()-pad), float(values.max()+pad)])
@@ -368,7 +375,8 @@ class GroupYieldReview:
                     values = record.get('_review_reference', {}).get('values', {})
                     figure = uts_inspection_figure(record, fit, reported_uts=values.get('uts', np.nan),
                                                    reported_uniform=values.get('uniform', np.nan),
-                                                   full_curve=self.uts_extent.value == 'full')
+                                                   full_curve=self.uts_extent.value == 'full',
+                                                   log_y=self.uts_log_y.value)
                     ranges = self._uts_ranges(figure)
                     calculation = {'fit': fit, 'figure': figure, 'instron_summary': instron_uts_summary(fit, values),
                                    'properties': {'Fit review required': bool(fit['reason'])}}

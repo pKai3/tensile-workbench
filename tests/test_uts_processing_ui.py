@@ -11,6 +11,7 @@ import numpy as np
 from selection_fixture import make_fixture
 from tensile_considere import FAMILY
 from tensile_inspector import uts_inspection_figure
+from tensile_uts import evaluate_uts_fit, true_plastic_strain_pct, uts_post_peak_span
 from tensile_workbench import TensileWorkbench
 from workbench_project import validate_project
 
@@ -96,12 +97,19 @@ class UtsProcessingControlsTests(unittest.TestCase):
             cross = next(t for t in full.data if t.name == 'Calc UTS crossing')
             full_rate = next(t for t in full.data if t.name == 'Fitted derivative')
             full_fit = next(t for t in full.data if t.name == 'Fitted true stress')
-            strain_grid = view.entries[0]['calculation']['fit']['curve'][0]
+            fit = view.entries[0]['calculation']['fit']
+            strain_grid = fit['curve'][0]
             self.assertAlmostEqual(full_rate.x[0], 100*np.log1p(strain_grid[0]/100))
-            self.assertAlmostEqual(full_rate.x[-1], 100*np.log1p(strain_grid[-1]/100))
+            self.assertAlmostEqual(full_fit.x[-1], 100*np.log1p(strain_grid[-1]/100))
             self.assertLess(min(full_rate.x), min(zoom_rate.x))
-            self.assertGreater(max(full_rate.x), max(zoom_rate.x))
-            np.testing.assert_allclose(full_rate.x, full_fit.x)
+            self.assertGreater(full_rate.x[-1], cross.x[0])
+            self.assertLess(full_rate.x[-1], full_fit.x[-1])
+            endpoint_eng = 100*np.expm1(full_rate.x[-1]/100)
+            endpoint_stress, _ = evaluate_uts_fit(fit, endpoint_eng)
+            E = 1000 * fit['settings']['modulus_gpa']
+            self.assertAlmostEqual(true_plastic_strain_pct(endpoint_eng, endpoint_stress, E)
+                                   - true_plastic_strain_pct(fit['strain_pct'], fit['stress_mpa'], E),
+                                   uts_post_peak_span(fit['settings']), places=4)
             self.assertGreaterEqual(full.layout.yaxis.range[1], max(full_rate.y))
             self.assertEqual(raw.mode, 'lines')
             self.assertFalse(raw.connectgaps)
@@ -115,6 +123,23 @@ class UtsProcessingControlsTests(unittest.TestCase):
             view.uts_extent.value = 'zoom'
             np.testing.assert_allclose(view.entries[0]['figure'].data[0].x, zoom_raw.x)
             self.assertEqual(view.uts_full_note.layout.display, 'none')
+            for extent in ('zoom', 'full'):
+                view.uts_extent.value = extent
+                linear = view.entries[0]['figure']
+                baseline = [np.asarray(t.y, float).copy() for t in linear.data]
+                view.uts_log_y.value = True
+                logarithmic = view.entries[0]['figure']
+                self.assertEqual(logarithmic.layout.yaxis.type, 'log')
+                for original, trace in zip(baseline, logarithmic.data):
+                    np.testing.assert_allclose(trace.y, np.where(original > 0, original, np.nan))
+                highest = max(np.nanmax(v) for v in baseline)
+                view.shared_axes.value = False
+                view.reset.click()
+                self.assertGreaterEqual(10**logarithmic.layout.yaxis.range[1], highest)
+                view.uts_log_y.value = False
+                self.assertEqual(view.entries[0]['figure'].layout.yaxis.type, 'linear')
+                for original, trace in zip(baseline, view.entries[0]['figure'].data):
+                    np.testing.assert_allclose(trace.y, original)
             self.assertEqual(app.store.data, saved)
 
     def test_group_preview_apply_and_inspect(self):

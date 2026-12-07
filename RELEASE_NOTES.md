@@ -19,9 +19,9 @@
   no longer apply; the saved Calc UTS settings are the starting defaults.
 
 - **Group UTS fits** defaults to **UTS zoom** and can show the whole recorded trace in
-  **Full curve** shows the full recorded stress curve and the derivative over its entire
-  supported plastic range. The engineering fit excludes elastic data before differentiation.
-  Calc UTS is a solid orange triangle in both Calculation inspector views.
+  **Full curve** shows the full recorded stress curve. The derivative ends shortly after UTS in
+  either fit method, and both display modes support **Log Y**. The engineering fit excludes elastic
+  data before differentiation. Calc UTS is a solid orange triangle in both inspector views.
 
 Use **Check for updates → Install update and restart** in the desktop app.
 Saved analyses, specimen overrides, data and output folders are preserved.

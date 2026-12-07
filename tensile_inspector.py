@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 from tensile_properties import specimen_calculation, elongation_report, specimen_uts, uts_measurements
-from tensile_uts import evaluate_uts_fit
+from tensile_uts import engineering_derivative_display_end, evaluate_uts_fit
 from tensile_fit import fit_display_places
 from tensile_fracture import (endpoint_available, automatic_fracture_endpoint, failure_measurements,
                               failure_row_for_strain, manual_failure_endpoint, fracture_curve,
@@ -742,7 +742,8 @@ def instron_uts_summary(fit, values):
     return text + ' · uniform EL not reported'
 
 
-def uts_inspection_figure(record, fit, *, reported_uts=np.nan, reported_uniform=np.nan, full_curve=False):
+def uts_inspection_figure(record, fit, *, reported_uts=np.nan, reported_uniform=np.nan,
+                          full_curve=False, log_y=False):
     """Inspect the raw and fitted true stress and the analytic Considère crossing."""
     import plotly.graph_objects as go
     fig = go.Figure()
@@ -775,7 +776,16 @@ def uts_inspection_figure(record, fit, *, reported_uts=np.nan, reported_uniform=
         true_x, true_y = 100*np.log1p(fitted_x/100), factor*fitted_y
         fig.add_scatter(x=true_x, y=true_y, mode='lines', name='Fitted true stress',
                         line={'color': FIT_REVIEW_COLORS['fit']})
-        fig.add_scatter(x=true_x, y=true_y+100*factor**2*slope, mode='lines', name='Fitted derivative',
+        rate_x, rate_y = true_x, true_y + 100*factor**2*slope
+        if fit['settings']['domain'] == 'engineering':
+            last = engineering_derivative_display_end(fit)
+            if last < fitted_x[-1]:
+                keep = fitted_x < last
+                last_y, last_slope = evaluate_uts_fit(fit, last)
+                last_factor = 1 + last/100
+                rate_x = np.r_[true_x[keep], 100*np.log1p(last/100)]
+                rate_y = np.r_[rate_y[keep], last_factor*last_y + 100*last_factor**2*last_slope]
+        fig.add_scatter(x=rate_x, y=rate_y, mode='lines', name='Fitted derivative',
                         line={'color': FIT_REVIEW_COLORS['criterion'], 'dash': 'dash'})
         fig.add_scatter(x=[100*np.log1p(centre/100)], y=[fit['stress_mpa']*(1+centre/100)],
                         mode='markers', name='Calc UTS crossing',
@@ -791,7 +801,13 @@ def uts_inspection_figure(record, fit, *, reported_uts=np.nan, reported_uniform=
                         hovertemplate='Instron UTS (engineering): %{customdata[0]:.2f} MPa'
                                       + '<br>' + strain_label + ': %{customdata[1]:.3f}%'
                                       '<br>Converted true stress: %{y:.2f} MPa<extra></extra>')
+    if log_y:
+        for trace in fig.data:
+            values = np.asarray(trace.y, float)
+            trace.y = np.where(values > 0, values, np.nan)
+            trace.connectgaps = False
     fig.update_layout(xaxis_title='Total true strain (%)', yaxis_title='Stress and hardening rate (MPa)',
+                      yaxis_type='log' if log_y else 'linear',
                       height=400, margin={'l': 75, 'r': 20, 't': 25, 'b': 55},
                       legend={'orientation': 'h', 'y': 1.02}, hovermode='closest')
     return fig

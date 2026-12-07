@@ -13,6 +13,28 @@ def true_plastic_strain_pct(engineering_pct, engineering_stress, modulus_mpa):
                   - engineering_stress * (1 + engineering_pct / 100) / modulus_mpa)
 
 
+def uts_post_peak_span(settings):
+    """Post-peak diagnostic span in true plastic-strain percentage points."""
+    return max(1.5, 1.5 * settings['window_pct'])
+
+
+def engineering_derivative_display_end(fit):
+    """Locate the original method’s diagnostic tail limit without refitting."""
+    x, y, _ = fit['curve']
+    peak_x, peak_y = fit['strain_pct'], fit['stress_mpa']
+    E = 1000 * fit['settings']['modulus_gpa']
+    target = true_plastic_strain_pct(peak_x, peak_y, E) + uts_post_peak_span(fit['settings'])
+    later = x > peak_x
+    post_x = np.r_[peak_x, x[later]]
+    plastic = true_plastic_strain_pct(post_x, np.r_[peak_y, y[later]], E)
+    hits = np.flatnonzero(plastic >= target)
+    if not hits.size:
+        return x[-1]
+    # Use the first approach even if the measured post-peak strain reverses.
+    i = int(hits[0])
+    return np.interp(target, plastic[i-1:i+1], post_x[i-1:i+1])
+
+
 def fit_uts(strain_pct, stress_mpa, *, last_row=None, include_curve=False,
             **processing):
     """Smooth the measured curve, then find its strongest descending crossing.
@@ -191,7 +213,7 @@ def legacy_plastic_fit(knots, sample, raw_x, raw_y, settings):
     # extend its spacing over measured post-peak derivative support.
     grid = np.linspace(p[0], peak_p, 800)
     h = grid[1] - grid[0]
-    last = min(p[-1], peak_p + max(1.5, 1.5*settings['window_pct']))
+    last = min(p[-1], peak_p + uts_post_peak_span(settings))
     grid = np.r_[grid, peak_p + h*np.arange(1, min(20000, int((last-peak_p)/h))+1)]
     if len(grid) <= 800:
         return None
