@@ -88,7 +88,9 @@ class PlotLoadingTests(unittest.TestCase):
           };
           globalThis.document={documentElement:{dataset:{twTheme:'light'}}};
           globalThis.getComputedStyle=()=>({backgroundColor:'rgb(255, 255, 255)'});
-          const graph={_fullLayout:{xaxis:{range:[0,1]}},matches:()=>true};
+          const graph=Object.assign(new EventTarget(), {
+            _fullLayout:{xaxis:{range:[0,1]}},matches:()=>true,querySelectorAll:()=>[]
+          });
           const classes=new Set();
           const plot={matches:()=>false,querySelector:()=>ready?graph:null,
             classList:{add:c=>classes.add(c),remove:()=>{},contains:c=>classes.has(c)}};
@@ -130,11 +132,13 @@ class PlotLoadingTests(unittest.TestCase):
           };
           globalThis.document={documentElement:{dataset:{twTheme:'dark'}}};
           globalThis.getComputedStyle=()=>({backgroundColor:'rgb(18, 28, 40)'});
-          const graph={_fullLayout:{},_fullData:[
+          const graph=Object.assign(new EventTarget(), {
+            _fullLayout:{},querySelectorAll:()=>[],_fullData:[
             {marker:{color:'#19d3f3'},error_x:{color:'#19d3f3'}},
             {marker:{color:'#b6699c'}},
             {line:{color:'#19d3f3'}},
-            {marker:{color:['#19d3f3','#b6699c']}}]};
+            {marker:{color:['#19d3f3','#b6699c']}}]
+          });
           globalThis.Plotly={restyle:async (_,changes,indexes)=>{
             calls.push({changes,indexes});
             for(const [path,values] of Object.entries(changes))
