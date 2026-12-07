@@ -1,7 +1,7 @@
 import unittest
 import numpy as np
 
-from tensile_uts import fit_uts
+from tensile_uts import (MIN_FIT_PLASTIC_STRAIN_PCT, fit_uts, true_plastic_strain_pct)
 from tensile_properties import specimen_calculation, uniform_curve
 from tensile_filters import local_polynomial_derivative, uniform_polynomial_derivative
 
@@ -25,6 +25,21 @@ class CalcUtsTests(unittest.TestCase):
         px, py = uniform_curve(record)
         self.assertEqual((px[-1], py[-1]), (props['Uniform elongation (%)'], props['UTS (MPa)']))
         self.assertTrue((px[:-1] < px[-1]).all())
+
+    def test_engineering_derivative_does_not_use_elastic_measurements(self):
+        x = np.linspace(0., 12., 1201)
+        plastic_branch = 800 - 6 * (x - 7)**2
+        y = np.where(x < .48, 1150*x, plastic_branch)
+        altered = y.copy()
+        altered[x < .35] *= .5
+        fit = fit_uts(x, y, domain='engineering', include_curve=True)
+        other = fit_uts(x, altered, domain='engineering', include_curve=True)
+        self.assertFalse(fit['reason'])
+        x0 = fit['curve'][0][0]
+        p0 = true_plastic_strain_pct(x0, np.interp(x0, x, y), 115000.)
+        self.assertGreaterEqual(p0, MIN_FIT_PLASTIC_STRAIN_PCT)
+        np.testing.assert_allclose(fit['curve'], other['curve'])
+        self.assertEqual(fit['strain_pct'], other['strain_pct'])
 
     def test_no_fabricated_crossing_or_fallback(self):
         x = np.linspace(0, 10, 1001)

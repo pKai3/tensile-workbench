@@ -1,10 +1,16 @@
 """Chart-independent tensile preprocessing for the Considère UTS landmark."""
 import numpy as np
 
-UTS_METHOD = 'Considère crossing of the preprocessed stress curve (v2)'
+UTS_METHOD = 'Considère crossing of the preprocessed stress curve (v3)'
 from tensile_settings import uts_processing
 UTS_GRID_STEP_PCT = .01
 MAX_STRAIN_RECOIL_PCT = .10
+MIN_FIT_PLASTIC_STRAIN_PCT = .20
+
+
+def true_plastic_strain_pct(engineering_pct, engineering_stress, modulus_mpa):
+    return 100 * (np.log1p(engineering_pct / 100)
+                  - engineering_stress * (1 + engineering_pct / 100) / modulus_mpa)
 
 
 def fit_uts(strain_pct, stress_mpa, *, last_row=None, include_curve=False,
@@ -53,6 +59,18 @@ def fit_uts(strain_pct, stress_mpa, *, last_row=None, include_curve=False,
     order = np.argsort(x[lo:hi], kind='stable') + lo
     knots, starts, counts = np.unique(x[order], return_index=True, return_counts=True)
     sample = np.add.reduceat(y[order], starts) / counts
+    if settings['domain'] == 'engineering':
+        # Fit in engineering coordinates, but on the plastic segment only.
+        # Trim source knots before any interpolation or filtering, so elastic
+        # samples cannot leak into the derivative through the smoothing window.
+        E = 1000 * settings['modulus_gpa']
+        plastic = true_plastic_strain_pct(knots, sample, E)
+        peak_knot = np.searchsorted(knots, x[peak])
+        below = np.flatnonzero(plastic[:peak_knot + 1] < MIN_FIT_PLASTIC_STRAIN_PCT)
+        start = int(below[-1]) + 1 if below.size else 0
+        if peak_knot - start < 2 or len(knots) - start < 7:
+            return {**result, 'reason': 'Insufficient plastic-strain support before the measured peak'}
+        knots, sample, starts = knots[start:], sample[start:], starts[start:]
     # Bound the grid for very long curves but do not invent new measurement
     # support: require original readings on both sides of the chosen crossing.
     size = min(20001, max(7, 1 + int(np.ceil((knots[-1] - knots[0]) / UTS_GRID_STEP_PCT))))
@@ -160,10 +178,10 @@ def legacy_plastic_fit(knots, sample, raw_x, raw_y, settings):
                                  uniform_polynomial_derivative, strain_window_to_points)
     E = 1000 * settings['modulus_gpa']
     true = sample * (1 + knots / 100)
-    plastic = 100 * (np.log1p(knots / 100) - true / E)
+    plastic = true_plastic_strain_pct(knots, sample, E)
     raw_true = raw_y * (1 + raw_x / 100)
     peak_p = 100 * (np.log1p(raw_x / 100) - raw_true / E)
-    keep = (plastic >= .2) & np.r_[True, plastic[1:] > np.maximum.accumulate(plastic[:-1])]
+    keep = (plastic >= MIN_FIT_PLASTIC_STRAIN_PCT) & np.r_[True, plastic[1:] > np.maximum.accumulate(plastic[:-1])]
     if np.count_nonzero(keep) < 7:
         return None
     p, true = plastic[keep], true[keep]

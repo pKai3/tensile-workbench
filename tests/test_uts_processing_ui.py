@@ -84,13 +84,21 @@ class UtsProcessingControlsTests(unittest.TestCase):
             app.tables.show_group_uts()
             view = app.tables.uts_review
             saved = deepcopy(app.store.data)
+            view.uts_controls['domain'].value = 'engineering'
+            view.uts_preview.click()
             self.assertEqual(view.uts_extent.value, 'zoom')
             zoom_raw = view.entries[0]['figure'].data[0]
             zoom_cross = next(t for t in view.entries[0]['figure'].data if t.name == 'Calc UTS crossing')
+            zoom_rate = next(t for t in view.entries[0]['figure'].data if t.name == 'Fitted derivative')
             view.uts_extent.value = 'full'
             full = view.entries[0]['figure']
             raw = full.data[0]
             cross = next(t for t in full.data if t.name == 'Calc UTS crossing')
+            full_rate = next(t for t in full.data if t.name == 'Fitted derivative')
+            full_fit = next(t for t in full.data if t.name == 'Fitted true stress')
+            np.testing.assert_allclose(full_rate.x, zoom_rate.x)
+            np.testing.assert_allclose(full_rate.y, zoom_rate.y)
+            self.assertGreater(max(full_fit.x), max(full_rate.x))
             self.assertEqual(raw.mode, 'lines')
             self.assertFalse(raw.connectgaps)
             self.assertEqual(raw.x[0], 0)

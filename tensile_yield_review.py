@@ -101,7 +101,8 @@ class GroupYieldReview:
                                                                        'Show the whole recorded curve in true coordinates'])
             self.uts_extent.observe(self._extent_changed, names='value')
             self.uts_full_note = w.HTML('<small>After necking, the converted trace is nominal true stress, '
-                                        'not the local stress in the neck. The fit and derivative only span their supported interval.</small>',
+                                        'not the local stress in the neck. The fit excludes the elastic region; '
+                                        'the derivative is shown around UTS.</small>',
                                         layout=w.Layout(display='none'))
             extent_controls = [control_row(w, [self.uts_extent]), self.uts_full_note]
             uts_colors = {**colors, 'instron': INSTRON_UTS_COLOR}
@@ -173,8 +174,9 @@ class GroupYieldReview:
                    'Groups inherit the analysis defaults unless you save an override.'),
             control_row(w, [self.uts_scope, c['domain'], help_widget(w, 'UTS fit methods',
                 'True plastic strain uses the original work-hardening derivative to reconstruct stress. '
-                'Engineering strain smooths the measured engineering stress directly. '
-                'Both locate the Considère crossing. Window widths are in strain percentage points. '
+                'Engineering strain smooths the measured engineering stress directly, starting at 0.20% true plastic strain. '
+                'Both use the modulus to identify the plastic region and locate the Considère crossing. '
+                'Window widths are in strain percentage points. '
                 'For standalone work hardening and landmark derivatives the strain basis remains true plastic strain.')]),
             control_row(w, [c['smooth'], c['window_pct'], c['poly_order'], c['modulus_gpa']]),
             control_row(w, [c['despike'], c['despike_window'], c['despike_sigma'], c['median'], c['median_window']]),
@@ -183,7 +185,6 @@ class GroupYieldReview:
     def _sync_uts_controls(self, _=None):
         c = self.uts_controls
         c['window_pct'].disabled = c['poly_order'].disabled = not c['smooth'].value
-        c['modulus_gpa'].disabled = c['domain'].value != 'plastic'
         c['despike_window'].disabled = c['despike_sigma'].disabled = not c['despike'].value
         c['median_window'].disabled = not c['median'].value
         if not self._uts_sync and self._saved_settings is not None:
