@@ -58,7 +58,7 @@ class RepresentativeHardeningTests(unittest.TestCase):
                 record = selected[group]['record']
                 np.testing.assert_array_equal(lines[group].get_xdata(), record['strain_pct'])
                 np.testing.assert_array_equal(lines[group].get_ydata(), record['stress_mpa'])
-                wx, theta, _ = e.compute_work_hardening_curve(*e.loading_curve(record)[:2],
+                wx, theta, _ = e.compute_work_hardening_curve(*e.uniform_curve(record), use_supplied_endpoint=True,
                     youngs_modulus_mpa=98000 if group == 'Alloy A' else state['modulus_gpa']*1000,
                     min_plastic_strain_percent=state['min_plastic_strain'], num_points=state['wh_points'],
                     derivative_support=prepeak_specimen_curve(e, record).get('derivative_support'),
@@ -69,10 +69,10 @@ class RepresentativeHardeningTests(unittest.TestCase):
                     figure = view['figure']
                     data = figure._considere_data[group]
                     self.assertEqual(data['specimen_id'], record['specimen_id'])
-                    sx, sy, _ = e.loading_curve(record)
-                    peak = int(np.argmax(sy))
-                    self.assertAlmostEqual(data['strain'][-1], np.log1p(sx[peak]/100)*100)
-                    self.assertAlmostEqual(data['uts_stress'], sy[peak]*(1+sx[peak]/100))
+                    props = e.specimen_properties(record)
+                    ue = props['Uniform elongation (%)'] / 100
+                    self.assertAlmostEqual(data['strain'][-1], np.log1p(ue)*100)
+                    self.assertAlmostEqual(data['uts_stress'], props['UTS (MPa)']*(1+ue))
                     self.assertEqual(data['modulus_gpa'], 98 if group == 'Alloy A' else state['modulus_gpa'])
             self.assertEqual(sum(bool(t.showlegend) for t in figure_to_plotly(cs[-1]['figure']).data), 2)
 

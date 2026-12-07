@@ -52,7 +52,7 @@ class FitSensitivityTests(unittest.TestCase):
         self.assertEqual(p['Automatic fit warning'], '')  # fatal-fit failures are separate
         for field in ('Fitted E (GPa)', 'Yield (MPa)', 'Yield strain (%)', 'Elastic fit R2',
                       'UTS (MPa)', 'Failure elongation (%)', 'Toughness (MJ/m^3)'):
-            self.assertEqual(p[field], baseline['properties'][field])
+            np.testing.assert_equal(p[field], baseline['properties'][field])
         np.testing.assert_array_equal(actual['elastic_mask'], baseline['elastic_mask'])
         for key in ('strain_pct', 'stress_mpa'):
             np.testing.assert_array_equal(record[key], before[key])

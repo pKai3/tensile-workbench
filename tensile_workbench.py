@@ -862,7 +862,7 @@ class PreviewSession:
                             print(f"[REP] {group}: no eligible representative specimen")
                     if not representatives:
                         raise ValueError('No eligible specimens for Representative tensile curves or the representative work-hardening plots.')
-                curves = {g: [e.loading_curve(r)[:2] if family.startswith('work_hardening')
+                curves = {g: [e.uniform_curve(r) if family.startswith('work_hardening')
                               else (r["strain_pct"], r["stress_mpa"]) for r in rows]
                           for g, rows in shape_records.items()}
                 if family in (*PROPERTY_FAMILIES, GROUP_FAMILY, SPECIMEN_FAMILY):
@@ -954,16 +954,16 @@ class PreviewSession:
                     fig = e.render_representative_tensile_plot(shape_records,
                         representative_overrides=spec.get("representative_overrides", {}), **common)
                 elif family == "work_hardening":
-                    fig = e.render_work_hardening_plot(curves, **common, **wh)
+                    fig = e.render_work_hardening_plot(curves, use_supplied_endpoint=True, **common, **wh)
                 elif family == "work_hardening_representative":
-                    loading = {g: [e.loading_curve(item['record'])[:2]] for g, item in representatives.items()}
+                    loading = {g: [e.uniform_curve(item['record'])] for g, item in representatives.items()}
                     support = {g: (prepeak_specimen_curve(e, item['record']) or {}).get('derivative_support')
                                for g, item in representatives.items()}
                     fig = e.render_work_hardening_plot(loading, **{**common, 'show_individual': False}, **wh,
                         representative_labels={g: item['label'] for g, item in representatives.items()},
-                        representative_support=support)
+                        representative_support=support, use_supplied_endpoint=True)
                 elif family == "work_hardening_landmark":
-                    fig = e.render_landmark_work_hardening_plot(models, curves, **common, **wh)
+                    fig = e.render_landmark_work_hardening_plot(models, curves, use_supplied_endpoint=True, **common, **wh)
                 elif family in CONSIDERE_FAMILIES:
                     region = state['considere_region']
                     specimen_group = None

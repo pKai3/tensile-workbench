@@ -45,8 +45,8 @@ class CalculationTests(unittest.TestCase):
         from test_audit_elastic import noisy_loading_record
         data = payload(noisy_loading_record(seating=True, noise=.001))
         p = data['calculation']['properties']
-        lower = 100 * p['Fit lower stress (MPa)'] / p['UTS (MPa)']
-        upper = 100 * p['Fit upper stress (MPa)'] / p['UTS (MPa)']
+        lower = 100 * p['Fit lower stress (MPa)'] / p['Recorded peak stress (MPa)']
+        upper = 100 * p['Fit upper stress (MPa)'] / p['Recorded peak stress (MPa)']
         html = inspection_summary(data)
         self.assertIn(f'Automatic fit range: {lower:.2f}–{upper:.2f}%', html)
         self.assertIn('Search starts at 20.00–50.00%', html)
@@ -65,8 +65,10 @@ class CalculationTests(unittest.TestCase):
         expected_stress = 399 + 20 * expected_strain
         self.assertAlmostEqual(p['Yield strain (%)'], expected_strain)
         self.assertAlmostEqual(p['Yield (MPa)'], expected_stress)
-        self.assertEqual(p['UTS (MPa)'], 559.)
-        self.assertEqual(p['Uniform elongation (%)'], 8.)
+        self.assertEqual(p['Recorded peak stress (MPa)'], 559.)
+        self.assertEqual(p['Recorded peak strain (%)'], 8.)
+        self.assertTrue(np.isnan(p['UTS (MPa)']))  # Only one post-peak reading before fracture.
+        self.assertTrue(np.isnan(p['Uniform elongation (%)']))
         self.assertEqual(p['Failure elongation (%)'], 9.)  # last measurement before the sudden drop
         mask = calculation['elastic_mask']
         # Starting fractions are a search seed, not fixed final fit bounds.
@@ -110,7 +112,8 @@ class CalculationTests(unittest.TestCase):
         p = data['calculation']['properties']
         self.assertEqual(p['Yield status'], 'unresolved')
         self.assertTrue(np.isfinite(p['Fitted E (GPa)']))
-        self.assertTrue(np.isfinite(p['UTS (MPa)']))
+        self.assertTrue(np.isnan(p['UTS (MPa)']))
+        self.assertTrue(np.isfinite(p['Recorded peak stress (MPa)']))
         names = {trace.name for trace in inspection_figure(data).data}
         self.assertNotIn('Calc YS', names)
         self.assertIn('Elastic fit', names)

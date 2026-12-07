@@ -62,7 +62,7 @@ def check_project_files(root):
                            'in the desktop launcher to restore the previous version before starting.')
     required = ('tensile_workbench.ipynb', 'tensile_workbench.py', 'tensile_core.py',
                 'tensile_display.py', 'tensile_plot_theme.py',
-                'tensile_plot_view.py', 'tensile_plot_picker.py', 'tensile_group_picker.py', 'tensile_moves.py', 'tensile_move_review.py', 'tensile_overrides.py', 'tensile_override_view.py', 'tensile_plotly.py', 'tensile_group_plot.py', 'tensile_group_review.py', 'tensile_comparison.py', 'tensile_colors.py', 'tensile_properties.py',
+                'tensile_plot_view.py', 'tensile_plot_picker.py', 'tensile_group_picker.py', 'tensile_moves.py', 'tensile_move_review.py', 'tensile_overrides.py', 'tensile_override_view.py', 'tensile_plotly.py', 'tensile_group_plot.py', 'tensile_group_review.py', 'tensile_comparison.py', 'tensile_colors.py', 'tensile_properties.py', 'tensile_uts.py',
                 'tensile_instron.py', 'tensile_instron_pdf.py', 'tensile_columns.py', 'tensile_tables.py', 'tensile_gauge.py', 'tensile_fracture.py', 'tensile_exports.py', 'tensile_selection.py', 'tensile_specimens.py', 'tensile_inspector.py', 'tensile_fit.py', 'tensile_startup.py',
                 'workbench_project.py', 'workbench_backups.py', 'tensile_backup_ui.py', 'migrate_tensile_project.py', 'launch_workbench.py',
                 'workbench_environment.py', 'workbench_app.py', 'workbench_server.py',
@@ -212,7 +212,7 @@ CHECK = PREFLIGHT_CHECK + r'''
 import importlib
 for module in ('numpy', 'pandas', 'matplotlib', 'openpyxl', 'ipywidgets',
                'jupyterlab', 'voila', 'ipykernel', 'plotly', 'anywidget', 'pdfplumber',
-               'tensile_core', 'tensile_properties', 'tensile_instron', 'tensile_tables',
+               'tensile_core', 'tensile_properties', 'tensile_uts', 'tensile_instron', 'tensile_tables',
                'tensile_plotly', 'tensile_plot_view', 'tensile_workbench', 'tensile_startup',
                'workbench_server'):
     importlib.import_module(module)

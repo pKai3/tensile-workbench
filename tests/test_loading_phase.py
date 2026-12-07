@@ -63,7 +63,7 @@ class LoadingPhaseTests(unittest.TestCase):
                     for i in (0, 1):
                         np.testing.assert_allclose(shape[i], baseline_shape[i])
                     self.assertGreater(shape[0][-1], shape[0][-2])
-                    self.assertLess(shape[0][-1] - shape[0][-2], .05)
+                    self.assertEqual(shape[0][-2], calc['properties']['Uniform elongation (%)'])
                     np.testing.assert_array_equal(record['strain_pct'], before_x)
                     np.testing.assert_array_equal(record['stress_mpa'], before_y)
 

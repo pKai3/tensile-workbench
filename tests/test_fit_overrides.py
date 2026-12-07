@@ -46,7 +46,7 @@ class FitCalculationTests(unittest.TestCase):
             self.assertAlmostEqual(p['Yield (MPa)'], 399 + expected_x * 20)
             self.assertEqual(p['Automatic Yield (MPa)'], automatic['Yield (MPa)'])
             for field in ('UTS (MPa)', 'Uniform elongation (%)', 'Failure elongation (%)', 'Toughness (MJ/m^3)'):
-                self.assertEqual(p[field], automatic[field])
+                np.testing.assert_equal(p[field], automatic[field])
             mask = calc['elastic_mask']
             x, y = calc['strain_pct'][mask], calc['stress_mpa'][mask]
             expected_r2 = 1 - sum((y - (p['Fitted E (GPa)'] * 10 * x + 7)) ** 2) / sum((y-y.mean()) ** 2)

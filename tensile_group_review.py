@@ -7,7 +7,7 @@ import re
 import numpy as np
 from tensile_selection import specimen_id, DATA_MODES, property_allowed
 from tensile_specimens import SpecimenTable
-from tensile_properties import specimen_properties
+from tensile_properties import specimen_properties, specimen_uts
 from tensile_fracture import fracture_endpoint, endpoint_available, prepared_points
 from tensile_activity import busy
 from tensile_display import preview_indices
@@ -33,15 +33,14 @@ MARKERS = {'YS': ('circle', 'ys'), 'UTS': ('triangle-up', 'uts'), 'EL': ('x', 'e
 def review_marker_points(record, axis='strain'):
     """Measured diagnostic landmarks, not reconstructed or policy-masked values.
 
-    UTS and EL use their actual acquisition rows. Yield is interpolated at the
-    calculated crossing; on the time axis, interpolate those same strain brackets.
+    EL uses its acquisition row. Yield and UTS use the calculated crossings;
+    on the time axis, interpolate the supporting acquisition strain brackets.
     Missing coordinates remain absent, never moved to another measurement.
     """
     p = record.get('_review_properties')
     if p is None:
         p = specimen_properties(record, apply_policy=False)
     acquisition = record.get('_acquisition', {})
-    stress = np.asarray(acquisition.get('stress', record['stress_mpa']), dtype=float)
     coords = np.asarray(acquisition.get(axis, record['strain_pct'] if axis == 'strain' else []), dtype=float)
     points = {}
 
@@ -62,11 +61,15 @@ def review_marker_points(record, axis='strain'):
             if np.isfinite(t0) and np.isfinite(t1) and t1 >= t0:
                 fraction = (yield_x - x[right - 1]) / (x[right] - x[right - 1])
                 add('YS', t0 + fraction * (t1 - t0), yield_y)
-    valid_stress = np.flatnonzero(np.isfinite(stress) & (stress >= 0))
-    if len(valid_stress):
-        peak = int(valid_stress[np.argmax(stress[valid_stress])])
-        if peak < len(coords):
-            add('UTS', coords[peak], stress[peak])
+    uts = specimen_uts(record)
+    if axis == 'strain':
+        add('UTS', uts['strain_pct'], uts['stress_mpa'])
+    elif uts['bracket']:
+        left, right = uts['bracket']
+        source_x = np.asarray(acquisition.get('strain', []), float)
+        if right < len(coords) and right < len(source_x) and np.isfinite(coords[[left, right]]).all():
+            when = np.interp(uts['strain_pct'], source_x[[left, right]], coords[[left, right]])
+            add('UTS', when, uts['stress_mpa'])
     end = fracture_endpoint(record)
     if endpoint_available(end):
         if axis == 'strain':

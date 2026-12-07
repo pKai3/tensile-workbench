@@ -188,7 +188,7 @@ The **Data use** dropdown is available in Specimens and Group curve review:
 Retaining YS requires reliable strain through the **0.2% offset intersection**, not just through the elastic fit. All partial AVE-failure modes exclude failure EL, reconstructed EL, full-test toughness and full tensile shape. They also exclude the corresponding imported Instron properties from statistics. Original values remain visible (crossed out) and auditable in exports.
 
 Elastic fits, yield crossings and work-hardening calculations use measurements
-recorded up to the first maximum engineering stress. This loading phase is
+recorded up to the first measured maximum engineering stress. This elastic-fit loading phase is
 selected before sorting by strain, so later unloading or recoil cannot enter
 the fit when strain reverses. The full recorded curve remains visible in the
 inspector and group curve review. Landmark averages use the loading phase up to

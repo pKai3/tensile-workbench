@@ -234,14 +234,14 @@ def inspection_figure(payload, mode='yield', edit=None, show_gauge=False):
     modulus = p['Fitted E (GPa)'] * 1000
     if np.isfinite(modulus) and modulus > 0:
         # Define the lines over the visible stress range, not to full fracture strain.
-        stresses = np.array([0., max(1., p['UTS (MPa)']) * 1.10])
+        stresses = np.array([0., max(1., p['Recorded peak stress (MPa)']) * 1.10])
         strains = (stresses - p['Elastic intercept (MPa)']) / modulus * 100
         line('Elastic fit', strains, stresses, '#16a085', layer='elastic_fit', dash='dash', width=1.8)
         line('0.2% offset', strains + .2, stresses, '#d97706', layer='offset', dash='dash', width=1.8)
     automatic = calculation.get('automatic_calculation')
     if automatic and np.isfinite(automatic['properties']['Fitted E (GPa)']):
         ap = automatic['properties']
-        stresses = np.array([0., max(1., p['UTS (MPa)'])])
+        stresses = np.array([0., max(1., p['Recorded peak stress (MPa)'])])
         strains = (stresses - ap['Elastic intercept (MPa)']) / (ap['Fitted E (GPa)'] * 1000) * 100
         line('Automatic fit', strains, stresses, '#94a3b8', layer='automatic_fit', dash='dot', width=1.3)
     if p['Yield status'] == 'resolved':
@@ -249,16 +249,13 @@ def inspection_figure(payload, mode='yield', edit=None, show_gauge=False):
     raw_peak = acquisition.get('peak')
     raw_peak_valid = (raw_peak is not None and np.isfinite(acquisition['strain'][raw_peak])
                       and np.isfinite(acquisition['stress'][raw_peak]))
-    same_peak = False
-    if calculation['uts_index'] is not None:
-        peak = calculation['uts_index']
-        same_peak = bool(raw_peak_valid and
-            np.isclose(x[peak], acquisition['strain'][raw_peak], rtol=1e-9, atol=1e-9) and
-            np.isclose(y[peak], acquisition['stress'][raw_peak], rtol=1e-9, atol=1e-9))
-        peak_name = 'UTS / max force' if same_peak and acquisition.get('force_channel') else 'UTS / uniform EL'
-        points(peak_name, [x[peak]], [y[peak]], '#2563eb', 'circle', 11, layer='uts')
+    uts = calculation['uts']
+    if np.isfinite(uts['strain_pct']):
+        points('Calc UTS / uniform EL', [uts['strain_pct']], [uts['stress_mpa']],
+               '#2563eb', 'circle', 11, layer='uts')
+    if len(full_x):
         points('Max retained strain', [full_x[-1]], [full_y[-1]], '#94a3b8', 'circle-open', 8, layer='csv_end')
-    if raw_peak_valid and not same_peak:
+    if raw_peak_valid:
         name = 'Max force (original CSV)' if acquisition.get('force_channel') else 'Max stress (original CSV)'
         points(name, [acquisition['strain'][raw_peak]], [acquisition['stress'][raw_peak]],
                '#dc2626', 'triangle-up-open', 13, layer='peak_raw')
@@ -602,7 +599,7 @@ def inspection_summary(payload):
         for label, value in reference['check_values'].items():
             result.append('<tr><td>' + escape(label) + '</td><td>' + number(value) + '</td></tr>')
         result.append('</table><p>Name verification uses dataset/export row or an exact label, not numerical similarity. '
-                      'UTS uses maximum engineering stress from the original CSV. EL is not checked for matching '
+                      'Identity verification uses the raw maximum engineering stress, not Calc UTS. EL is not checked for matching '
                       'because Instron break EL and CSV endpoints have different definitions. '
                       'UTS tolerance is half the last printed unit from each CSV plus a floating-point allowance. '
                       'No smoothing, yield fit or gauge reconstruction is used.</p></details>')
@@ -648,21 +645,21 @@ def inspection_summary(payload):
     low, high = calculation['fit_fractions']
     automatic_fit = p.get('Fit method', 'Automatic') == 'Automatic'
     if automatic_fit:
-        uts = p['UTS (MPa)']
+        uts = p['Recorded peak stress (MPa)']
         selected_low = 100 * p['Fit lower stress (MPa)'] / uts if uts > 0 else np.nan
         selected_high = 100 * p['Fit upper stress (MPa)'] / uts if uts > 0 else np.nan
-        description = f'Automatic fit range: {number(selected_low)}–{number(selected_high)}% of this specimen’s UTS'
+        description = f'Automatic fit range: {number(selected_low)}–{number(selected_high)}% of this specimen’s recorded peak stress'
     else:
         description = f'{p["Fit method"]}: {number(p["Fit lower strain (%)"], 5)}–{number(p["Fit upper strain (%)"], 5)}% strain'
-    result.append(f'<p>{description}, before the first UTS point '
+    result.append(f'<p>{description}, before the recorded peak '
                   f'({number(p["Fit lower stress (MPa)"])}–{number(p["Fit upper stress (MPa)"])} MPa); '
                   f'<b>{int(calculation["elastic_mask"].sum())} selected points</b>. '
                   f'R² = {number(p["Elastic fit R2"], 5)}; intercept = {number(p["Elastic intercept (MPa)"])} MPa. '
                   'This fitted E is independent of the WH modulus.</p>')
     if automatic_fit:
         result.append(f'<p>Search starts at {100 * low:.2f}–{100 * high:.2f}% UTS and checks higher, lower '
-                      'and shorter loading windows, plus wider regions up to 80% UTS. '
-                      'Points below 10% UTS are excluded from automatic fitting to avoid initial seating; '
+                      'and shorter loading windows, plus wider regions up to 80% of recorded peak stress. '
+                      'Points below 10% of recorded peak stress are excluded from automatic fitting to avoid initial seating; '
                       'the measured curve and manual fit choices are unchanged. '
                       'A short, steeper patch is set aside when a wider supported line also explains its readings. '
                       'Partially overlapping windows are compared on their common readings when they share '
@@ -698,7 +695,10 @@ def inspection_summary(payload):
         xs = calculation['strain_pct'][list(bracket)]
         result.append(f'<p>0.2% YS is interpolated between {xs[0]:.5f}% and {xs[1]:.5f}% strain, '
                       'at the first eligible crossing after the elastic-fit region and before UTS.</p>')
-    result.append('<p>Uniform elongation uses the first maximum engineering stress. Tensile plots, fracture EL and '
+    result.append('<p><b>Calc UTS:</b> ' + escape(p['Calc UTS status']) +
+                  '. Uniform elongation uses the engineering strain at the Considère crossing of a local quadratic fit. '
+                  'Recorded peak stress: ' + number(p['Recorded peak stress (MPa)']) +
+                  ' MPa. Tensile plots, fracture EL and '
                   'toughness use the selected CSV endpoint, or its reconstruction when enabled. Missing detection '
                   'is not replaced unconditionally by a final reading or an Instron result. Supported estimates '
                   'remain review-flagged; pre-peak calculations remain available.</p></details>')

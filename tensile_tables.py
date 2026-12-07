@@ -174,8 +174,9 @@ def specimen_export_frame(samples, comparisons, *, eligible=True):
     result = pd.concat([identity, specimen_display_frame(samples, comparisons)], axis=1)
     if eligible and not samples.empty:
         for label, unit, field, _ in METRICS:
-            allowed = samples['Included'] & samples['Data use mode'].map(lambda mode: property_allowed(mode, field))
-            for _, short in property_table_sources(label):
+            for source, short in property_table_sources(label):
+                allowed = samples['Included'] & samples['Data use mode'].map(
+                    lambda mode: property_allowed(mode, field, calculated=source != 'Instron'))
                 column = property_column(label, unit, short)
                 result[column] = result[column].where(allowed)
     result['Specimen ID'] = samples.get('Specimen ID', pd.Series(index=samples.index, dtype=object))
@@ -204,10 +205,10 @@ def specimen_table_data(samples, comparisons):
         mode = row.get('Data use mode', 'all')
         excluded_values, offset = [], 1
         for label, _, field, _ in METRICS:
-            count = len(property_table_sources(label))
-            if not property_allowed(mode, field):
-                excluded_values.extend(range(offset, offset + count))
-            offset += count
+            for source, _ in property_table_sources(label):
+                if not property_allowed(mode, field, calculated=source != 'Instron'):
+                    excluded_values.append(offset)
+                offset += 1
         values = [('' if name == property_column('Failure elongation', '%', 'Reconstruct') and pd.isna(value) else
                    text_value(value, fit_display_places(name)))
                   for name, value in display.iloc[position].items()]
@@ -268,6 +269,8 @@ def review_fields(checks, record, properties, reference, project):
 def specimen_check_failures(properties, reference, gauge=None, mode='all'):
     """One failure-only message column; retain numeric audit fields separately."""
     failures = list(reference.get('check_failures', []))
+    if property_allowed(mode, 'uts', calculated=True) and properties.get('Calc UTS status') not in (None, 'Resolved'):
+        failures.append('Calc UTS unavailable: ' + properties['Calc UTS status'])
     if property_allowed(mode, 'uniform') and properties.get('Uniform elongation warning'):
         failures.append(properties['Uniform elongation warning'])
     if property_allowed(mode, 'ys') and properties.get('Fit review required'):
@@ -324,8 +327,9 @@ def property_tables(records, spec, engine, instron, project=None):
             identity = {'Included': included, 'Group': group, 'Sample': row['sample'],
                         'Data use mode': mode, 'Data use': DATA_MODES[mode],
                         'Global data use mode': selection['global_mode'],
-                        'Excluded properties': ', '.join(label for label, _, field, _ in METRICS
-                                                        if not property_allowed(mode, field)),
+                        'Excluded properties': ', '.join(
+                            label if not property_allowed(mode, field) else label + ' (Calc)'
+                            for label, _, field, _ in METRICS if not property_allowed(mode, field, calculated=True)),
                         'Specimen ID': specimen_id(row),
                         'Exclusion Reason': selection['reason'], 'Inclusion Scope': selection['scope'],
                         'Global Included': selection['global_included'], 'Global Exclusion Reason': selection['global_reason']}
@@ -366,6 +370,8 @@ def property_tables(records, spec, engine, instron, project=None):
                                 'Strain reversal count': row.get('_measured_record', row).get('_acquisition', {}).get('strain_reversal_count', 0),
                                 'Acquisition notes': '\n'.join(row.get('_measured_record', row).get('_acquisition', {}).get('import_notes', [])),
                                 'Uniform elongation peak span (%)': p.get('Uniform elongation peak span (%)', np.nan),
+                                **{k: p.get(k) for k in ('Calc UTS method', 'Calc UTS status',
+                                    'Recorded peak stress (MPa)', 'Recorded peak strain (%)')},
                                 'UTS-compatible rows (review only)': reference.get('identity_review_note', ''),
                                 **fit_fields, 'Source File': row['source_file'], 'Source SHA256': row.get('source_sha256', ''),
                                 'R2 warning threshold': p['R2 warning threshold'], 'Fit Point Count': p['Fit point count'],
@@ -400,7 +406,7 @@ def property_tables(records, spec, engine, instron, project=None):
                         not any(source == 'Instron' for source, _ in property_table_sources(label))):
                     continue
                 calculated, reported = measured[field], reference['values'].get(ref_key, np.nan)
-                eligible = included and property_allowed(mode, field)
+                eligible = included and property_allowed(mode, field, calculated=True)
                 paired = bool(eligible and np.isfinite(calculated) and np.isfinite(reported))
                 difference = calculated - reported if paired else np.nan
                 comparison.append({**identity, 'Checks': checks, 'Property': label, 'Unit': unit, 'Calculated': calculated, 'Instron': reported,
@@ -914,8 +920,8 @@ class PropertyTablesView:
                                'Excluded values stay visible: crossed out here and shaded amber in the Specimens export. '
                                'Use Summary for eligible averages; Excel averages do not skip shaded cells. '
                                'Duplicate candidates are withheld until only one copy remains included. '
-                               'After UTS: keep YS, UTS, E and uniform EL / pre-peak WH. After yield: keep YS, UTS and E only. '
-                               'Unreliable throughout: keep UTS only, assuming the stress record is sound. '
+                               'After UTS: keep YS, UTS, E and uniform EL / pre-peak WH. After yield: keep YS and E, plus Instron UTS when available. '
+                               'Unreliable throughout: keep Instron UTS only. The recorded CSV stress peak is still available in the audit. '
                                '“After yield” requires trustworthy strain through the 0.2% offset intersection. '
                                'Partial AVE failures do not contribute full tensile shapes or strength–EL pairs. '
                                '<b>Exclude from shape</b> keeps all valid properties and strength–EL pairs, but omits '

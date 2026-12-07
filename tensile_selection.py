@@ -38,14 +38,14 @@ def record_mode(record):
     return record.get('_data_mode', 'all')
 
 
-def property_allowed(mode, field):
+def property_allowed(mode, field, *, calculated=False):
     validate_data_mode(mode)
     if mode == 'exclude':
         return False
     if mode == 'exclude_shape':
         return True  # Properties stay valid; only curve contributions are excluded.
     if field in ('UTS (MPa)', 'uts', 'UTS'):
-        return True
+        return not calculated or mode in ('all', 'after_uts')
     if field in ('Yield (MPa)', 'Yield strain (%)', 'Fitted E (GPa)', 'ys', 'e',
                  '0.2% yield strength', 'Fitted elastic modulus'):
         return mode != 'no_strain'
@@ -66,6 +66,9 @@ def data_mode_effects():
     for mode in DATA_MODES:
         kept = [label for field, label in properties if property_allowed(mode, field)]
         omitted = [label for field, label in properties if not property_allowed(mode, field)]
+        if mode in ('after_yield', 'no_strain'):
+            kept[kept.index('UTS')] = 'Instron UTS'
+            omitted.append('Calc UTS')
         shape = ('Tensile + work hardening' if curve_allowed({'_data_mode': mode}) else
                  'Pre-UTS work hardening only' if curve_allowed({'_data_mode': mode}, prepeak=True) else 'None')
         keeps = 'All valid properties' if not omitted else ', '.join(kept) or 'None'
@@ -84,7 +87,7 @@ def analysis_properties(record, properties):
                   'Failure elongation (%)', 'Toughness (MJ/m^3)', 'Fitted E (GPa)',
                   'Measured failure elongation (%)', 'Measured toughness (MJ/m^3)',
                   'Estimated failure elongation (%)', 'Estimated toughness (MJ/m^3)'):
-        if field in result and not property_allowed(record_mode(record), field):
+        if field in result and not property_allowed(record_mode(record), field, calculated=True):
             result[field] = float('nan')
     return result
 

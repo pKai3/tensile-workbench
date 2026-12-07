@@ -2,8 +2,9 @@
 import numpy as np
 import json
 from tensile_selection import analysis_properties
+from tensile_uts import fit_uts, UTS_METHOD
 from tensile_fit import validate_override, validate_threshold
-from tensile_fracture import FRACTURE_METHOD, prepared_points, loading_curve, fracture_endpoint, fracture_curve, fracture_audit, endpoint_available
+from tensile_fracture import FRACTURE_METHOD, prepared_points, loading_curve, automatic_fracture_endpoint, fracture_endpoint, fracture_curve, fracture_audit, endpoint_available
 
 DEFAULT_FIT_FRACTIONS = (.20, .50)
 USE_RECORD = object()
@@ -75,8 +76,8 @@ def specimen_properties(record, fit_fractions=DEFAULT_FIT_FRACTIONS, r2_warning=
 def _specimen_properties(record, fit_fractions=DEFAULT_FIT_FRACTIONS, r2_warning=.98):
     """Cache by specimen and elastic-fit settings; WH modulus is not used.
 
-    A failed yield fit does not discard measured UTS/elongation/toughness.
-    No post-UTS segment or landmark-aligned curve is needed for yield.
+    A failed yield fit does not discard Calc UTS/elongation/toughness.
+    The elastic fit still uses only the original loading phase.
     """
     if '_measured_record' in record:
         p = _specimen_properties(record['_measured_record'], fit_fractions, r2_warning)
@@ -94,7 +95,7 @@ def _specimen_properties(record, fit_fractions=DEFAULT_FIT_FRACTIONS, r2_warning
     r2_warning = validate_threshold(record.get('_fit_r2_threshold', r2_warning))
     key = (low, high, r2_warning, json.dumps(record.get('_fit_override'), sort_keys=True),
            json.dumps(record.get('_failure_override'), sort_keys=True),
-           record.get('source_sha256'), FRACTURE_METHOD, ELASTIC_METHOD, ELASTIC_REVIEW_METHOD)
+           record.get('source_sha256'), FRACTURE_METHOD, ELASTIC_METHOD, ELASTIC_REVIEW_METHOD, UTS_METHOD)
     cache = record.setdefault('_property_cache', {})
     if key in cache:
         return dict(cache[key])
@@ -297,6 +298,37 @@ def automatic_elastic_mask(x, y, peak, uts, low, high, *, details=None, review_c
         'Review the fit range before using YS or elastic modulus.')
 
 
+def uts_measurements(record):
+    measured = record.get('_measured_record', record)
+    acquisition = measured.get('_acquisition', {})
+    return (np.asarray(acquisition.get('strain', measured.get('raw_strain_pct', measured['strain_pct'])), float),
+            np.asarray(acquisition.get('stress', measured.get('raw_stress_mpa', measured['stress_mpa'])), float))
+
+
+def specimen_uts(record):
+    # A manual fracture-elongation override must not change Calc UTS.
+    endpoint = automatic_fracture_endpoint(record.get('_measured_record', record))
+    last = endpoint.get('row_before', np.nan)
+    return fit_uts(*uts_measurements(record),
+                   last_row=int(last) - 1 if np.isfinite(last) else endpoint.get('supplied_index'))
+
+
+def uniform_curve(record):
+    """Measured loading prefix through the calculated UTS landmark."""
+    x, y, _ = loading_curve(record)
+    uts = specimen_uts(record)
+    end, height = uts['strain_pct'], uts['stress_mpa']
+    if not np.isfinite(end):
+        return x[:0], y[:0]
+    raw_x, raw_y = uts_measurements(record)
+    raw_peak = uts['raw_row']
+    extra = slice(raw_peak + 1, uts['bracket'][1])
+    xx, yy = np.r_[x, raw_x[extra]], np.r_[y, raw_y[extra]]
+    keep = np.isfinite(xx) & np.isfinite(yy) & (xx < end)
+    xx, yy, _ = prepared_points({'strain_pct': xx[keep], 'stress_mpa': yy[keep]})
+    return np.r_[xx, end], np.r_[yy, height]
+
+
 def specimen_calculation(record, fit_fractions=DEFAULT_FIT_FRACTIONS, r2_warning=.98, *, override=USE_RECORD):
     """Return the same properties plus the exact points/indices used to fit them.
 
@@ -346,34 +378,29 @@ def specimen_calculation(record, fit_fractions=DEFAULT_FIT_FRACTIONS, r2_warning
     if len(x):
         peak = int(np.argmax(y))
         calculation['uts_index'] = peak
-        p.update({'UTS (MPa)': float(y[peak]), 'Uniform elongation (%)': float(x[peak]),
-                  'Failure elongation (%)': endpoint['strain_pct']})
+        p['Failure elongation (%)'] = endpoint['strain_pct']
         if endpoint_available(endpoint):
             end_x, end_y, _ = fracture_curve(record)
             p['Toughness (MJ/m^3)'] = float(np.trapezoid(end_y, end_x / 100))
-    # UTS does not require a valid AVE reading at the maximum stress. Do not
-    # lose the true peak merely because strain/stress pairing discarded its row.
-    acquisition = record.get('_acquisition', {})
-    raw_stress = np.asarray(acquisition.get('stress', []), dtype=float)
-    valid_stress = np.flatnonzero(np.isfinite(raw_stress) & (raw_stress >= 0))
-    if len(valid_stress):
-        raw_peak = int(valid_stress[np.argmax(raw_stress[valid_stress])])
-        p['UTS (MPa)'] = float(raw_stress[raw_peak])
-        raw_strain = np.asarray(acquisition.get('strain', []), dtype=float)
-        p['Uniform elongation (%)'] = (float(raw_strain[raw_peak])
-            if raw_peak < len(raw_strain) and np.isfinite(raw_strain[raw_peak]) and raw_strain[raw_peak] >= 0 else np.nan)
-        ties = valid_stress[raw_stress[valid_stress] == raw_stress[raw_peak]]
-        strains = raw_strain[ties] if len(raw_strain) == len(raw_stress) else np.array([])
-        strains = strains[np.isfinite(strains)]
+    uts_result = specimen_uts(record)
+    calculation['uts'] = uts_result
+    p.update({'UTS (MPa)': uts_result['stress_mpa'], 'Uniform elongation (%)': uts_result['strain_pct'],
+              'Calc UTS method': UTS_METHOD, 'Calc UTS status': uts_result['reason'] or 'Resolved',
+              'Recorded peak stress (MPa)': uts_result['raw_stress_mpa'],
+              'Recorded peak strain (%)': uts_result['raw_strain_pct']})
+    raw_strain, raw_stress = uts_measurements(record)
+    raw_peak = uts_result['raw_row']
+    if raw_peak is not None and raw_strain.shape == raw_stress.shape:
+        strains = raw_strain[(raw_stress == raw_stress[raw_peak]) & np.isfinite(raw_strain)]
         p['Uniform elongation peak span (%)'] = float(np.ptp(strains)) if len(strains) else np.nan
         if len(strains) > 1 and np.ptp(strains) > .1:
-            p['Uniform elongation warning'] = (f'Uniform EL: maximum-stress plateau spans {strains.min():.2f}–'
-                f'{strains.max():.2f}%; the first recorded maximum is used. Review the peak region.')
+            p['Uniform elongation warning'] = (f'Uniform EL: recorded maximum-stress plateau spans '
+                f'{strains.min():.2f}–{strains.max():.2f}%; review the calculated crossing.')
     try:
         if len(x) < 20:
             raise ValueError('fewer than 20 valid strain points')
-        uts = p['UTS (MPa)']
-        if uts <= 0 or peak < 3:
+        uts = uts_result['raw_stress_mpa']
+        if not np.isfinite(uts) or uts <= 0 or peak < 3:
             raise ValueError('missing resolved loading segment')
         if active:
             left, right = active['strain_bounds']
@@ -424,7 +451,7 @@ def specimen_calculation(record, fit_fractions=DEFAULT_FIT_FRACTIONS, r2_warning
         p['Notes'] = str(error)
     if not active:
         p.update(_elastic_fit_sensitivity(review_context.get('chosen'), review_context.get('supported', []),
-                                         y[:calculation['uts_index']], p['UTS (MPa)'], p['Yield (MPa)']))
+                                         y[:calculation['uts_index']], uts_result['raw_stress_mpa'], p['Yield (MPa)']))
     if stale:
         p['Notes'] = ('Saved override does not match the current source; automatic fit used. ' + p['Notes']).strip()
     p['Fit review required'] = bool(stale or p['Automatic fit warning'] or p['Yield status'] != 'resolved' or

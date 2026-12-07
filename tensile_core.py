@@ -31,7 +31,8 @@ import pandas as pd
 
 import matplotlib.pyplot as plt
 
-from tensile_properties import specimen_properties
+from tensile_properties import specimen_properties, uniform_curve
+from tensile_uts import fit_uts
 from tensile_order import ordered_groups
 from tensile_fracture import detect_drop_onset, loading_curve, fracture_endpoint, fracture_curve, endpoint_available
 from tensile_selection import curve_allowed, discover_sample_groups, group_display_name
@@ -251,20 +252,10 @@ def compute_uniform_properties(strain_percent, engineering_stress_mpa):
     """
     Return engineering UTS and uniform elongation for one specimen.
 
-    Uniform elongation is the engineering strain at maximum engineering stress.
-    The first maximum is used if the measured curve contains an exact plateau.
+    The same fit defines both the stress and strain at the Considère crossing.
     """
-    s_pct = np.asarray(strain_percent, dtype=float)
-    stress = np.asarray(engineering_stress_mpa, dtype=float)
-    mask = np.isfinite(s_pct) & np.isfinite(stress)
-    s_pct = s_pct[mask]
-    stress = stress[mask]
-
-    if len(s_pct) < 3:
-        return np.nan, np.nan
-
-    i_uts = int(np.nanargmax(stress))
-    return float(stress[i_uts]), float(s_pct[i_uts])
+    landmark = fit_uts(strain_percent, engineering_stress_mpa)
+    return landmark['stress_mpa'], landmark['strain_pct']
 
 def local_polynomial_derivative(x, y, window=31, order=2):
     """
@@ -393,6 +384,7 @@ def compute_work_hardening_curve(
     smooth_window_percent=WH_SMOOTH_WINDOW_PERCENT,
     poly_order=WH_POLY_ORDER,
     derivative_support=None,
+    use_supplied_endpoint=False,
 ):
     """
     Calculate work-hardening rate up to the onset of necking.
@@ -421,8 +413,9 @@ def compute_work_hardening_curve(
     if len(s_pct) < 10:
         return None
 
-    # Maximum engineering stress marks the end of uniform deformation.
-    i_uts = int(np.nanargmax(stress_eng))
+    # App preprocessing supplies a calculated endpoint. Raw callers can
+    # still request a diagnostic through the measured peak.
+    i_uts = len(stress_eng) - 1 if use_supplied_endpoint else int(np.nanargmax(stress_eng))
     if i_uts < 8:
         return None
     s_pct = s_pct[:i_uts + 1]
@@ -1132,7 +1125,7 @@ def render_work_hardening_plot(
     specimen_labels=None,
     group_order=(),
     representative_labels=None,
-    representative_support=None,
+    representative_support=None, use_supplied_endpoint=False,
 ):
     """
     Plot theta = d(true stress)/d(true plastic strain) up to uniform elongation.
@@ -1165,6 +1158,7 @@ def render_work_hardening_plot(
                 min_plastic_strain_percent=min_plastic_strain_percent,
                 num_points=num_points,
                 derivative_support=(representative_support or {}).get(group_name),
+                use_supplied_endpoint=use_supplied_endpoint,
                 **(wh_filter_settings or {}),
             )
             if result is None:
@@ -1389,7 +1383,8 @@ def compute_landmark_work_hardening_curve(landmark, **settings):
     support = landmark.get('derivative_support')
     if support is not None:
         settings = {**settings, 'derivative_support': support}
-    return compute_work_hardening_curve(loading_x, loading_y, **settings)
+    return compute_work_hardening_curve(loading_x, loading_y,
+        use_supplied_endpoint=landmark.get('calc_uts_endpoint', False), **settings)
 
 def render_landmark_work_hardening_plot(
     models, groups_curves, out_path, color_map, show_individual=False,
@@ -1398,6 +1393,7 @@ def render_landmark_work_hardening_plot(
     youngs_modulus_mpa=YOUNGS_MODULUS_MPA, youngs_modulus_overrides=None,
     min_plastic_strain_percent=WH_MIN_PLASTIC_STRAIN_PERCENT, num_points=WH_POINTS,
     wh_filter_settings=None, preview=False, specimen_labels=None, group_order=(),
+    use_supplied_endpoint=False,
 ):
     """Plot the derivative of each landmark mean; optional faint specimen rates."""
     if not np.isfinite(youngs_modulus_mpa) or youngs_modulus_mpa <= 0:
@@ -1438,7 +1434,7 @@ def render_landmark_work_hardening_plot(
         if show_individual:
             labels = (specimen_labels or {}).get(group, [])
             for specimen_index, (strain, stress) in enumerate(groups_curves[group]):
-                individual = compute_work_hardening_curve(strain, stress, **settings)
+                individual = compute_work_hardening_curve(strain, stress, use_supplied_endpoint=use_supplied_endpoint, **settings)
                 if individual is not None:
                     ix, iy, _ = individual
                     iv = np.isfinite(ix) & np.isfinite(iy)
@@ -1523,15 +1519,13 @@ def safe_filename(text):
 def landmark_specimen(record, fit_fractions=LANDMARK_YIELD_FIT_FRACTIONS,
                       points_per_stage=None, prepeak_only=False):
     """Three measured sections, each mapped to progress 0..1 (no extrapolation)."""
-    x, y, _ = loading_curve(record)
+    details = specimen_properties(record, fit_fractions, LANDMARK_YIELD_R2_WARNING)
+    x, y = uniform_curve(record)
+    if not len(x):
+        raise ValueError(details.get('Calc UTS status', 'Calc UTS unavailable'))
     if len(x) < 20:
         raise ValueError("fewer than 20 valid strain points")
-    peak = int(np.argmax(y))
-    raw_uts, peak_x = float(y[peak]), float(x[peak])
-    if raw_uts <= 0 or peak < 3:
-        raise ValueError("missing resolved loading segment")
-    uts = raw_uts
-    details = specimen_properties(record, fit_fractions, LANDMARK_YIELD_R2_WARNING)
+    peak_x, uts = float(x[-1]), float(y[-1])
     if details['Yield status'] != 'resolved':
         raise ValueError(details['Notes'])
     yield_x, ys = details['Yield strain (%)'], details['Yield (MPa)']
@@ -1637,7 +1631,7 @@ def prepare_average_curves(plot_spec, selected_records, *,
                 'pointwise_diagnostic': 'No eligible curve shapes',
                 'landmark_diagnostic': 'No eligible curve shapes; property means remain available', 'curves': []}
             continue
-        curves = ([loading_curve(r)[:2] for r in records] if prepeak_only else
+        curves = ([uniform_curve(r) for r in records] if prepeak_only else
                   [fracture_curve(r)[:2] for r in records])
         ends = [fracture_endpoint(r)['strain_pct'] for r in records]
         target = float(np.mean(ends)) if not prepeak_only else np.nan
@@ -1713,6 +1707,7 @@ def prepare_average_curves(plot_spec, selected_records, *,
             continue
         models[group]['landmark'] = {'x': x, 'y': y, 'knots': knots,
             'mean_yield': summary['Mean Yield (MPa)'], 'mean_uts': summary['Mean UTS (MPa)'],
+            'calc_uts_endpoint': True,
             'n': len(items), 'shape_n': len(items),
             'property_counts': {key: summary['n '+key] for key in fields},
             'shape_specimens': [r.get('specimen_id', r['source_file']) for r in records]}

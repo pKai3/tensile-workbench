@@ -108,7 +108,7 @@ class PartialDataTests(unittest.TestCase):
         model = self.models(prepeak=True)['landmark']
         self.assertEqual(model['shape_n'], 2)
         self.assertEqual(model['property_counts']['Uniform elongation (%)'], 2)
-        self.assertEqual(model['property_counts']['UTS (MPa)'], 3)
+        self.assertEqual(model['property_counts']['UTS (MPa)'], 2)
 
     def test_unaffected_landmarks_preserve_previous_shape(self):
         records = self.session.included_records(self.state['groups'], self.session.graphs[0])['Alloy A']
@@ -136,7 +136,8 @@ class PartialDataTests(unittest.TestCase):
         record['_acquisition']['strain'][:] = np.nan
         record['_data_mode'] = 'no_strain'
         props = self.session.engine.specimen_properties(record)
-        self.assertAlmostEqual(props['UTS (MPa)'], np.nanmax(record['_acquisition']['stress']))
+        self.assertTrue(np.isnan(props['UTS (MPa)']))
+        self.assertAlmostEqual(props['Recorded peak stress (MPa)'], np.nanmax(record['_acquisition']['stress']))
         self.assertTrue(np.isnan(props['Yield (MPa)']))
         self.assertTrue(np.isnan(props['Uniform elongation (%)']))
 
@@ -349,9 +350,9 @@ class PartialDataTests(unittest.TestCase):
         strain_points = review_marker_points(record)
         time_points = review_marker_points(record, 'time')
         self.assertEqual(strain_points['YS'], (p['Yield strain (%)'], p['Yield (MPa)']))
-        peak = int(np.argmax(raw['stress']))
-        self.assertEqual(strain_points['UTS'], (raw['strain'][peak], raw['stress'][peak]))
-        self.assertEqual(time_points['UTS'], (raw['time'][peak], raw['stress'][peak]))
+        self.assertEqual(strain_points['UTS'], (p['Uniform elongation (%)'], p['UTS (MPa)']))
+        self.assertAlmostEqual(time_points['UTS'][0], np.interp(p['Uniform elongation (%)'], raw['strain'], raw['time']))
+        self.assertEqual(time_points['UTS'][1], p['UTS (MPa)'])
         self.assertEqual(strain_points['EL'], (end['strain_pct'], end['stress_mpa']))
         self.assertEqual(time_points['EL'], (raw['time'][int(end['row_before'])-1], end['stress_mpa']))
         self.assertAlmostEqual(time_points['YS'][0], np.interp(p['Yield strain (%)'], raw['strain'], raw['time']))

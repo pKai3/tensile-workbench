@@ -226,7 +226,7 @@ class AuditIntegrityTests(unittest.TestCase):
             choose_representative_curve('Group', records, 'same')
         self.assertIs(choose_representative_curve('Group', records, 'Group/two/same.csv'), records[1])
 
-    def test_equal_peak_strain_span_is_reported_without_smoothing(self):
+    def test_equal_recorded_peak_span_is_preserved_in_the_audit(self):
         from tensile_properties import specimen_calculation
         session, _, _ = self.session()
         record = session._load('Alloy A')[0]
@@ -234,7 +234,7 @@ class AuditIntegrityTests(unittest.TestCase):
         peak = np.argmax(acquisition['stress'])
         acquisition['stress'][peak:peak + 30] = acquisition['stress'][peak]
         result = specimen_calculation(record)['properties']
-        self.assertEqual(result['Uniform elongation (%)'], acquisition['strain'][peak])
+        self.assertEqual(result['Recorded peak strain (%)'], acquisition['strain'][peak])
         self.assertGreater(result['Uniform elongation peak span (%)'], .1)
         self.assertIn('plateau', result['Uniform elongation warning'])
 

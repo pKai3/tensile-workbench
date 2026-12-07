@@ -122,7 +122,7 @@ class ElasticWindowAuditTests(unittest.TestCase):
                 self.assertEqual(p['Yield status'], 'resolved')
                 self.assertAlmostEqual(p['Fitted E (GPa)'], 110., delta=2.)
                 self.assertAlmostEqual(p['Yield (MPa)'], 652.4, delta=1.)
-                self.assertGreater(p['Fit lower stress (MPa)'], .3 * p['UTS (MPa)'])
+                self.assertGreater(p['Fit lower stress (MPa)'], .3 * p['Recorded peak stress (MPa)'])
                 self.assertEqual(p['Fit point count'], calc['elastic_mask'].sum())
                 np.testing.assert_array_equal(record['strain_pct'], before_x)
                 np.testing.assert_array_equal(record['stress_mpa'], before_y)
@@ -191,7 +191,7 @@ class ElasticWindowAuditTests(unittest.TestCase):
                 self.assertAlmostEqual(p['Yield (MPa)'], 652.4, delta=1.)
                 selected = calc['stress_mpa'][calc['elastic_mask']]
                 self.assertTrue(len(selected))
-                self.assertGreaterEqual(selected.min(), .1 * p['UTS (MPa)'])
+                self.assertGreaterEqual(selected.min(), .1 * p['Recorded peak stress (MPa)'])
                 np.testing.assert_array_equal(before_x, record['strain_pct'])
                 np.testing.assert_array_equal(before_y, record['stress_mpa'])
 

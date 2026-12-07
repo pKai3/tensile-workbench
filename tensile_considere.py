@@ -6,6 +6,7 @@ import numpy as np
 
 from tensile_order import ordered_groups
 from tensile_selection import record_mode
+from tensile_properties import specimen_uts
 
 FAMILY = 'work_hardening_considere'
 SPECIMEN_FAMILY = 'work_hardening_considere_specimen'
@@ -108,7 +109,8 @@ def compute_considere(engine, landmark, *, youngs_modulus_mpa, **settings):
         # stress (in sorted loading order), even if alignment overshoots UTS.
         prepeak_eng = stress_eng[valid][indices]
         i_peak = np.argmax(np.append(prepeak_eng, peak))
-        rate[x > strain[i_peak]] = np.nan
+        if not landmark.get('calc_uts_endpoint'):
+            rate[x > strain[i_peak]] = np.nan
         # Numerical check on the original total true stress curve, excluding
         # endpoints; this is a diagnostic, not a replacement for smoothing.
         rate_at_input = rate[np.searchsorted(x, strain)]
@@ -132,13 +134,14 @@ def compute_considere(engine, landmark, *, youngs_modulus_mpa, **settings):
 
 
 def prepeak_specimen_curve(engine, record):
-    x, y, rows = engine.loading_curve(record)
+    x, y = engine.uniform_curve(record)
     if len(x) > 1:
-        i = int(np.argmax(y))
-        result = {'x': x, 'y': y, 'knots': (None, None, x[i]), 'mean_uts': y[i]}
+        i = len(x) - 1
+        result = {'x': x, 'y': y, 'knots': (None, None, x[i]), 'mean_uts': y[i],
+                  'calc_uts_endpoint': True}
         acquisition = record.get('_measured_record', record).get('_acquisition', {})
-        if rows[i] >= 0 and record_mode(record) != 'after_uts' and 'strain' in acquisition and 'stress' in acquisition:
-            first = rows[i] + 1
+        if record_mode(record) != 'after_uts' and 'strain' in acquisition and 'stress' in acquisition:
+            first = specimen_uts(record)['bracket'][1]
             tail_x = np.asarray(acquisition['strain'])[first:]
             tail_y = np.asarray(acquisition['stress'])[first:]
             # A clear load drop is not useful derivative support. Nor is
@@ -173,7 +176,7 @@ def plot_response(ax, group, label, result, color, *, overlay=False, legend=None
                       alpha=.50 if overlay else 1, ls='--')
     peak_marker, = ax.plot(result['uts_strain'], result['uts_stress'], '^', color=color,
                            ms=3.3 if overlay else 6, zorder=4 if overlay else 2)
-    for artist, quantity in ((solid, 'True stress'), (dashed, 'Hardening rate'), (peak_marker, 'Measured UTS landmark')):
+    for artist, quantity in ((solid, 'True stress'), (dashed, 'Hardening rate'), (peak_marker, 'Calc UTS landmark')):
         artist._tensile_group = group
         artist._tensile_series_key = group
         artist._tensile_hover_label = f'{label} · {quantity}'
@@ -361,7 +364,7 @@ def render_considere(engine, models, *, title, region, color_map, name_overrides
         ax.set_ylim(y_limits)
     ax.set(xlabel='Total true strain (%)', ylabel='Stress and hardening rate (MPa)')
     ax.set_title(title, pad=22)
-    ax.text(0, 1.015, 'Solid: true stress   ·   Dashed: hardening   ·   ▲: measured UTS',
+    ax.text(0, 1.015, 'Solid: true stress   ·   Dashed: hardening   ·   ▲: Calc UTS',
             transform=ax.transAxes, fontsize=9, va='bottom')
     handles, labels = ax.get_legend_handles_labels()
     if specimen_group is None:
