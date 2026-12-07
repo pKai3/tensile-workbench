@@ -78,7 +78,7 @@ class LandmarkReviewTests(unittest.TestCase):
                 np.testing.assert_array_equal(model['y'], regular['y'])
                 self.assertNotIn('contributions', regular)
                 self.assertEqual(model['shape_n'], 3 if mode == 'all' else 2)
-                self.assertEqual(model['property_counts']['UTS (MPa)'], 2 if mode == 'exclude' else 3)
+                self.assertEqual(model['property_counts']['UTS (MPa)'], 2 if mode in ('exclude', 'after_yield', 'no_strain') else 3)
                 self.assertEqual(model['property_counts']['Failure elongation (%)'],
                                  3 if mode in ('all', 'exclude_shape') else 2)
                 self.assert_mean_matches(model)
