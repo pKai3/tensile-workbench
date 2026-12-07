@@ -509,6 +509,11 @@ class PreviewSession:
                  '_review_properties': self.engine.specimen_properties(row, fractions,
                      self.engine.LANDMARK_YIELD_R2_WARNING, apply_policy=False)} for row in self._load(group)]
 
+    def uts_review_records(self, group):
+        """Attach verified report values without running other review calculations."""
+        return [{**row, '_review_reference': self.instron.match(group, row)}
+                for row in self._load(group)]
+
     def group_review_landmark(self, group, state, spec):
         """Only the selected group's diagnostic arrays; no figures or exports."""
         if group not in self.visible_groups(state['groups']):
@@ -1536,7 +1541,7 @@ class TensileWorkbench:
         self.details = w.Textarea(disabled=True, layout=w.Layout(width="98%", height="180px"))
         from tensile_settings import uts_processing
         self.tables = PropertyTablesView(w, on_selection=self._specimen_changed,
-                                        uts_group_loader=lambda group: self.session._load(group),
+                                        uts_group_loader=lambda group: self.session.uts_review_records(group),
                                         get_uts_settings=lambda: uts_processing(self.store.data),
                                         apply_uts_settings=self._apply_uts_settings,
                                         on_review=self._review_specimen_checks,

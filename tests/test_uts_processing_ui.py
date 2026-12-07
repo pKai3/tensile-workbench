@@ -4,6 +4,7 @@ import io
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -22,21 +23,17 @@ class UtsProcessingControlsTests(unittest.TestCase):
             app = TensileWorkbench(root)
             self.addCleanup(app.tables.clear)
             view = app.tables.uts_review
-            load = view.loader
+            def match(group, record):
+                # Exercise the Workbench's real UTS loader, not a substituted
+                # loader that already has the reference attached.
+                return {
+                    'coupon_1': {'values': {'uts': 772.25}},
+                    'coupon_2': {'values': {}, 'candidate_values': {'uts': 850.0}},
+                }.get(record['sample'], {'values': {}})
 
-            def matched(group):
-                records = load(group)
-                # The first report has a verified value; the next has only
-                # an unverified candidate and must not get a marker.
-                return [{**record, '_review_reference': reference}
-                        for record, reference in zip(records, [
-                            {'values': {'uts': 772.25}},
-                            {'values': {}, 'candidate_values': {'uts': 850.0}},
-                            {'values': {}},
-                        ])]
-
-            view.loader = matched
-            app.tables.show_group_uts()
+            with patch.object(app.session.instron, 'match', side_effect=match) as lookup:
+                app.tables.show_group_uts()
+                self.assertTrue(lookup.called)
             first, missing, _ = view.entries
             fit = first['calculation']['fit']
             traces = {trace.name: trace for trace in first['figure'].data}
@@ -58,7 +55,7 @@ class UtsProcessingControlsTests(unittest.TestCase):
             self.assertIn('Instron UTS 772.25 MPa (engineering)', view.grid.children[0].children[0].value)
             self.assertNotIn('Instron UTS', [trace.name for trace in missing['figure'].data])
             self.assertIn('Instron UTS unavailable', view.grid.children[1].children[0].value)
-            record = matched(view.group.value)[0]
+            record = app.session._load(view.group.value)[0]
             overlap = uts_inspection_figure(record, {**fit, 'raw_strain_pct': fit['strain_pct']},
                                             reported_uts=fit['stress_mpa'])
             calc, instron = overlap.data[-2:]
