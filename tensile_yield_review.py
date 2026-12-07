@@ -95,20 +95,27 @@ class GroupYieldReview:
                    'Use <b>Inspect / adjust</b> to open the specimen inspector. '
                    'Exclusions remain visible for review and are labelled on each card.</p>')
         extent_controls = []
+        chart_toolbar = [self.shared_axes, self.columns, self.reset]
         if self.uts:
-            self.uts_extent = w.ToggleButtons(description='View:', options=[('UTS zoom', 'zoom'), ('Full curve', 'full')],
-                                              value='zoom', tooltips=['Zoom in around UTS and the crossing',
+            self.uts_extent = w.ToggleButtons(options=[('UTS zoom', 'zoom'), ('Full curve', 'full')],
+                                              value='zoom', style={'button_width': '94px'},
+                                              layout=w.Layout(width='auto', flex='0 0 auto'), tooltips=['Zoom in around UTS and the crossing',
                                                                        'Show the whole recorded curve in true coordinates'])
             self.uts_extent.observe(self._extent_changed, names='value')
             self.uts_log_y = w.Checkbox(description='Log Y', value=False, indent=False,
-                                        layout=w.Layout(width='auto'),
+                                        layout=w.Layout(width='74px', flex='0 0 74px', margin='0'),
                                         tooltip='Use a logarithmic Y-axis. Zero and negative values are not shown.')
-            self.uts_log_y.observe(self._changed, names='value')
+            self.uts_log_y.observe(self._extent_changed, names='value')
             self.uts_full_note = w.HTML('<small>After necking, the converted trace is nominal true stress, '
                                         'not the local stress in the neck. Stress is shown over the full recording; '
                                         'the derivative ends shortly after UTS in both fit methods.</small>',
                                         layout=w.Layout(display='none'))
-            extent_controls = [control_row(w, [self.uts_extent, self.uts_log_y]), self.uts_full_note]
+            self._uts_manual_axes = {}
+            limits_panel = self._build_uts_axis_controls()
+            view_and_scale = w.HBox([self.uts_extent, self.uts_log_y],
+                layout=w.Layout(width='auto', flex='0 0 auto', align_items='center', grid_gap='8px'))
+            chart_toolbar = [view_and_scale, self.shared_axes, self.columns, self.uts_limits_button, self.reset]
+            extent_controls = [limits_panel, self.uts_full_note]
             uts_colors = {**colors, 'instron': INSTRON_UTS_COLOR}
             legend = ' &nbsp; '.join(layer_swatch(uts_colors[role], symbol, dash) + ' ' + label for label, role, symbol, dash in [
                 ('Raw true stress', 'measured', 'circle', None), ('Fitted true stress', 'fit', None, None),
@@ -122,16 +129,110 @@ class GroupYieldReview:
         self.ui = w.VBox([
             control_row(w, [self.group, self.show_excluded, review_help]),
             self.group_badge, *([self._build_uts_controls()] if self.uts else []),
-            w.HBox([self.shared_axes, self.columns, self.reset],
-                   layout=w.Layout(flex_flow='row wrap', align_items='center', grid_gap='12px')),
+            control_row(w, chart_toolbar), *extent_controls,
             w.HTML('<div class="tw-plot-key-surface" style="padding:4px 6px;border-radius:3px">'
-                   + legend + '</div>'), *extent_controls, self.status, self.plot,
+                   + legend + '</div>'), self.status, self.plot,
         ], layout=w.Layout(width='100%', min_width='0'))
         self.group.observe(self._changed, names='value')
         self.show_excluded.observe(self._changed, names='value')
         self.shared_axes.observe(lambda _: self._update_axes(), names='value')
         self.columns.observe(lambda _: self._resize(self._width), names='value')
         self.reset.on_click(lambda _: self._update_axes())
+
+    def _build_uts_axis_controls(self):
+        w = self.w
+        self.uts_limits_button = w.ToggleButton(description='Axis limits', icon='sliders',
+                                               layout=w.Layout(width='auto', flex='0 0 auto'))
+        fields = self.uts_axis_fields = {}
+        pairs = []
+        for index, name in enumerate(('X · True strain (%)', 'Y · Stress / rate (MPa)')):
+            fields[index] = tuple(w.Text(description=end, placeholder='Auto', continuous_update=False,
+                                        style={'description_width': 'initial'},
+                                        layout=w.Layout(width='96px'))
+                                  for end in ('Min', 'Max'))
+            for control, end in zip(fields[index], ('minimum', 'maximum')):
+                control.tooltip = f'{name}: {end}. Leave both limits blank for auto.'
+            pairs.append(w.HBox([w.HTML(name), *fields[index]], layout=w.Layout(
+                width='auto', flex_flow='row wrap', align_items='center', grid_gap='4px')))
+        self.uts_limits_apply = w.Button(description='Apply limits', layout=w.Layout(width='auto'))
+        self.uts_limits_reset = w.Button(description='Reset to auto', icon='undo', layout=w.Layout(width='auto'))
+        self.uts_limits_note = w.HTML()
+        panel = w.VBox([control_row(w, [*pairs, self.uts_limits_apply, self.uts_limits_reset]), self.uts_limits_note],
+                       layout=w.Layout(display='none', width='100%'))
+        def show(change):
+            panel.layout.display = '' if change['new'] else 'none'
+            if change['new']:
+                self._read_uts_axis_fields()
+        self.uts_limits_button.observe(show, names='value')
+        self.uts_limits_apply.on_click(lambda _: self._apply_uts_axes())
+        self.uts_limits_reset.on_click(lambda _: self._reset_uts_axes())
+        return panel
+
+    def _uts_axes_key(self):
+        # Each mode remembers its bounds. X is unchanged by switching Y scale.
+        return self.uts_extent.value, self.uts_log_y.value
+
+    def _read_uts_axis_fields(self):
+        extent, log = self._uts_axes_key()
+        for index, controls in self.uts_axis_fields.items():
+            limits = self._uts_manual_axes.get((extent, log if index == 1 else None, index))
+            for i, field in enumerate(controls):
+                field.value = str(limits[i]) if limits else ''
+        self.uts_limits_note.value = '<small>Leave both limits for an axis blank to use auto.</small>'
+        self._update_uts_auto_placeholders()
+
+    def _update_uts_auto_placeholders(self):
+        if not self.uts:
+            return
+        _, log = self._uts_axes_key()
+        for index, controls in self.uts_axis_fields.items():
+            ranges = [entry['ranges'][index] for entry in self.entries
+                      if index == 0 or log == (entry['figure'].layout.yaxis.type == 'log')]
+            values = [min(v[0] for v in ranges), max(v[1] for v in ranges)] if ranges and self.shared_axes.value else ()
+            for i, field in enumerate(controls):
+                field.placeholder = f'Auto: {(10**values[i] if index == 1 and log else values[i]):.4g}' if values else 'Auto'
+
+    def _apply_uts_axes(self):
+        extent, log = self._uts_axes_key()
+        pending = {}
+        try:
+            for index, controls in self.uts_axis_fields.items():
+                name = 'XY'[index]
+                pair = tuple(field.value.strip() for field in controls)
+                key = (extent, log if index == 1 else None, index)
+                if not any(pair):
+                    pending[key] = None
+                    continue
+                try:
+                    lo, hi = map(float, pair)
+                except ValueError:
+                    raise ValueError(f'{name}: enter both bounds as numbers, or leave both blank.') from None
+                if not np.isfinite([lo, hi]).all() or lo >= hi:
+                    raise ValueError(f'{name}: minimum must be finite and smaller than maximum.')
+                if index == 1 and log and lo <= 0:
+                    raise ValueError('Log Y limits must be greater than zero (in MPa).')
+                pending[key] = (lo, hi)
+        except ValueError as error:
+            self.uts_limits_note.value = '<b>Limits not applied:</b> ' + escape(str(error))
+            return
+        self._uts_manual_axes.update(pending)
+        self._read_uts_axis_fields()
+        self._update_axes()
+
+    def _reset_uts_axes(self):
+        extent, log = self._uts_axes_key()
+        self._uts_manual_axes.pop((extent, None, 0), None)
+        self._uts_manual_axes.pop((extent, log, 1), None)
+        self._read_uts_axis_fields()
+        self._update_axes()
+
+    def _apply_display_bounds(self, ranges):
+        if not self.uts:
+            return ranges
+        extent, log = self._uts_axes_key()
+        x = self._uts_manual_axes.get((extent, None, 0)) or ranges[0]
+        y = self._uts_manual_axes.get((extent, log, 1))
+        return x, (np.log10(y).tolist() if log else y) if y else ranges[1]
 
     def _build_uts_controls(self):
         w = self.w
@@ -286,7 +387,8 @@ class GroupYieldReview:
         self.group_badge.value = group_badge(row['group'], row.get('group_color'), row.get('group_label')) if row else ''
 
     def _extent_changed(self, change):
-        self.uts_full_note.layout.display = '' if change['new'] == 'full' else 'none'
+        self.uts_full_note.layout.display = '' if self.uts_extent.value == 'full' else 'none'
+        self._read_uts_axis_fields()
         self._changed(change)
 
     def _changed(self, _):
@@ -324,11 +426,12 @@ class GroupYieldReview:
         common = [[min(entry['ranges'][axis][0] for entry in self.entries),
                    max(entry['ranges'][axis][1] for entry in self.entries)] for axis in (0, 1)]
         for entry in self.entries:
-            x, y = common if self.shared_axes.value else entry['ranges']
+            x, y = self._apply_display_bounds(common if self.shared_axes.value else entry['ranges'])
             with entry['figure'].batch_update():
                 entry['figure'].update_xaxes(range=x, autorange=False)
                 entry['figure'].update_yaxes(range=y, autorange=False)
                 limit_zoom(entry['figure'])
+        self._update_uts_auto_placeholders()
 
     @staticmethod
     def _uts_ranges(figure):
@@ -433,7 +536,7 @@ class GroupYieldReview:
                         info += ('<br><span style="color:var(--tw-warning-text,#a65b00)" title="' + escape(sensitivity or p['Notes'], quote=True) +
                                  '">' + review_label + '</span>')
                     figure = yield_fit_figure(record, calculation, crop_range=crop, reviewed=reviewed)
-                x_range, y_range = common if self.shared_axes.value else ranges
+                x_range, y_range = self._apply_display_bounds(common if self.shared_axes.value else ranges)
                 # Serialize the intended initial scales before mounting. Early
                 # widget relayout messages can otherwise be lost in Voilà.
                 figure.update_layout(width=self._chart_width,
@@ -458,6 +561,7 @@ class GroupYieldReview:
                           overflow='hidden', padding='10px', border='1px solid var(--tw-border,#cbd5e1)'))
             self._owned.extend([heading, *content, button, card])
             cards.append(card)
+        self._update_uts_auto_placeholders()
         self.plot.add_class('tw-plot-theme-host')
         probe = width_probe(self._resize, on_theme=lambda theme:
             [apply_plot_theme(entry['figure'], theme) for entry in self.entries],

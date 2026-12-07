@@ -142,6 +142,50 @@ class UtsProcessingControlsTests(unittest.TestCase):
                     np.testing.assert_allclose(trace.y, original)
             self.assertEqual(app.store.data, saved)
 
+    def test_display_axis_limits_apply_reset_and_validate_log_units(self):
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            root = Path(tmp)
+            make_fixture(root)
+            app = TensileWorkbench(root)
+            self.addCleanup(app.tables.clear)
+            app.tables.show_group_uts()
+            view = app.tables.uts_review
+            saved = deepcopy(app.store.data)
+            view.uts_limits_button.value = True
+            auto_x = tuple(view.entries[0]['figure'].layout.xaxis.range)
+            self.assertTrue(view.uts_axis_fields[0][0].placeholder.startswith('Auto: '))
+            fields = [field for pair in view.uts_axis_fields.values() for field in pair]
+            for field, value in zip(fields, ('4', '9', '150', '2400')):
+                field.value = value
+            view.uts_limits_apply.click()
+            for shared in (True, False):
+                view.shared_axes.value = shared
+                for entry in view.entries:
+                    self.assertEqual(tuple(entry['figure'].layout.xaxis.range), (4, 9))
+                    self.assertEqual(tuple(entry['figure'].layout.yaxis.range), (150, 2400))
+            view.uts_extent.value = 'full'
+            self.assertTrue(all(not field.value for field in fields))
+            view.uts_extent.value = 'zoom'
+            self.assertEqual(tuple(view.entries[0]['figure'].layout.xaxis.range), (4, 9))
+            view.uts_log_y.value = True
+            self.assertEqual(tuple(view.entries[0]['figure'].layout.xaxis.range), (4, 9))
+            fields[2].value, fields[3].value = '0', '10000'
+            view.uts_limits_apply.click()
+            self.assertIn('greater than zero', view.uts_limits_note.value)
+            fields[2].value = '100'
+            view.uts_limits_apply.click()
+            self.assertEqual(tuple(view.entries[0]['figure'].layout.yaxis.range), (2, 4))
+            view.uts_limits_reset.click()
+            self.assertTrue(all(not field.value for field in fields))
+            self.assertNotEqual(tuple(view.entries[0]['figure'].layout.yaxis.range), (2, 4))
+            view.shared_axes.value = True
+            view.uts_log_y.value = False
+            self.assertEqual(tuple(view.entries[0]['figure'].layout.xaxis.range), auto_x)
+            self.assertEqual(tuple(view.entries[0]['figure'].layout.yaxis.range), (150, 2400))
+            view.uts_limits_reset.click()
+            self.assertNotEqual(tuple(view.entries[0]['figure'].layout.yaxis.range), (150, 2400))
+            self.assertEqual(app.store.data, saved)
+
     def test_group_preview_apply_and_inspect(self):
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
             root = Path(tmp)
