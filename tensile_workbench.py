@@ -399,8 +399,13 @@ class PreviewSession:
                 configured = source['output']
         return resolve_folder(configured, self.project_dir)
 
+    def uts_settings(self):
+        from tensile_settings import uts_processing
+        return uts_processing(self.project)
+
     def defaults(self, graph_index=0):
         result = deepcopy(self.project["graphs"][graph_index]["settings"])
+        result['poly_order'] = self.uts_settings()['poly_order']
         for key, value in {**PROPERTY_DEFAULTS, **GROUP_DEFAULTS, **NECKING_DEFAULTS}.items():
             result.setdefault(key, deepcopy(value))
         result.setdefault("considere_min_true_strain", 0.0)
@@ -711,7 +716,7 @@ class PreviewSession:
                 "median_filter_window_percent": state["median_window"],
                 "smooth_enabled": state["smooth"],
                 "smooth_window_percent": state["smooth_window"],
-                "poly_order": state["poly_order"],
+                "poly_order": self.uts_settings()['poly_order'],
             },
         }
 
@@ -753,8 +758,6 @@ class PreviewSession:
             if (isinstance(display_max, bool) or not isinstance(display_max, (int, float))
                     or not math.isfinite(display_max) or (display_max != 0 and display_max <= display_min)):
                 raise ValueError("Maximum total true strain must exceed the minimum.")
-        if state["poly_order"] not in (1, 2, 3, 4, 5):
-            raise ValueError("Polynomial order must be 1–5.")
         for key in AXIS_DEFAULTS:
             pair = state.get(key)
             if pair is not None and (len(pair) != 2 or not all(math.isfinite(v) for v in pair) or pair[0] >= pair[1]):
@@ -762,7 +765,8 @@ class PreviewSession:
 
     def render(self, state):
         """Cache unaffected plots when another control or panel changes."""
-        state = {**state, 'group_order': state.get('group_order', [])}
+        state = {**state, 'group_order': state.get('group_order', []),
+                 'poly_order': self.uts_settings()['poly_order']}
         state.pop('properties_by_group_order', None)
         self._validate(state)
         if state['family'] in CONSIDERE_FAMILIES and 'considere_region' not in state:
@@ -1429,8 +1433,6 @@ class TensileWorkbench:
                            ("despike", "Hampel despiking"), ("median", "Rolling median"),
                            ("smooth", "Local-polynomial derivative"), ("tail_enabled", "Pointwise fitted tail (tensile only)")):
             self._check(key, label)
-        self.controls["poly_order"] = w.Dropdown(options=range(1, 6), description="WH derivative order:",
-            style={'description_width': 'initial'})
         for key, title in (("tensile_xlim", "Tensile strain (%)"), ("tensile_ylim", "Tensile stress (MPa)"),
                            ("wh_xlim", "WH plastic strain (%)"), ("wh_ylim", "WH rate (MPa)"),
                            ("considere_overview_ylim", "Y-axis · MPa"),
@@ -1556,14 +1558,7 @@ class TensileWorkbench:
         self.custom_variables_panel.set_title(0, 'Custom variables · shared by all analyses')
         self.custom_variables_panel.observe(lambda _: self._refresh_specimen_variables(), names='selected_index')
         self.custom_variable_tabs.observe(lambda _: self._refresh_specimen_variables(), names='selected_index')
-        self.uts_processing_panel = w.Accordion(children=[w.VBox([
-            w.HTML('<b>Standalone work hardening · this analysis</b>'),
-            self.controls['poly_order'],
-            w.HTML('Derivative order applies when the work-hardening local-polynomial filter is enabled. '
-                   'Calc UTS smoothing is under Specimen properties → Group UTS fits.')])],
-            selected_index=None)
-        self.uts_processing_panel.set_title(0, 'Data processing')
-        self.workspace_panels = {'processing': self.uts_processing_panel, 'order': self.display_order_panel, 'colours': self.labels_panel,
+        self.workspace_panels = {'order': self.display_order_panel, 'colours': self.labels_panel,
                                  'variables': self.custom_variables_panel, 'gauge': self.gauge_panel}
         self._workspace_panel_open = None
         self.workspace_popup = SettingsPopup(w, on_close=self._close_workspace_settings)
@@ -1572,8 +1567,7 @@ class TensileWorkbench:
             ('order', 'Group order', 'Set the sample-group order used by this analysis’s tables and plots.'),
             ('colours', 'Labels and colours', 'Set group labels, palette and custom colours for this analysis’s data and plots.'),
             ('variables', 'Custom variables', 'Edit group and specimen variables, shared by all analyses.'),
-            ('gauge', 'Gauge reconstruction', 'Set target gauge lengths and enable reconstruction per sample group.'),
-            ('processing', 'Data processing', 'Set the standalone work-hardening derivative order.')):
+            ('gauge', 'Gauge reconstruction', 'Set target gauge lengths and enable reconstruction per sample group.')):
             button = w.Button(description=label, tooltip=tooltip, layout=w.Layout(width='auto', flex='0 1 auto'))
             button.on_click(lambda _, key=key: self._open_workspace_settings(key))
             self.workspace_tool_buttons[key] = button
@@ -1667,7 +1661,7 @@ class TensileWorkbench:
                 filters = w.Accordion(children=[w.VBox([
                     w.HTML("Filter windows are full widths in plastic-strain percentage points. These settings apply to work-hardening plots, not Considère."),
                     *[self.controls[k] for k in ("despike", "despike_window", "despike_sigma", "median", "median_window", "smooth", "smooth_window")],
-                    w.HTML('Set the polynomial derivative order in <b>Data processing</b> above Specimen properties.')
+                    w.HTML('Polynomial order is shared with Calc UTS. Set it in <b>Group UTS fits</b>.')
                 ])], selected_index=None)
                 filters.set_title(0, "WH filters")
                 modulus = w.Accordion(children=[w.VBox([self.override_group, self.override_e_enabled, self.override_e, self.override_button])], selected_index=None)
@@ -1893,6 +1887,7 @@ class TensileWorkbench:
 
     def state(self):
         state = {key: control.value for key, control in self.controls.items()}
+        state['poly_order'] = self.session.uts_settings()['poly_order']
         state['considere_manual_max_true_strain'] = state['considere_max_true_strain']
         state['considere_manual_min_true_strain'] = state['considere_min_true_strain']
         state['considere_overview_x_min_auto'] = self.considere_overview_x_min_auto.value
@@ -2136,7 +2131,7 @@ class TensileWorkbench:
         for auto, lo, hi, _ in self.axes.values():
             lo.disabled = hi.disabled = auto.value
         active_wh = any(box.value and family.startswith("work_hardening") for family, box in self.family_boxes.items())
-        for parent, children in (("despike", ("despike_window", "despike_sigma")), ("median", ("median_window",)), ("smooth", ("smooth_window", "poly_order"))):
+        for parent, children in (("despike", ("despike_window", "despike_sigma")), ("median", ("median_window",)), ("smooth", ("smooth_window",))):
             self.controls[parent].disabled = not active_wh
             for key in children:
                 self.controls[key].disabled = not active_wh or not self.controls[parent].value
@@ -2246,14 +2241,16 @@ class TensileWorkbench:
             # Hiding samples is not an analysis edit. Keep their previous selections
             # while saving changes to the visible research groups/settings.
             hidden = [g for g in graph['settings']['groups'] if self.session.hidden_sample_group(g)]
+            # The order in state is an export snapshot, not an analysis setting.
+            saved_state = {key: value for key, value in state.items() if key != 'poly_order'}
             if hidden:
                 previous_order = graph['settings']['groups']
                 selected = set(state['groups']) | set(hidden)
                 groups = [g for g in previous_order if g in selected]
                 groups += [g for g in state['groups'] if g not in groups]
-                graph["settings"] = {**state, 'groups': groups}
+                graph["settings"] = {**saved_state, 'groups': groups}
             else:
-                graph["settings"] = state
+                graph["settings"] = saved_state
             graph["definition"]["name"] = graph["name"]
             graph["definition"]["workbench_titles"] = {family: field.value.strip() for family, field in self.title_inputs.items()}
             graph['definition']['workbench_titles'][GROUP_FAMILY] = state[VARIANTS_KEY][0]['settings'].get(TITLE_KEY, '')

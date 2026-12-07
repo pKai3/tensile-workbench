@@ -33,7 +33,7 @@ import matplotlib.pyplot as plt
 
 from tensile_properties import specimen_properties, uniform_curve
 from tensile_uts import fit_uts
-from tensile_filters import hampel_filter, rolling_median_filter
+from tensile_filters import hampel_filter, rolling_median_filter, local_polynomial_derivative, strain_window_to_points
 from tensile_order import ordered_groups
 from tensile_fracture import detect_drop_onset, loading_curve, fracture_endpoint, fracture_curve, endpoint_available
 from tensile_selection import curve_allowed, discover_sample_groups, group_display_name
@@ -257,62 +257,6 @@ def compute_uniform_properties(strain_percent, engineering_stress_mpa):
     """
     landmark = fit_uts(strain_percent, engineering_stress_mpa)
     return landmark['stress_mpa'], landmark['strain_pct']
-
-def local_polynomial_derivative(x, y, window=31, order=2):
-    """
-    Smooth and differentiate y(x) with a centred local polynomial fit.
-
-    This is a small NumPy-only equivalent of a Savitzky-Golay derivative and
-    avoids amplifying point-to-point noise as strongly as a raw gradient.
-    """
-    x = np.asarray(x, dtype=float)
-    y = np.asarray(y, dtype=float)
-    n = len(x)
-    if n < max(order + 2, 5):
-        return np.full(n, np.nan)
-
-    w = max(int(window), order + 2)
-    if w % 2 == 0:
-        w += 1
-    w = min(w, n if n % 2 == 1 else n - 1)
-    if w < order + 2:
-        return np.full(n, np.nan)
-
-    half = w // 2
-    derivative = np.full(n, np.nan)
-
-    for i in range(n):
-        lo = max(0, i - half)
-        hi = min(n, i + half + 1)
-        if hi - lo < w:
-            if lo == 0:
-                hi = min(n, w)
-            elif hi == n:
-                lo = max(0, n - w)
-
-        dx = x[lo:hi] - x[i]
-        yy = y[lo:hi]
-        finite = np.isfinite(dx) & np.isfinite(yy)
-        if finite.sum() < order + 2:
-            continue
-
-        coeff = np.polyfit(dx[finite], yy[finite], order)
-        derivative[i] = coeff[-2]
-
-    return derivative
-
-def strain_window_to_points(strain_percent, window_percent, minimum_points=5):
-    """Convert a window width in strain percentage points to an odd point count."""
-    x = np.asarray(strain_percent, dtype=float)
-    steps = np.diff(x)
-    steps = steps[np.isfinite(steps) & (steps > 0)]
-    if len(steps) == 0 or not np.isfinite(window_percent) or window_percent <= 0:
-        return int(minimum_points) | 1
-
-    points = max(int(round(window_percent / float(np.median(steps)))), minimum_points)
-    if points % 2 == 0:
-        points += 1
-    return points
 
 def compute_work_hardening_curve(
     strain_percent,

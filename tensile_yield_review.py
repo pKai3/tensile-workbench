@@ -120,7 +120,7 @@ class GroupYieldReview:
                 step=step, description=label, style=style, layout=w.Layout(width='220px'))
         self.uts_controls = {
             'domain': w.Dropdown(options=[('Engineering strain', 'engineering'),
-                ('True plastic strain (work-hardening style)', 'plastic')], description='Fit in:',
+                ('True plastic strain (original WH derivative)', 'plastic')], description='Fit in:',
                 style=style, layout=w.Layout(width='min(100%, 370px)')),
             'window_pct': value('window_pct', 'Polynomial window (pp):', (.05, 5), .05),
             'poly_order': w.Dropdown(options=range(1, 6), value=2, description='Polynomial order:',

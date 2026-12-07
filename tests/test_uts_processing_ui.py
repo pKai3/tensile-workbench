@@ -20,6 +20,8 @@ class UtsProcessingControlsTests(unittest.TestCase):
             make_fixture(root)
             app = TensileWorkbench(root)
             self.addCleanup(app.tables.clear)
+            self.assertNotIn('processing', app.workspace_tool_buttons)
+            self.assertNotIn('poly_order', app.controls)
             app.tables.show_group_uts()
             view = app.tables.uts_review
             self.assertEqual(app.tables.tabs.get_title(app.tables.tabs.selected_index), 'Group UTS fits')
@@ -42,6 +44,8 @@ class UtsProcessingControlsTests(unittest.TestCase):
             view.uts_apply.click()
             self.assertIn('Saved for all analyses', view.uts_status.value)
             self.assertEqual(app.store.data['uts_processing']['domain'], 'plastic')
+            self.assertEqual(app.session._wh_settings(state, spec)['wh_filter_settings']['poly_order'], 4)
+            self.assertNotIn('poly_order', app._current()['settings'])
             after = app.session.property_tables(state, spec)
             self.assertFalse(np.isclose(first['Uniform Elongation (%)'],
                                         after['tensile_samples'].iloc[0]['Uniform Elongation (%)']))

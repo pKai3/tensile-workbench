@@ -3,6 +3,7 @@ import numpy as np
 
 from tensile_uts import fit_uts
 from tensile_properties import specimen_calculation, uniform_curve
+from tensile_filters import local_polynomial_derivative, uniform_polynomial_derivative
 
 
 class CalcUtsTests(unittest.TestCase):
@@ -10,7 +11,7 @@ class CalcUtsTests(unittest.TestCase):
         x = np.linspace(0, 12, 1201)
         vertex = 6.237
         y = 800 - 10 * (x - vertex)**2
-        u = fit_uts(x, y)
+        u = fit_uts(x, y, domain='engineering')
         self.assertFalse(u['reason'])
         self.assertAlmostEqual(u['strain_pct'], vertex, places=7)
         self.assertAlmostEqual(u['stress_mpa'], 800, places=7)
@@ -39,7 +40,14 @@ class CalcUtsTests(unittest.TestCase):
     def test_small_strain_reversal_does_not_truncate_the_fit(self):
         x = np.linspace(0, 10, 1001)
         x[[490, 491, 509, 510]] = x[[491, 490, 510, 509]]
-        self.assertAlmostEqual(fit_uts(x, 800 - (x - 5)**2)['strain_pct'], 5.)
+        self.assertAlmostEqual(fit_uts(x, 800 - (x - 5)**2)['strain_pct'], 5., delta=.001)
+
+    def test_uniform_derivative_matches_original_work_hardening_method(self):
+        x = np.linspace(.2, 8., 800)
+        y = 550 + 50*x + 3*np.sin(5*x)
+        for order in range(1, 6):
+            np.testing.assert_allclose(uniform_polynomial_derivative(x,y,97,order),
+                local_polynomial_derivative(x,y,97,order), rtol=1e-9, atol=1e-9)
 
 
 if __name__ == '__main__':

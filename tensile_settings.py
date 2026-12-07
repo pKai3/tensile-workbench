@@ -6,7 +6,7 @@ must not load the calculation stack or read specimen data.
 import math
 import re
 
-UTS_DEFAULTS = {'window_pct': .75, 'poly_order': 2, 'domain': 'engineering',
+UTS_DEFAULTS = {'window_pct': .75, 'poly_order': 2, 'domain': 'plastic',
                 'despike': False, 'despike_window': .30, 'despike_sigma': 4.,
                 'median': False, 'median_window': .30, 'modulus_gpa': 115.}
 

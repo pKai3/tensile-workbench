@@ -51,7 +51,7 @@ class ConsidereNumerics(unittest.TestCase):
                               num_points=400, smooth_enabled=False)
         b = compute_considere(tensile_core, model, youngs_modulus_mpa=115000,
                               num_points=400, smooth_enabled=True)
-        self.assertAlmostEqual(a['uts_strain'], 100*np.log1p(.06013))
+        self.assertAlmostEqual(a['uts_strain'], 100*np.log1p(.06013), delta=.001)
         self.assertEqual(a['strain'][-1], a['intersection'])
         self.assertEqual(a['stress'][-1], a['rate'][-1])
         self.assertGreater(a['rate'][-2], a['stress'][-2])
@@ -63,7 +63,7 @@ class ConsidereNumerics(unittest.TestCase):
         stress = 800 - 125000*(eng-eng[peak])**2
         record = {'strain_pct': eng*100, 'stress_mpa': stress,
                   '_acquisition': {'strain': eng*100, 'stress': stress},
-                  '_fracture': {'row_before': len(eng)}}
+                  '_fracture': {'row_before': len(eng)}, '_uts_processing': {'domain': 'engineering'}}
         model = prepeak_specimen_curve(tensile_core, record)
         self.assertGreater(len(model['derivative_support'][0]), 1)
         options = dict(youngs_modulus_mpa=115000, num_points=400,

@@ -1,7 +1,7 @@
 """Chart-independent tensile preprocessing for the Considère UTS landmark."""
 import numpy as np
 
-UTS_METHOD = 'Considère crossing of smoothed engineering stress (v1)'
+UTS_METHOD = 'Considère crossing of the preprocessed stress curve (v2)'
 from tensile_settings import uts_processing
 UTS_GRID_STEP_PCT = .01
 MAX_STRAIN_RECOIL_PCT = .10
@@ -61,46 +61,26 @@ def fit_uts(strain_pct, stress_mpa, *, last_row=None, include_curve=False,
     if step <= 0:
         return {**result, 'reason': 'No advancing strain in the tensile segment'}
     if settings['domain'] == 'plastic':
-        # Fit in the same strain coordinate as work hardening. Convert that
-        # stress fit back to engineering coordinates before solving Calc UTS.
-        E = 1000 * settings['modulus_gpa']
-        sigma = sample * (1 + knots / 100)
-        plastic = 100 * (np.log1p(knots / 100) - sigma / E)
-        # Discard repeated/decreasing plastic coordinates through the elastic
-        # toe; stay on the advancing tensile branch.
-        keep = (plastic >= 0) & np.r_[True, plastic[1:] > np.maximum.accumulate(plastic[:-1])]
-        if np.count_nonzero(keep) < 7:
-            return {**result, 'reason': 'Insufficient advancing true plastic strain for smoothing'}
-        p = plastic[keep]
-        p_grid = np.linspace(p[0], p[-1], size)
-        sig_fit, replaced = smooth_samples(np.interp(p_grid, p, sigma[keep]), p_grid, settings)
-        true_fit = p_grid / 100 + sig_fit / E
-        xx = 100 * np.expm1(true_fit)
-        yy = sig_fit * np.exp(-true_fit)
-        monotone = np.r_[True, xx[1:] > np.maximum.accumulate(xx[:-1])]
-        xx, yy = xx[monotone], yy[monotone]
-        if len(xx) < 7:
-            return {**result, 'reason': 'Plastic-strain fit cannot be mapped to advancing engineering strain'}
-        start, finish = max(grid[0], xx[0]), min(grid[-1], xx[-1])
-        if not start < finish:
-            return {**result, 'reason': 'Plastic-strain fit does not overlap the measured curve'}
-        grid = np.linspace(start, finish, size)
-        step = (finish - start) / (size - 1)
-        smoothed = np.interp(grid, xx, yy)
+        fitted = legacy_plastic_fit(knots, sample, float(x[peak]), float(y[peak]), settings)
+        if fitted is None:
+            return {**result, 'reason': 'No supported descending Considère crossing in the true-plastic-strain fit'}
+        grid, smoothed, slopes, strain, stress, peak_segment, replaced = fitted
     else:
         smoothed, replaced = smooth_samples(np.interp(grid, knots, sample), grid, settings)
+        j = int(np.argmax(smoothed))
+        if not 0 < j < size - 1:
+            return {**result, 'reason': 'No interior descending Considère crossing in the smoothed curve'}
+        l, m, r = smoothed[j-1:j+2]
+        a, b = (l + r - 2 * m) / 2, (r - l) / 2
+        if a >= -128 * np.finfo(float).eps * m:
+            return {**result, 'reason': 'Smoothed peak is flat; no resolved descending crossing'}
+        vertex = -b / (2 * a)
+        strain = float(grid[j] + vertex * step)
+        stress = float(m + vertex * (b + a * vertex))
+        slopes = np.gradient(smoothed, grid)
+        slopes[j-1:j+2] = (b + 2*a*np.arange(-1, 2)) / step
+        peak_segment = (grid[j-1], grid[j+1], a/step**2)
     result['despiked_points'] = replaced
-
-    j = int(np.argmax(smoothed))
-    if not 0 < j < size - 1:
-        return {**result, 'reason': 'No interior descending Considère crossing in the smoothed curve'}
-    l, m, r = smoothed[j-1:j+2]
-    a, b = (l + r - 2 * m) / 2, (r - l) / 2
-    if a >= -128 * np.finfo(float).eps * m:
-        return {**result, 'reason': 'Smoothed peak is flat; no resolved descending crossing'}
-    vertex = -b / (2 * a)
-    strain = float(grid[j] + vertex * step)
-    stress = float(m + vertex * (b + a * vertex))
     left = np.flatnonzero(knots < strain)
     right = np.flatnonzero(knots > strain)
     if len(left) < 2 or len(right) < 2 or not np.isfinite(stress) or stress <= 0:
@@ -116,12 +96,9 @@ def fit_uts(strain_pct, stress_mpa, *, last_row=None, include_curve=False,
     result.update(strain_pct=strain, stress_mpa=stress,
                   fit_rows=(lo, hi - 1), bracket=(before, after))
     if include_curve:
-        slopes = np.gradient(smoothed, grid)
-        # These are the same three grid samples and quadratic used above
-        # to locate Calc UTS. The Hermite segments reproduce it exactly.
-        slopes[j-1:j+2] = (b + 2*a*np.arange(-1, 2)) / step
         result['curve'] = (grid, smoothed, slopes)
-        result['peak_polynomial'] = (grid[j-1], grid[j+1], a/step**2)
+        result['peak_polynomial'] = peak_segment
+        result['plastic_fit'] = settings['domain'] == 'plastic'
     return result
 
 
@@ -162,7 +139,7 @@ def evaluate_uts_fit(fit, strain_pct):
     value = y[i] + t*(m0 + t*(b + t*a))
     derivative = (m0 + t*(2*b + t*3*a)) / h
     left, right, curvature = fit['peak_polynomial']
-    peak_region = (query >= left) & (query <= right)
+    peak_region = (query >= left) & (query <= right) & (not fit.get('plastic_fit', False))
     delta = query - fit['strain_pct']
     # Evaluate in vertex form near the peak; the analytic slope is exactly
     # zero there without replacing a numerically differentiated endpoint.
@@ -170,3 +147,95 @@ def evaluate_uts_fit(fit, strain_pct):
     derivative = np.where(peak_region, 2*curvature*delta, derivative)
     valid = (query >= x[0]) & (query <= x[-1])
     return np.where(valid, value, np.nan), np.where(valid, derivative, np.nan)
+
+def legacy_plastic_fit(knots, sample, raw_x, raw_y, settings):
+    """Integrate the original local-polynomial hardening rate in plastic strain.
+
+    Anchor the integral at the measured stress peak. Stress and slope then
+    describe one curve, rather than two independently filtered curves.
+    """
+    from tensile_filters import (hampel_filter, rolling_median_filter,
+                                 uniform_polynomial_derivative, strain_window_to_points)
+    E = 1000 * settings['modulus_gpa']
+    true = sample * (1 + knots / 100)
+    plastic = 100 * (np.log1p(knots / 100) - true / E)
+    raw_true = raw_y * (1 + raw_x / 100)
+    peak_p = 100 * (np.log1p(raw_x / 100) - raw_true / E)
+    keep = (plastic >= .2) & np.r_[True, plastic[1:] > np.maximum.accumulate(plastic[:-1])]
+    if np.count_nonzero(keep) < 7:
+        return None
+    p, true = plastic[keep], true[keep]
+    if not p[0] < peak_p < p[-1]:
+        return None
+    # Match the standalone hardening grid up to the measured peak, then
+    # extend its spacing over measured post-peak derivative support.
+    grid = np.linspace(p[0], peak_p, 800)
+    h = grid[1] - grid[0]
+    last = min(p[-1], peak_p + max(1.5, 1.5*settings['window_pct']))
+    grid = np.r_[grid, peak_p + h*np.arange(1, min(20000, int((last-peak_p)/h))+1)]
+    if len(grid) <= 800:
+        return None
+    sampled = np.interp(grid, p, true)
+    replaced = 0
+    if settings['despike']:
+        sampled, replaced = hampel_filter(sampled, strain_window_to_points(grid, settings['despike_window']),
+                                           settings['despike_sigma'])
+    if settings['median']:
+        sampled = rolling_median_filter(sampled, strain_window_to_points(grid, settings['median_window']))
+    n = settings['poly_order']
+    slope = uniform_polynomial_derivative(grid, sampled,
+        strain_window_to_points(grid, settings['window_pct'], n+3), n)
+    integrated = np.r_[0., np.cumsum(np.diff(grid)*(slope[1:]+slope[:-1])/2)]
+    sigma = integrated - integrated[799] + raw_true
+    factor = np.exp(grid/100 + sigma/E)
+    eng = 100*(factor-1)
+    eng_stress = sigma/factor
+    theta = 100*slope
+    denom = 1+theta/E
+    turning = theta - sigma*denom
+    supported = np.isfinite(eng) & (denom > 0) & (eng >= knots[0]) & (eng <= knots[-1])
+    candidates = np.flatnonzero(supported[:-1] & supported[1:] & (turning[:-1] > 0) & (turning[1:] <= 0))
+    if not len(candidates):
+        return None
+
+    def at(i, t):
+        dp = grid[i+1]-grid[i]
+        pp = grid[i] + dp*t
+        change = slope[i+1]-slope[i]
+        ss = sigma[i] + dp*t*(slope[i]+.5*change*t)
+        th = 100*(slope[i]+change*t)
+        return pp, ss, th-ss*(1+th/E)
+
+    roots = []
+    for i in candidates:
+        l, r = 0., 1.
+        for _ in range(45):
+            t = (l+r)/2
+            if at(i,t)[2] > 0:
+                l = t
+            else:
+                r = t
+        pp, ss, _ = at(i,(l+r)/2)
+        stretch = np.exp(pp/100+ss/E)
+        roots.append((ss/stretch, 100*(stretch-1), int(i)))
+    stress, strain, i = max(roots)
+    # Retain only the contiguous advancing fitted segment containing the
+    # crossing. This also omits the terminal load collapse from diagnostics.
+    support = supported.copy()
+    support[1:] &= np.diff(eng) > 0
+    before = np.flatnonzero(~support[:i])
+    after = np.flatnonzero(~support[i+1:])
+    lo = int(before[-1]+1) if len(before) else 0
+    hi = int(i+1+after[0]) if len(after) else len(eng)
+    if not lo <= i < hi-1:
+        return None
+    with np.errstate(divide='ignore', invalid='ignore'):
+        derivatives = turning / (denom*100*factor**2)
+    left, right = float(eng[i]), float(eng[i+1])
+    xx, yy, dy = eng[lo:hi], eng_stress[lo:hi], derivatives[lo:hi]
+    keep = np.abs(xx-strain) > 1e-12
+    # The root is evaluated analytically within the integrated curve:
+    # its engineering derivative is zero by definition of this solved root.
+    sort = np.argsort(np.r_[xx[keep], strain])
+    return (np.r_[xx[keep], strain][sort], np.r_[yy[keep], stress][sort],
+            np.r_[dy[keep], 0.][sort], float(strain), float(stress), (left, right, 0.), replaced)

@@ -1388,7 +1388,9 @@ class SpecimenInspector:
         prefilters = ', '.join(name for key, name in (('despike', 'Hampel'), ('median', 'rolling median')) if settings[key])
         methodology = (f"Moving polynomial order {settings['poly_order']} · "
                        f"{settings['window_pct']:.2f} percentage-point window in {coordinate}."
-                       + (f" Prefilters: {prefilters}." if prefilters else ""))
+                       + (f" Prefilters: {prefilters}." if prefilters else "")
+                       + (" Stress is obtained by integrating the original work-hardening derivative."
+                          if settings['domain'] == 'plastic' else ""))
         if 'curve' in fit:
             result = (f"<b>Calc UTS: {fit['stress_mpa']:.2f} MPa</b> at "
                       f"{fit['strain_pct']:.3f}% engineering strain. "
