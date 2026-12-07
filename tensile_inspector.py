@@ -742,7 +742,7 @@ def instron_uts_summary(fit, values):
     return text + ' · uniform EL not reported'
 
 
-def uts_inspection_figure(record, fit, *, reported_uts=np.nan, reported_uniform=np.nan):
+def uts_inspection_figure(record, fit, *, reported_uts=np.nan, reported_uniform=np.nan, full_curve=False):
     """Inspect the raw and fitted true stress and the analytic Considère crossing."""
     import plotly.graph_objects as go
     fig = go.Figure()
@@ -753,15 +753,25 @@ def uts_inspection_figure(record, fit, *, reported_uts=np.nan, reported_uniform=
     if not np.isfinite(centre):
         centre = instron_strain
     half_width = max(1., 2*fit['settings']['window_pct'])
-    visible = np.isfinite(x) & np.isfinite(y) & (x >= max(0., centre-half_width)) & (x <= centre+half_width)
-    raw_x, raw_y = x[visible]/100, y[visible]
-    fig.add_scatter(x=100*np.log1p(raw_x), y=(1+raw_x)*raw_y, mode='markers', name='Raw true stress',
-                    marker={'color': FIT_REVIEW_COLORS['measured'], 'size': 4, 'opacity': .55})
+    if full_curve:
+        # Preserve acquisition order and gaps. After necking, this conversion
+        # describes the recorded curve but not the local stress in the neck.
+        valid = np.isfinite(x) & np.isfinite(y) & (x > -100.)
+        raw_x, raw_y = np.where(valid, x/100, np.nan), np.where(valid, y, np.nan)
+        fig.add_scatter(x=100*np.log1p(raw_x), y=(1+raw_x)*raw_y, mode='lines', name='Raw true stress',
+                        line={'color': FIT_REVIEW_COLORS['measured'], 'width': 1.5}, connectgaps=False)
+    else:
+        visible = np.isfinite(x) & np.isfinite(y) & (x >= max(0., centre-half_width)) & (x <= centre+half_width)
+        raw_x, raw_y = x[visible]/100, y[visible]
+        fig.add_scatter(x=100*np.log1p(raw_x), y=(1+raw_x)*raw_y, mode='markers', name='Raw true stress',
+                        marker={'color': FIT_REVIEW_COLORS['measured'], 'size': 4, 'opacity': .55})
     if 'curve' in fit:
         knots = fit['curve'][0]
-        lo, hi = max(knots[0], centre-half_width), min(knots[-1], centre+half_width)
-        # Show nearby measured support on both sides here, unlike publication plots.
-        fitted_x = np.unique(np.r_[np.linspace(lo, hi, 400), fit['peak_polynomial'][:2], centre])
+        lo, hi = ((knots[0], knots[-1]) if full_curve else
+                  (max(knots[0], centre-half_width), min(knots[-1], centre+half_width)))
+        # Show measured fit support on both sides here, unlike publication plots.
+        fitted_x = np.unique(np.r_[np.linspace(lo, hi, 800 if full_curve else 400),
+                                   fit['peak_polynomial'][:2], centre])
         fitted_y, slope = evaluate_uts_fit(fit, fitted_x)
         factor = 1 + fitted_x/100
         true_x, true_y = 100*np.log1p(fitted_x/100), factor*fitted_y

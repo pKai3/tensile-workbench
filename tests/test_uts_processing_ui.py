@@ -75,6 +75,36 @@ class UtsProcessingControlsTests(unittest.TestCase):
                 self.assertGreaterEqual(first['figure'].layout.xaxis.range[1], marker.x[0])
                 self.assertGreaterEqual(first['figure'].layout.yaxis.range[1], marker.y[0])
 
+    def test_uts_full_curve_view_preserves_crossing_and_does_not_save(self):
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            root = Path(tmp)
+            make_fixture(root)
+            app = TensileWorkbench(root)
+            self.addCleanup(app.tables.clear)
+            app.tables.show_group_uts()
+            view = app.tables.uts_review
+            saved = deepcopy(app.store.data)
+            self.assertEqual(view.uts_extent.value, 'zoom')
+            zoom_raw = view.entries[0]['figure'].data[0]
+            zoom_cross = next(t for t in view.entries[0]['figure'].data if t.name == 'Calc UTS crossing')
+            view.uts_extent.value = 'full'
+            full = view.entries[0]['figure']
+            raw = full.data[0]
+            cross = next(t for t in full.data if t.name == 'Calc UTS crossing')
+            self.assertEqual(raw.mode, 'lines')
+            self.assertFalse(raw.connectgaps)
+            self.assertEqual(raw.x[0], 0)
+            self.assertGreater(raw.x[-1], max(zoom_raw.x))
+            self.assertLess(min(raw.x), min(zoom_raw.x))
+            np.testing.assert_allclose(cross.x, zoom_cross.x)
+            np.testing.assert_allclose(cross.y, zoom_cross.y)
+            self.assertGreaterEqual(full.layout.xaxis.range[1], raw.x[-1])
+            self.assertEqual(view.uts_full_note.layout.display, '')
+            view.uts_extent.value = 'zoom'
+            np.testing.assert_allclose(view.entries[0]['figure'].data[0].x, zoom_raw.x)
+            self.assertEqual(view.uts_full_note.layout.display, 'none')
+            self.assertEqual(app.store.data, saved)
+
     def test_group_preview_apply_and_inspect(self):
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
             root = Path(tmp)

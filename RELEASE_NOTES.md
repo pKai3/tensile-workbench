@@ -18,5 +18,8 @@
   **Group UTS fits**, with optional overrides by sample group. Separate chart filter controls
   no longer apply; the saved Calc UTS settings are the starting defaults.
 
+- **Group UTS fits** defaults to **UTS zoom** and can show the whole recorded trace in
+  **Full curve**. Calc UTS is a solid orange triangle in both Calculation inspector views.
+
 Use **Check for updates → Install update and restart** in the desktop app.
 Saved analyses, specimen overrides, data and output folders are preserved.

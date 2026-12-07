@@ -94,7 +94,16 @@ class GroupYieldReview:
                    'selected interval; check the fitted line against the surrounding curve too. '
                    'Use <b>Inspect / adjust</b> to open the specimen inspector. '
                    'Exclusions remain visible for review and are labelled on each card.</p>')
+        extent_controls = []
         if self.uts:
+            self.uts_extent = w.ToggleButtons(description='View:', options=[('UTS zoom', 'zoom'), ('Full curve', 'full')],
+                                              value='zoom', tooltips=['Zoom in around UTS and the crossing',
+                                                                       'Show the whole recorded curve in true coordinates'])
+            self.uts_extent.observe(self._extent_changed, names='value')
+            self.uts_full_note = w.HTML('<small>After necking, the converted trace is nominal true stress, '
+                                        'not the local stress in the neck. The fit and derivative only span their supported interval.</small>',
+                                        layout=w.Layout(display='none'))
+            extent_controls = [control_row(w, [self.uts_extent]), self.uts_full_note]
             uts_colors = {**colors, 'instron': INSTRON_UTS_COLOR}
             legend = ' &nbsp; '.join(layer_swatch(uts_colors[role], symbol, dash) + ' ' + label for label, role, symbol, dash in [
                 ('Raw true stress', 'measured', 'circle', None), ('Fitted true stress', 'fit', None, None),
@@ -111,7 +120,7 @@ class GroupYieldReview:
             w.HBox([self.shared_axes, self.columns, self.reset],
                    layout=w.Layout(flex_flow='row wrap', align_items='center', grid_gap='12px')),
             w.HTML('<div class="tw-plot-key-surface" style="padding:4px 6px;border-radius:3px">'
-                   + legend + '</div>'), self.status, self.plot,
+                   + legend + '</div>'), *extent_controls, self.status, self.plot,
         ], layout=w.Layout(width='100%', min_width='0'))
         self.group.observe(self._changed, names='value')
         self.show_excluded.observe(self._changed, names='value')
@@ -271,6 +280,10 @@ class GroupYieldReview:
         row = next((row for row in self.rows if row['group'] == self.group.value), None)
         self.group_badge.value = group_badge(row['group'], row.get('group_color'), row.get('group_label')) if row else ''
 
+    def _extent_changed(self, change):
+        self.uts_full_note.layout.display = '' if change['new'] == 'full' else 'none'
+        self._changed(change)
+
     def _changed(self, _):
         if not self.syncing:
             self._sync_group_badge()
@@ -353,7 +366,8 @@ class GroupYieldReview:
                     fit = specimen_uts(record, include_curve=True)
                     values = record.get('_review_reference', {}).get('values', {})
                     figure = uts_inspection_figure(record, fit, reported_uts=values.get('uts', np.nan),
-                                                   reported_uniform=values.get('uniform', np.nan))
+                                                   reported_uniform=values.get('uniform', np.nan),
+                                                   full_curve=self.uts_extent.value == 'full')
                     ranges = self._uts_ranges(figure)
                     calculation = {'fit': fit, 'figure': figure, 'instron_summary': instron_uts_summary(fit, values),
                                    'properties': {'Fit review required': bool(fit['reason'])}}
