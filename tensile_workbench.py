@@ -1488,7 +1488,11 @@ class TensileWorkbench:
         self.viewer.on_unfold = self._refresh_open_plots
         self.board = self.viewer.board
         self.details = w.Textarea(disabled=True, layout=w.Layout(width="98%", height="180px"))
+        from tensile_settings import uts_processing
         self.tables = PropertyTablesView(w, on_selection=self._specimen_changed,
+                                        uts_group_loader=lambda group: self.session._load(group),
+                                        get_uts_settings=lambda: uts_processing(self.store.data),
+                                        apply_uts_settings=self._apply_uts_settings,
                                         on_review=self._review_specimen_checks,
                                         inspect_loader=self._inspect_specimen, on_fit_apply=self._apply_specimen_fit,
                                         on_threshold=self._change_fit_threshold, on_failure_apply=self._apply_specimen_failure,
@@ -1552,22 +1556,11 @@ class TensileWorkbench:
         self.custom_variables_panel.set_title(0, 'Custom variables · shared by all analyses')
         self.custom_variables_panel.observe(lambda _: self._refresh_specimen_variables(), names='selected_index')
         self.custom_variable_tabs.observe(lambda _: self._refresh_specimen_variables(), names='selected_index')
-        from tensile_settings import UTS_DEFAULTS
-        self.uts_window = w.BoundedFloatText(value=UTS_DEFAULTS['window_pct'], min=.05, max=5., step=.05,
-            description='Window (strain pp):', style={'description_width': 'initial'})
-        self.uts_order = w.Dropdown(options=range(1, 6), value=UTS_DEFAULTS['poly_order'],
-            description='Polynomial order:', style={'description_width': 'initial'})
-        self.uts_apply = w.Button(description='Apply Calc UTS settings', button_style='primary')
-        self.uts_apply.on_click(self._apply_uts_settings)
-        self.uts_processing_status = w.HTML()
         self.uts_processing_panel = w.Accordion(children=[w.VBox([
-            w.HTML('<b>Calc UTS and Considère · all analyses</b><p>The moving polynomial fits engineering stress. '
-                   'The window is its full width in engineering strain percentage points. '
-                   'Use Calculation inspector → Calc UTS to compare the fitted and raw curves.</p>'),
-            control_row(w, [self.uts_window, self.uts_order]), self.uts_apply, self.uts_processing_status,
             w.HTML('<b>Standalone work hardening · this analysis</b>'),
             self.controls['poly_order'],
-            w.HTML('Derivative order applies only when the work-hardening local-polynomial filter is enabled.')])],
+            w.HTML('Derivative order applies when the work-hardening local-polynomial filter is enabled. '
+                   'Calc UTS smoothing is under Specimen properties → Group UTS fits.')])],
             selected_index=None)
         self.uts_processing_panel.set_title(0, 'Data processing')
         self.workspace_panels = {'processing': self.uts_processing_panel, 'order': self.display_order_panel, 'colours': self.labels_panel,
@@ -1580,7 +1573,7 @@ class TensileWorkbench:
             ('colours', 'Labels and colours', 'Set group labels, palette and custom colours for this analysis’s data and plots.'),
             ('variables', 'Custom variables', 'Edit group and specimen variables, shared by all analyses.'),
             ('gauge', 'Gauge reconstruction', 'Set target gauge lengths and enable reconstruction per sample group.'),
-            ('processing', 'Data processing', 'Set Calc UTS smoothing and polynomial derivative order.')):
+            ('processing', 'Data processing', 'Set the standalone work-hardening derivative order.')):
             button = w.Button(description=label, tooltip=tooltip, layout=w.Layout(width='auto', flex='0 1 auto'))
             button.on_click(lambda _, key=key: self._open_workspace_settings(key))
             self.workspace_tool_buttons[key] = button
@@ -1733,7 +1726,8 @@ class TensileWorkbench:
         self.saved_overrides = SavedOverridesView(w, self.store, self.session,
             before_apply=self.save_current, after_apply=self._saved_overrides_applied)
         for component in (self.move_review, self.saved_overrides, self.tables.inspector,
-                          self.tables.group_review, self.tables.yield_review, self.tables.comparison, self.viewer):
+                          self.tables.group_review, self.tables.yield_review, self.tables.uts_review,
+                          self.tables.comparison, self.viewer):
             component.activity = self.activity
         from tensile_page_layout import preferred_width
         self.pages = w.Tab(children=[self.analysis_ui, self.saved_overrides.ui], layout=preferred_width(w))
@@ -2009,12 +2003,6 @@ class TensileWorkbench:
         self.workspace_popup.close()
         if key == 'colours':
             self._sync_group_appearance()
-        if key == 'processing':
-            from tensile_settings import uts_processing
-            settings = uts_processing(self.store.data)
-            self.uts_window.value = settings['window_pct']
-            self.uts_order.value = settings['poly_order']
-            self.uts_processing_status.value = ''
         panel = self.workspace_panels[key]
         self._workspace_panel_open = key
         panel.selected_index = 0
@@ -2910,7 +2898,7 @@ class TensileWorkbench:
         self.session.set_project(self.store.data)
         self._results, self._signature = [], None
         self.export_button.disabled = True
-        self.viewer.clear('Specimen calculation settings changed. Update plots to use the saved fit/EL selections.')
+        self.viewer.clear('Specimen calculation settings changed. Update plots to use the saved settings.')
         self._show_saved()
         self._refresh_properties()
 
@@ -2928,20 +2916,15 @@ class TensileWorkbench:
         self.status.value = message
 
     @busy('Recalculating specimen properties…')
-    def _apply_uts_settings(self, _=None):
+    def _apply_uts_settings(self, settings):
         from tensile_settings import uts_processing
-        try:
-            if not self.save_current():
-                raise ValueError('The analysis could not be saved.')
-            project = deepcopy(self.store.data)
-            project['uts_processing'] = {'window_pct': self.uts_window.value, 'poly_order': self.uts_order.value}
-            uts_processing(project)
-            if project != self.store.data:
-                self.store.save(project)
-                self._fit_settings_saved()
-            self.uts_processing_status.value = 'Saved. Tables are updated; use Update plots to regenerate charts.'
-        except (ValueError, OSError, RuntimeError) as error:
-            self.uts_processing_status.value = '<b>Not saved:</b> ' + escape(str(error))
+        if not self.save_current():
+            raise ValueError('The analysis could not be saved.')
+        project = deepcopy(self.store.data)
+        project['uts_processing'] = uts_processing({'uts_processing': settings})
+        if project != self.store.data:
+            self.store.save(project)
+            self._fit_settings_saved()
 
     def _change_fit_threshold(self, value):
         threshold = validate_threshold(value)

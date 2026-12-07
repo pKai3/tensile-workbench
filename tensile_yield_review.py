@@ -8,8 +8,9 @@ import uuid
 import numpy as np
 
 from tensile_activity import busy
-from tensile_inspector import inspection_figure, inspection_ranges, layer_swatch
-from tensile_properties import DEFAULT_FIT_FRACTIONS, specimen_calculation
+from tensile_inspector import inspection_figure, inspection_ranges, layer_swatch, uts_inspection_figure
+from tensile_properties import DEFAULT_FIT_FRACTIONS, specimen_calculation, specimen_uts
+from tensile_settings import UTS_DEFAULTS, uts_processing
 from tensile_selection import DATA_MODES, specimen_id
 from tensile_plot_theme import apply_plot_theme
 
@@ -56,8 +57,11 @@ def yield_fit_figure(record, calculation, *, crop_range=None, reviewed=False):
 
 
 class GroupYieldReview:
-    def __init__(self, widgets, loader=None, on_inspect=None):
+    def __init__(self, widgets, loader=None, on_inspect=None, *, get_uts_settings=None, apply_uts_settings=None):
         self.w, self.loader, self.on_inspect = widgets, loader, on_inspect
+        self.get_uts_settings, self.apply_uts_settings = get_uts_settings, apply_uts_settings
+        self.uts = get_uts_settings is not None
+        self._saved_settings, self._draft_settings = None, None
         self.rows, self.entries, self._owned = [], [], []
         self.active, self.dirty, self.syncing = False, True, False
         self.generation, self._width = None, 1200
@@ -70,8 +74,9 @@ class GroupYieldReview:
                                      layout=w.Layout(width='auto'))
         self.columns = w.Dropdown(description='Columns:', options=[1, 2, 3], value=3,
                                   layout=w.Layout(width='150px'))
-        self.reset = w.Button(description='Reset zoom', icon='home', tooltip='Restore the yield-detail axes for all specimens in this view.', layout=w.Layout(width='auto'))
-        self.group.tooltip = 'Compare elastic fits and yield selections for every specimen in this group.'
+        self.reset = w.Button(description='Reset zoom', icon='home', tooltip='Restore the detail axes for all specimens in this view.', layout=w.Layout(width='auto'))
+        self.group.tooltip = ('Compare Calc UTS fits for every specimen in this group.' if self.uts
+                              else 'Compare elastic fits and yield selections for every specimen in this group.')
         self.shared_axes.tooltip = 'Use identical strain and stress ranges to compare specimen fits directly.'
         self.show_excluded.tooltip = 'Show excluded specimens for review without changing their inclusion.'
         self.status = w.HTML()
@@ -86,9 +91,17 @@ class GroupYieldReview:
                    'selected interval; check the fitted line against the surrounding curve too. '
                    'Use <b>Inspect / adjust</b> to open the specimen inspector. '
                    'Exclusions remain visible for review and are labelled on each card.</p>')
+        if self.uts:
+            legend = ' &nbsp; '.join(layer_swatch(color, symbol, dash) + ' ' + label for label, color, symbol, dash in [
+                ('Raw true stress', '#94a3b8', 'circle', None), ('Fitted true stress', '#2563eb', None, None),
+                ('Fitted derivative', '#d97706', None, 'dash'), ('Calc UTS', '#be185d', 'triangle-up', None)])
+            review_help = help_widget(w, 'Reviewing UTS fits',
+                'Compare specimens on the same axes. Preview applies the settings only to this grid; '
+                'Apply saves them for Calc UTS, uniform elongation and Considère across all analyses.')
         self.ui = w.VBox([
             control_row(w, [self.group, self.show_excluded, review_help]),
-            self.group_badge, w.HBox([self.shared_axes, self.columns, self.reset],
+            self.group_badge, *([self._build_uts_controls()] if self.uts else []),
+            w.HBox([self.shared_axes, self.columns, self.reset],
                    layout=w.Layout(flex_flow='row wrap', align_items='center', grid_gap='12px')),
             w.HTML('<div class="tw-plot-key-surface" style="padding:4px 6px;border-radius:3px">'
                    + legend + '</div>'), self.status, self.plot,
@@ -98,6 +111,88 @@ class GroupYieldReview:
         self.shared_axes.observe(lambda _: self._update_axes(), names='value')
         self.columns.observe(lambda _: self._resize(self._width), names='value')
         self.reset.on_click(lambda _: self._update_axes())
+
+    def _build_uts_controls(self):
+        w = self.w
+        style = {'description_width': 'initial'}
+        def value(key, label, bounds, step):
+            return w.BoundedFloatText(value=UTS_DEFAULTS[key], min=bounds[0], max=bounds[1],
+                step=step, description=label, style=style, layout=w.Layout(width='220px'))
+        self.uts_controls = {
+            'domain': w.Dropdown(options=[('Engineering strain', 'engineering'),
+                ('True plastic strain (work-hardening style)', 'plastic')], description='Fit in:',
+                style=style, layout=w.Layout(width='min(100%, 370px)')),
+            'window_pct': value('window_pct', 'Polynomial window (pp):', (.05, 5), .05),
+            'poly_order': w.Dropdown(options=range(1, 6), value=2, description='Polynomial order:',
+                                     style=style, layout=w.Layout(width='160px')),
+            'modulus_gpa': value('modulus_gpa', 'Modulus (GPa):', (1, 1000), 1.),
+            'despike': w.Checkbox(description='Hampel despiking', indent=False, layout=w.Layout(width='auto')),
+            'despike_window': value('despike_window', 'Hampel window (pp):', (.05, 5), .05),
+            'despike_sigma': value('despike_sigma', 'Hampel threshold (σ):', (1, 10), .5),
+            'median': w.Checkbox(description='Rolling median', indent=False, layout=w.Layout(width='auto')),
+            'median_window': value('median_window', 'Median window (pp):', (.05, 5), .05),
+        }
+        self.uts_preview = w.Button(description='Preview fits', icon='eye')
+        self.uts_apply = w.Button(description='Apply to all analyses', icon='check', button_style='primary',
+                                  disabled=self.apply_uts_settings is None)
+        self.uts_reset = w.Button(description='Use saved settings', icon='undo')
+        self.uts_status = w.HTML()
+        self.uts_preview.on_click(lambda _: self._use_uts_settings(save=False))
+        self.uts_apply.on_click(lambda _: self._use_uts_settings(save=True))
+        self.uts_reset.on_click(lambda _: self._reset_uts_settings())
+        for ctrl in self.uts_controls.values():
+            ctrl.observe(self._sync_uts_controls, names='value')
+        c = self.uts_controls
+        self._sync_uts_controls()
+        return w.VBox([
+            w.HTML('<b>Smoothing</b> · Windows are full widths in percentage points of the selected strain coordinate. '
+                   'Hampel and median run before the polynomial fit.'),
+            control_row(w, [c['domain'], c['window_pct'], c['poly_order'], c['modulus_gpa']]),
+            control_row(w, [c['despike'], c['despike_window'], c['despike_sigma'], c['median'], c['median_window']]),
+            control_row(w, [self.uts_preview, self.uts_apply, self.uts_reset]), self.uts_status])
+
+    def _sync_uts_controls(self, _=None):
+        c = self.uts_controls
+        c['modulus_gpa'].disabled = c['domain'].value != 'plastic'
+        c['despike_window'].disabled = c['despike_sigma'].disabled = not c['despike'].value
+        c['median_window'].disabled = not c['median'].value
+        if self._saved_settings is not None:
+            applied = self._draft_settings or self._saved_settings
+            if any(ctrl.value != applied[key] for key, ctrl in c.items()):
+                self.uts_status.value = 'Settings edited. Preview to compare fits or Apply to save.'
+
+    def _read_saved_uts(self):
+        if not self.uts:
+            return
+        saved = self.get_uts_settings()
+        if saved != self._saved_settings:
+            self._saved_settings, self._draft_settings = saved, None
+            for key, control in self.uts_controls.items():
+                control.value = saved[key]
+            self._sync_uts_controls()
+            self.uts_status.value = 'Showing saved settings.'
+            self.dirty = True
+
+    def _reset_uts_settings(self):
+        self._saved_settings = None
+        self._read_saved_uts()
+        self.render()
+
+    @busy('Updating Calc UTS fits…')
+    def _use_uts_settings(self, *, save):
+        try:
+            settings = uts_processing({'uts_processing': {k: control.value for k, control in self.uts_controls.items()}})
+            if save:
+                self.apply_uts_settings(settings)
+                self._read_saved_uts()
+                self._draft_settings = None
+                self.uts_status.value = 'Saved for all analyses. Tables are updated; use Update plots to regenerate charts.'
+            else:
+                self._draft_settings = settings
+                self.uts_status.value = '<b>Preview only.</b> Saved properties and charts are unchanged.'
+            self.render()
+        except Exception as error:
+            self.uts_status.value = '<b>Not applied:</b> ' + escape(str(error))
 
     def set_rows(self, rows):
         self.rows = list(rows)
@@ -116,6 +211,8 @@ class GroupYieldReview:
 
     def set_active(self, value):
         self.active = bool(value)
+        if self.active:
+            self._read_saved_uts()
         if self.active and self.dirty:
             self.render()
 
@@ -140,7 +237,7 @@ class GroupYieldReview:
     def clear(self):
         self.set_rows([])
         self._dispose()
-        self.status.value = 'Select sample groups to review their yield fits.'
+        self.status.value = 'Select sample groups to review their UTS fits.' if self.uts else 'Select sample groups to review their yield fits.'
 
     def _resize(self, width):
         self._width = max(200, int(width))
@@ -163,7 +260,21 @@ class GroupYieldReview:
                 entry['figure'].update_yaxes(range=y, autorange=False)
                 limit_zoom(entry['figure'])
 
-    @busy('Loading group yield fits…')
+    @staticmethod
+    def _uts_ranges(figure):
+        result = []
+        for field, fallback in (('x', [0., 10.]), ('y', [0., 1000.])):
+            values = [np.asarray(getattr(trace, field), float) for trace in figure.data]
+            values = np.concatenate(values) if values else np.array([])
+            values = values[np.isfinite(values)]
+            if len(values):
+                pad = max(.02, float(np.ptp(values)) * .06)
+                result.append([float(values.min()-pad), float(values.max()+pad)])
+            else:
+                result.append(fallback)
+        return result
+
+    @busy('Loading group fits…')
     def render(self):
         self._dispose()
         self.dirty = False
@@ -178,15 +289,23 @@ class GroupYieldReview:
         try:
             records = {specimen_id(record): record for record in self.loader(self.group.value)}
         except Exception as error:
-            self.status.value = '<b>Yield fits unavailable:</b> ' + escape(str(error))
+            self.status.value = '<b>Fits unavailable:</b> ' + escape(str(error))
             return
         calculated, failures = [], {}
         for row in rows:
             try:
                 record = records[row['id']]
-                calculation = specimen_calculation(record, record.get('_review_fit_fractions', DEFAULT_FIT_FRACTIONS))
-                ranges = inspection_ranges(calculation, 'yield',
-                    reported_ys=record.get('_review_reference', {}).get('values', {}).get('ys', np.nan))
+                if self.uts:
+                    if self._draft_settings is not None:
+                        record = {**record, '_uts_processing': self._draft_settings}
+                    fit = specimen_uts(record, include_curve=True)
+                    figure = uts_inspection_figure(record, fit)
+                    ranges = self._uts_ranges(figure)
+                    calculation = {'fit': fit, 'figure': figure, 'properties': {'Fit review required': bool(fit['reason'])}}
+                else:
+                    calculation = specimen_calculation(record, record.get('_review_fit_fractions', DEFAULT_FIT_FRACTIONS))
+                    ranges = inspection_ranges(calculation, 'yield',
+                        reported_ys=record.get('_review_reference', {}).get('values', {}).get('ys', np.nan))
                 calculated.append((row, record, calculation, ranges))
             except Exception as error:
                 failures[row['id']] = str(error)
@@ -214,18 +333,27 @@ class GroupYieldReview:
                 _, record, calculation, ranges = by_id[row['id']]
                 p = calculation['properties']
                 number = lambda value: f'{value:.2f}' if np.isfinite(value) else '—'
-                info += ('<br>' + escape(p['Fit method']) + ' · E ' + number(p['Fitted E (GPa)']) +
+                if self.uts:
+                    fit = calculation['fit']
+                    info += ('<br>' + escape(fit['reason']) if fit['reason'] else
+                             '<br>Calc UTS ' + number(fit['stress_mpa']) + ' MPa · uniform EL '
+                             + number(fit['strain_pct']) + '%')
+                    figure = calculation.pop('figure')
+                    figure.update_layout(height=300, showlegend=False, autosize=False,
+                                         margin={'l': 60, 'r': 12, 't': 25, 'b': 52}, font={'size': 11})
+                else:
+                    info += ('<br>' + escape(p['Fit method']) + ' · E ' + number(p['Fitted E (GPa)']) +
                          ' GPa · YS ' + number(p['Yield (MPa)']) + ' MPa')
-                reviewed = bool(row.get('reviewed_checks')) and not row.get('check_warning')
-                if reviewed:
-                    info += '<br><span style="color:var(--tw-muted,#64748b)">✓ Checks reviewed</span>'
-                elif p['Fit review required']:
-                    sensitivity = (p.get('Automatic fit sensitivity warning', '')
-                                   if p['Fit method'] == 'Automatic' else '')
-                    review_label = 'Fit sensitive to selected range' if sensitivity else 'Fit needs review · inspect for details'
-                    info += ('<br><span style="color:var(--tw-warning-text,#a65b00)" title="' + escape(sensitivity or p['Notes'], quote=True) +
-                             '">' + review_label + '</span>')
-                figure = yield_fit_figure(record, calculation, crop_range=crop, reviewed=reviewed)
+                    reviewed = bool(row.get('reviewed_checks')) and not row.get('check_warning')
+                    if reviewed:
+                        info += '<br><span style="color:var(--tw-muted,#64748b)">✓ Checks reviewed</span>'
+                    elif p['Fit review required']:
+                        sensitivity = (p.get('Automatic fit sensitivity warning', '')
+                                       if p['Fit method'] == 'Automatic' else '')
+                        review_label = 'Fit sensitive to selected range' if sensitivity else 'Fit needs review · inspect for details'
+                        info += ('<br><span style="color:var(--tw-warning-text,#a65b00)" title="' + escape(sensitivity or p['Notes'], quote=True) +
+                                 '">' + review_label + '</span>')
+                    figure = yield_fit_figure(record, calculation, crop_range=crop, reviewed=reviewed)
                 x_range, y_range = common if self.shared_axes.value else ranges
                 # Serialize the intended initial scales before mounting. Early
                 # widget relayout messages can otherwise be lost in Voilà.
@@ -238,8 +366,10 @@ class GroupYieldReview:
                 content.append(w.HTML('<b>Fit unavailable:</b> ' + escape(failures[row['id']])))
             heading = w.HTML('<div style="line-height:1.45;overflow-wrap:anywhere">' + info + '</div>',
                              layout=w.Layout(width='100%', min_width='0', height='84px', overflow='auto', margin='0'))
-            button = w.Button(description='Inspect / adjust', icon='search', disabled=self.on_inspect is None,
-                              tooltip='Open this specimen in the calculation inspector to review checks or preview a manual fit.',
+            button = w.Button(description='Inspect / adjust',
+                              icon='search', disabled=self.on_inspect is None,
+                              tooltip=('Open the saved Calc UTS fit in the specimen inspector.' if self.uts else
+                                  'Open this specimen in the calculation inspector to review checks or preview a manual fit.'),
                               layout=w.Layout(width='auto', align_self='flex-start'))
             def inspect(_, ident=row['id'], generation=token):
                 if generation == self.generation and self.on_inspect:

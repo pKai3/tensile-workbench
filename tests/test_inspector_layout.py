@@ -55,8 +55,8 @@ class InspectorLayoutTests(unittest.TestCase):
         self.payload = deepcopy(self.inspector._payload)
 
     def test_editors_below_checks_above_plot_and_outside_details_fold(self):
-        self.assertEqual(self.inspector.detail_tabs.get_title(1), 'Calc UTS')
-        children = list(self.inspector.detail_tabs.children[0].children)
+        self.assertIn(('UTS detail', 'uts'), self.inspector.view.options)
+        children = list(self.inspector.curve_details.children)
         start = children.index(self.inspector.checks)
         self.assertEqual(children[start:start + 5], [self.inspector.checks, self.inspector.review_actions, self.inspector.editor,
                                                    self.inspector.failure_editor, self.inspector.chart_box])

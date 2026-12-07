@@ -391,6 +391,9 @@ def specimen_calculation(record, fit_fractions=DEFAULT_FIT_FRACTIONS, r2_warning
               'Calc UTS method': UTS_METHOD, 'Calc UTS status': uts_result['reason'] or 'Resolved',
               'Calc UTS smoothing window (%)': uts_result['settings']['window_pct'],
               'Calc UTS polynomial order': uts_result['settings']['poly_order'],
+              'Calc UTS smoothing domain': uts_result['settings']['domain'],
+              'Calc UTS Hampel despiking': uts_result['settings']['despike'],
+              'Calc UTS rolling median': uts_result['settings']['median'],
               'Recorded peak stress (MPa)': uts_result['raw_stress_mpa'],
               'Recorded peak strain (%)': uts_result['raw_strain_pct']})
     raw_strain, raw_stress = uts_measurements(record)

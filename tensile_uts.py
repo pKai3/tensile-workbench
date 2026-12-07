@@ -2,13 +2,13 @@
 import numpy as np
 
 UTS_METHOD = 'Considère crossing of smoothed engineering stress (v1)'
-from tensile_settings import UTS_DEFAULTS, uts_processing
+from tensile_settings import uts_processing
 UTS_GRID_STEP_PCT = .01
 MAX_STRAIN_RECOIL_PCT = .10
 
 
 def fit_uts(strain_pct, stress_mpa, *, last_row=None, include_curve=False,
-            window_pct=UTS_DEFAULTS['window_pct'], poly_order=UTS_DEFAULTS['poly_order']):
+            **processing):
     """Smooth the measured curve, then find its strongest descending crossing.
 
     For engineering stress S(e), with e dimensionless:
@@ -16,7 +16,7 @@ def fit_uts(strain_pct, stress_mpa, *, last_row=None, include_curve=False,
     Find the interior maximum of the same fitted engineering curve, rather
     than differentiating a different (or already truncated) curve.
     """
-    settings = uts_processing({'uts_processing': {'window_pct': window_pct, 'poly_order': poly_order}})
+    settings = uts_processing({'uts_processing': processing})
     x, y = np.asarray(strain_pct, float), np.asarray(stress_mpa, float)
     result = {'strain_pct': np.nan, 'stress_mpa': np.nan, 'raw_row': None,
               'raw_strain_pct': np.nan, 'raw_stress_mpa': np.nan, 'reason': '',
@@ -60,16 +60,36 @@ def fit_uts(strain_pct, stress_mpa, *, last_row=None, include_curve=False,
     step = (grid[-1] - grid[0]) / (size - 1)
     if step <= 0:
         return {**result, 'reason': 'No advancing strain in the tensile segment'}
-    half = min((size - 1) // 2, max(2, (poly_order + 2)//2, round(window_pct / (2 * step))))
-    offsets = np.arange(-half, half + 1) / half
-    design = np.polynomial.polynomial.polyvander(offsets, poly_order)
-    projection = np.linalg.pinv(design)
-    weights = projection[0]
-    sampled = np.interp(grid, knots, sample)
-    smoothed = np.empty_like(sampled)
-    smoothed[half:-half] = np.convolve(sampled, weights[::-1], mode='valid')
-    smoothed[:half] = design[:half] @ (projection @ sampled[:2 * half + 1])
-    smoothed[-half:] = design[-half:] @ (projection @ sampled[-2 * half - 1:])
+    if settings['domain'] == 'plastic':
+        # Fit in the same strain coordinate as work hardening. Convert that
+        # stress fit back to engineering coordinates before solving Calc UTS.
+        E = 1000 * settings['modulus_gpa']
+        sigma = sample * (1 + knots / 100)
+        plastic = 100 * (np.log1p(knots / 100) - sigma / E)
+        # Discard repeated/decreasing plastic coordinates through the elastic
+        # toe; stay on the advancing tensile branch.
+        keep = (plastic >= 0) & np.r_[True, plastic[1:] > np.maximum.accumulate(plastic[:-1])]
+        if np.count_nonzero(keep) < 7:
+            return {**result, 'reason': 'Insufficient advancing true plastic strain for smoothing'}
+        p = plastic[keep]
+        p_grid = np.linspace(p[0], p[-1], size)
+        sig_fit, replaced = smooth_samples(np.interp(p_grid, p, sigma[keep]), p_grid, settings)
+        true_fit = p_grid / 100 + sig_fit / E
+        xx = 100 * np.expm1(true_fit)
+        yy = sig_fit * np.exp(-true_fit)
+        monotone = np.r_[True, xx[1:] > np.maximum.accumulate(xx[:-1])]
+        xx, yy = xx[monotone], yy[monotone]
+        if len(xx) < 7:
+            return {**result, 'reason': 'Plastic-strain fit cannot be mapped to advancing engineering strain'}
+        start, finish = max(grid[0], xx[0]), min(grid[-1], xx[-1])
+        if not start < finish:
+            return {**result, 'reason': 'Plastic-strain fit does not overlap the measured curve'}
+        grid = np.linspace(start, finish, size)
+        step = (finish - start) / (size - 1)
+        smoothed = np.interp(grid, xx, yy)
+    else:
+        smoothed, replaced = smooth_samples(np.interp(grid, knots, sample), grid, settings)
+    result['despiked_points'] = replaced
 
     j = int(np.argmax(smoothed))
     if not 0 < j < size - 1:
@@ -103,6 +123,30 @@ def fit_uts(strain_pct, stress_mpa, *, last_row=None, include_curve=False,
         result['curve'] = (grid, smoothed, slopes)
         result['peak_polynomial'] = (grid[j-1], grid[j+1], a/step**2)
     return result
+
+
+def smooth_samples(sampled, grid, settings):
+    """Shared Workbench prefilters followed by a centered polynomial fit."""
+    from tensile_filters import hampel_filter, rolling_median_filter
+    size = len(grid)
+    step = (grid[-1] - grid[0]) / (size - 1)
+    if settings['despike']:
+        sampled, replaced = hampel_filter(sampled, round(settings['despike_window']/step), settings['despike_sigma'])
+    else:
+        replaced = 0
+    if settings['median']:
+        sampled = rolling_median_filter(sampled, round(settings['median_window']/step))
+    order = settings['poly_order']
+    half = min((size - 1) // 2, max(2, (order + 2)//2, round(settings['window_pct'] / (2 * step))))
+    offsets = np.arange(-half, half + 1) / half
+    design = np.polynomial.polynomial.polyvander(offsets, order)
+    projection = np.linalg.pinv(design)
+    weights = projection[0]
+    smoothed = np.empty_like(sampled)
+    smoothed[half:-half] = np.convolve(sampled, weights[::-1], mode='valid')
+    smoothed[:half] = design[:half] @ (projection @ sampled[:2 * half + 1])
+    smoothed[-half:] = design[-half:] @ (projection @ sampled[-2 * half - 1:])
+    return smoothed, replaced
 
 
 def evaluate_uts_fit(fit, strain_pct):

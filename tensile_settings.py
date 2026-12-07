@@ -6,7 +6,9 @@ must not load the calculation stack or read specimen data.
 import math
 import re
 
-UTS_DEFAULTS = {'window_pct': .75, 'poly_order': 2}
+UTS_DEFAULTS = {'window_pct': .75, 'poly_order': 2, 'domain': 'engineering',
+                'despike': False, 'despike_window': .30, 'despike_sigma': 4.,
+                'median': False, 'median_window': .30, 'modulus_gpa': 115.}
 
 
 def uts_processing(project):
@@ -21,7 +23,17 @@ def uts_processing(project):
         raise ValueError('Calc UTS smoothing window must be 0.05–5 strain percentage points.')
     if isinstance(order, bool) or not isinstance(order, int) or not 1 <= order <= 5:
         raise ValueError('Calc UTS polynomial order must be 1–5.')
-    return {'window_pct': float(width), 'poly_order': order}
+    if values['domain'] not in ('engineering', 'plastic'):
+        raise ValueError('Choose engineering-strain or true-plastic-strain smoothing.')
+    for name in ('despike', 'median'):
+        if not isinstance(values[name], bool):
+            raise ValueError('Smoothing filters must be on or off.')
+    for name, low, high in (('despike_window', .05, 5), ('median_window', .05, 5),
+                            ('despike_sigma', 1, 10), ('modulus_gpa', 1, 1000)):
+        v = values[name]
+        if (isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not low <= v <= high):
+            raise ValueError(f'{name}: use a value between {low:g} and {high:g}.')
+    return {key: values[key] for key in UTS_DEFAULTS}
 
 
 GROUP_FAMILY = 'properties_by_group'

@@ -752,7 +752,8 @@ def uts_inspection_figure(record, fit):
 
 class SpecimenInspector:
     """Create one disposable interactive figure only when a specimen is selected."""
-    def __init__(self, widgets, loader=None, on_apply=None, on_failure_apply=None, on_review=None):
+    def __init__(self, widgets, loader=None, on_apply=None, on_failure_apply=None, on_review=None,
+                 on_uts_settings=None):
         self.w, self.loader = widgets, loader
         self.on_apply = on_apply
         self.on_failure_apply = on_failure_apply
@@ -767,10 +768,11 @@ class SpecimenInspector:
         self.previous = w.Button(description='Previous', icon='arrow-left', tooltip='Inspect the previous specimen in the current table order.', layout=w.Layout(width='auto'), disabled=True)
         self.next = w.Button(description='Next', icon='arrow-right', tooltip='Inspect the next specimen in the current table order.', layout=w.Layout(width='auto'), disabled=True)
         self.view = w.ToggleButtons(options=[('Yield detail', 'yield'), ('Failure detail', 'failure'),
-                                            ('Full curve', 'full')], value='yield')
+                                            ('UTS detail', 'uts'), ('Full curve', 'full')], value='yield')
         self.view.add_class('tw-inspector-view-switch')
         self.view.tooltips = ['Zoom to the elastic fit and 0.2% yield intersection.',
                               'Zoom to the selected failure endpoint and surrounding readings.',
+                              'Inspect the saved Calc UTS fit and its crossing.',
                               'Show the complete measured stress–strain curve.']
         self.reset = w.Button(description='Reset zoom', icon='home', tooltip='Restore the default axes for the selected detail view.', layout=w.Layout(width='auto'))
         self.gauge_overlay = w.Checkbox(description='Overlay measured / reconstructed', value=False, indent=False,
@@ -872,7 +874,7 @@ class SpecimenInspector:
         self.details_panel.set_title(0, 'Inspector controls and calculation details')
         from tensile_plot_picker import review_selector_css
         selector_style = w.HTML(review_selector_css('tw-inspector-view-switch',
-            ('detail_yield', 'detail_failure', 'detail_full')), layout=w.Layout(height='0', margin='0'))
+            ('detail_yield', 'detail_failure', 'detail_uts', 'detail_full')), layout=w.Layout(height='0', margin='0'))
         self.group_badge = w.HTML()
         self._presentation_rows = {}
         self.status.layout.width = 'auto'
@@ -880,18 +882,19 @@ class SpecimenInspector:
         self.uts_summary = w.HTML('Choose a specimen to inspect its Calc UTS fit.')
         self.uts_chart_box = w.VBox(layout=w.Layout(width='100%', min_width='0'))
         self.uts_chart_box.add_class('tw-plot-theme-host')
-        overview = w.VBox([w.HBox([self.view, self.reset, self.gauge_overlay],
-                                 layout=w.Layout(flex_flow='row wrap', align_items='center', grid_gap='10px', margin='4px 0 10px')),
-                          self.group_badge, self.gauge_status, self.checks, self.review_actions, self.editor, self.failure_editor,
-                          self.chart_box, self.layers_panel,
-                          self.details_panel], layout=w.Layout(width='100%', min_width='0'))
-        self.detail_tabs = w.Tab(children=[overview, w.VBox([self.uts_summary, self.uts_chart_box])],
-                                 layout=w.Layout(width='100%', min_width='0'))
-        self.detail_tabs.set_title(0, 'Curve and properties')
-        self.detail_tabs.set_title(1, 'Calc UTS')
-        self.detail_tabs.observe(lambda _: self._paint_uts(), names='selected_index')
+        self.curve_details = w.VBox([
+            self.gauge_status, self.checks, self.review_actions, self.editor, self.failure_editor,
+            self.chart_box, self.layers_panel, self.details_panel], layout=w.Layout(width='100%', min_width='0'))
+        self.uts_settings_button = w.Button(description='Adjust smoothing in Group UTS fits', icon='sliders-h',
+            disabled=on_uts_settings is None, layout=w.Layout(width='auto'))
+        if on_uts_settings is not None:
+            self.uts_settings_button.on_click(lambda _: on_uts_settings(self.choice.value))
+        self.uts_details = w.VBox([self.uts_summary, self.uts_settings_button, self.uts_chart_box],
+                                  layout=w.Layout(width='100%', min_width='0', display='none'))
         self.ui = w.VBox([selector_style, control_row(w, [self.choice, self.previous, self.next, self.status]),
-                          self.detail_tabs], layout=w.Layout(width='100%', min_width='0'))
+                          control_row(w, [self.view, self.reset, self.gauge_overlay]),
+                          self.group_badge, self.curve_details, self.uts_details],
+                         layout=w.Layout(width='100%', min_width='0'))
         self.choice.observe(self._selected, names='value')
         self.view.observe(self._view_changed, names='value')
         self.reset.on_click(lambda _: self._reset_zoom())
@@ -1036,9 +1039,16 @@ class SpecimenInspector:
         self._sync_layers()
 
     def _view_changed(self, _=None):
+        uts = self.view.value == 'uts'
+        self.uts_details.layout.display = '' if uts else 'none'
+        self.curve_details.layout.display = 'none' if uts else ''
+        self.gauge_overlay.layout.display = 'none' if uts else ''
         if self._painting or self._updating or self._payload is None:
             return
-        self._paint(self._payload, edit=self._draft if self.mode.value != 'inspect' else None)
+        if uts:
+            self._paint_uts()
+        else:
+            self._paint(self._payload, edit=self._draft if self.mode.value != 'inspect' else None)
 
     def clear(self):
         self._presentation_rows = {}
@@ -1368,14 +1378,17 @@ class SpecimenInspector:
         self._paint(self._payload, edit=self._draft if self.mode.value != 'inspect' else None)
 
     def _paint_uts(self):
-        if self.detail_tabs.selected_index != 1 or self._payload is None or self._uts_payload is self._payload:
+        if self.view.value != 'uts' or self._payload is None or self._uts_payload is self._payload:
             return
         import plotly.graph_objects as go
         record = self._payload['record']
         fit = specimen_uts(record, include_curve=True)
         settings = fit['settings']
+        coordinate = 'true plastic strain' if settings['domain'] == 'plastic' else 'engineering strain'
+        prefilters = ', '.join(name for key, name in (('despike', 'Hampel'), ('median', 'rolling median')) if settings[key])
         methodology = (f"Moving polynomial order {settings['poly_order']} · "
-                       f"{settings['window_pct']:.2f} engineering strain percentage-point window.")
+                       f"{settings['window_pct']:.2f} percentage-point window in {coordinate}."
+                       + (f" Prefilters: {prefilters}." if prefilters else ""))
         if 'curve' in fit:
             result = (f"<b>Calc UTS: {fit['stress_mpa']:.2f} MPa</b> at "
                       f"{fit['strain_pct']:.3f}% engineering strain. "
@@ -1385,7 +1398,7 @@ class SpecimenInspector:
         self.uts_summary.value = (f'<p>{result}</p><p>{methodology} '
             'The derivative is of the fitted true-stress curve, per unit total true strain. '
             'Post-crossing readings are shown only to inspect the fit, not as a post-necking material curve. '
-            'Change the fit under <b>Data processing</b>.</p>')
+            'Change smoothing under <b>Group UTS fits</b>.</p>')
         self.uts_chart_box.children = ()
         if self.uts_chart is not None:
             self.uts_chart.close()
@@ -1411,7 +1424,8 @@ class SpecimenInspector:
     def _paint(self, payload, edit=None, keep_zoom=False):
         import plotly.graph_objects as go
         from tensile_plotly import width_probe, limit_zoom
-        fig = inspection_figure(payload, self.view.value, edit=edit, show_gauge=self.gauge_overlay.value)
+        mode = 'full' if self.view.value == 'uts' else self.view.value
+        fig = inspection_figure(payload, mode, edit=edit, show_gauge=self.gauge_overlay.value)
         full_ranges = {'xaxis': fig.layout.xaxis.range, 'yaxis': fig.layout.yaxis.range}
         self._painting = True
         try:
@@ -1503,6 +1517,11 @@ class SpecimenInspector:
                 margin=dict(l=82, r=25, t=22, b=bottom), showlegend=False)
 
     def _reset_zoom(self):
+        if self.view.value == 'uts':
+            if self.uts_chart is not None:
+                self.uts_chart.update_xaxes(autorange=True)
+                self.uts_chart.update_yaxes(autorange=True)
+            return
         if self.chart is None or self._payload is None:
             return
         xrange, yrange = overlay_ranges(self._payload, self.view.value, self.gauge_overlay.value)

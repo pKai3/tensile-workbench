@@ -137,7 +137,8 @@ class YieldReviewTests(unittest.TestCase):
                 view = app.tables.yield_review
                 self.assertFalse(view.entries)
                 self.assertEqual(app.tables.tabs.get_title(3), 'Group yield fits')
-                self.assertEqual(app.tables.tabs.get_title(4), 'Calculation inspector')
+                self.assertEqual(app.tables.tabs.get_title(4), 'Group UTS fits')
+                self.assertEqual(app.tables.tabs.get_title(5), 'Calculation inspector')
                 app.tables.tabs.selected_index = 3
                 self.assertEqual(len(view.entries), 3)
                 entry = view.entries[1]
@@ -145,7 +146,7 @@ class YieldReviewTests(unittest.TestCase):
                 self.assertEqual(entry['calculation']['properties']['Elastic fit R2'], expected['Elastic fit R2'])
                 self.assertEqual(entry['calculation']['properties']['Fitted E (GPa)'], expected['Fitted E (GPa)'])
                 view.grid.children[1].children[-1].click()
-                self.assertEqual(app.tables.tabs.selected_index, 4)
+                self.assertEqual(app.tables.tabs.get_title(app.tables.tabs.selected_index), 'Calculation inspector')
                 self.assertEqual(app.tables.inspector.choice.value, entry['id'])
                 self.assertFalse(view.active)
                 self.assertEqual(before, (root / 'tensile_workbench.project.json').read_bytes())

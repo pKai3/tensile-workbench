@@ -372,7 +372,8 @@ def property_tables(records, spec, engine, instron, project=None):
                                 'Uniform elongation peak span (%)': p.get('Uniform elongation peak span (%)', np.nan),
                                 **{k: p.get(k) for k in ('Calc UTS method', 'Calc UTS status',
                                     'Recorded peak stress (MPa)', 'Recorded peak strain (%)',
-                                    'Calc UTS smoothing window (%)', 'Calc UTS polynomial order')},
+                                    'Calc UTS smoothing window (%)', 'Calc UTS polynomial order',
+                                    'Calc UTS smoothing domain', 'Calc UTS Hampel despiking', 'Calc UTS rolling median')},
                                 'UTS-compatible rows (review only)': reference.get('identity_review_note', ''),
                                 **fit_fields, 'Source File': row['source_file'], 'Source SHA256': row.get('source_sha256', ''),
                                 'R2 warning threshold': p['R2 warning threshold'], 'Fit Point Count': p['Fit point count'],
@@ -619,7 +620,8 @@ def summary_source_notice(samples):
 
 class PropertyTablesView:
     """Filterable, sortable HTML tables inside the existing Jupyter workbench."""
-    def __init__(self, widgets, on_selection=None, inspect_loader=None, on_fit_apply=None, on_threshold=None, on_failure_apply=None, group_loader=None, aligned_group_loader=None, on_review=None):
+    def __init__(self, widgets, on_selection=None, inspect_loader=None, on_fit_apply=None, on_threshold=None, on_failure_apply=None, group_loader=None, aligned_group_loader=None, on_review=None,
+                 uts_group_loader=None, get_uts_settings=None, apply_uts_settings=None):
         from tensile_inspector import SpecimenInspector
         from tensile_comparison import ComparisonView
         from tensile_group_review import GroupCurveReview
@@ -702,7 +704,8 @@ class PropertyTablesView:
         self.panels = [w.HTML(layout=w.Layout(width='100%', min_width='0', max_width='100%', overflow='hidden', margin='0')) for _ in range(2)]
         for panel in self.panels:
             panel.add_class('tw18-table-panel')
-        self.inspector = SpecimenInspector(w, loader=inspect_loader, on_apply=on_fit_apply, on_failure_apply=on_failure_apply, on_review=on_review)
+        self.inspector = SpecimenInspector(w, loader=inspect_loader, on_apply=on_fit_apply, on_failure_apply=on_failure_apply, on_review=on_review,
+            on_uts_settings=self.show_group_uts)
         self.specimens = SpecimenTable(on_selection=on_selection, on_inspect=self.open_inspector,
                                       layout=w.Layout(width='100%', min_width='0', margin='0'))
         self.specimen_help = w.Accordion(children=[self.panels[1]], selected_index=None,
@@ -713,16 +716,20 @@ class PropertyTablesView:
         self.group_review = GroupCurveReview(w, loader=group_loader, aligned_loader=aligned_group_loader,
                                            on_selection=on_selection, on_inspect=self.open_inspector)
         self.yield_review = GroupYieldReview(w, loader=group_loader, on_inspect=self.open_inspector)
+        from tensile_settings import uts_processing
+        self.uts_review = GroupYieldReview(w, loader=uts_group_loader, on_inspect=self.open_uts_inspector,
+            get_uts_settings=get_uts_settings or (lambda: uts_processing({})), apply_uts_settings=apply_uts_settings)
         summary_panel = w.VBox([w.HBox([self.summary_data_button]), self.panels[0], self.comparison.ui],
                                layout=w.Layout(width='100%', min_width='0'))
         self.tabs = w.Tab(children=[summary_panel, specimen_panel, self.group_review.ui,
-                                   self.yield_review.ui, self.inspector.ui],
+                                   self.yield_review.ui, self.uts_review.ui, self.inspector.ui],
                           layout=w.Layout(width='100%', min_width='0', margin='0'))
         for i, name in enumerate(['Summary', 'Specimens', 'Group curve review',
-                                  'Group yield fits', 'Calculation inspector']):
+                                  'Group yield fits', 'Group UTS fits', 'Calculation inspector']):
             self.tabs.set_title(i, name)
         self.tabs.observe(lambda change: self.group_review.set_active(change['new'] == 2), names='selected_index')
         self.tabs.observe(lambda change: self.yield_review.set_active(change['new'] == 3), names='selected_index')
+        self.tabs.observe(lambda change: self.uts_review.set_active(change['new'] == 4), names='selected_index')
         self.status = w.HTML('Select sample groups to load property tables.')
         self.source_status = notice_widget(w)
         table_help = help_widget(w, 'Tables and filters', 'Tables are independent of plot selection. Group statistics use sample SD and valid n. '
@@ -764,6 +771,7 @@ class PropertyTablesView:
         self._present_rows(rows)
         self.group_review.set_rows(rows)
         self.yield_review.set_rows(rows)
+        self.uts_review.set_rows(rows)
         self.render()
 
     def _populate_summary_data(self):
@@ -795,8 +803,18 @@ class PropertyTablesView:
         self.show_inspector()
         self.inspector.select(ident)
 
+    def show_group_uts(self, ident=None):
+        row = next((row for row in self.uts_review.rows if row['id'] == ident), None)
+        if row is not None:
+            self.uts_review.group.value = row['group']
+        self.tabs.selected_index = self.tabs.children.index(self.uts_review.ui)
+
+    def open_uts_inspector(self, ident):
+        self.inspector.view.value = 'uts'
+        self.open_inspector(ident)
+
     def show_inspector(self):
-        self.tabs.selected_index = 4
+        self.tabs.selected_index = self.tabs.children.index(self.inspector.ui)
 
     def clear(self, message='Select sample groups to load property tables.'):
         self.frames = {}
@@ -812,6 +830,7 @@ class PropertyTablesView:
         self.comparison.clear()
         self.group_review.clear()
         self.yield_review.clear()
+        self.uts_review.clear()
 
     def _filtered(self, frame):
         if frame.empty:

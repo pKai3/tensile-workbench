@@ -14,41 +14,57 @@ from workbench_project import validate_project
 
 
 class UtsProcessingControlsTests(unittest.TestCase):
-    def test_top_level_settings_refresh_tables_plots_and_inspector(self):
+    def test_group_preview_apply_and_inspect(self):
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
             root = Path(tmp)
             make_fixture(root)
             app = TensileWorkbench(root)
             self.addCleanup(app.tables.clear)
-            app.workspace_tool_buttons['processing'].click()
-            self.assertEqual(app._workspace_panel_open, 'processing')
-            self.assertEqual(app.uts_order.value, 2)
-            self.assertEqual(app.uts_window.value, .75)
+            app.tables.show_group_uts()
+            view = app.tables.uts_review
+            self.assertEqual(app.tables.tabs.get_title(app.tables.tabs.selected_index), 'Group UTS fits')
+            self.assertEqual(len(view.entries), 3)
+            settings = view.uts_controls
+            self.assertEqual(settings['poly_order'].value, 2)
+            self.assertEqual(settings['window_pct'].value, .75)
             state, spec = app.state(), app._current()['definition']
             before = app.session.property_tables(state, spec)
             first = before['tensile_samples'].iloc[0]
-            app.uts_window.value = 1.45
-            app.uts_order.value = 4
-            app.uts_apply.click()
-            self.assertEqual(app.store.data['uts_processing'], {'window_pct': 1.45, 'poly_order': 4})
+            settings['domain'].value = 'plastic'
+            settings['window_pct'].value = 1.45
+            settings['poly_order'].value = 4
+            settings['despike'].value = True
+            settings['median'].value = True
+            view.uts_preview.click()
+            self.assertIn('Preview only', view.uts_status.value)
+            self.assertNotIn('uts_processing', app.store.data)
+            self.assertTrue(all(entry['calculation']['fit']['settings']['domain'] == 'plastic' for entry in view.entries))
+            view.uts_apply.click()
+            self.assertIn('Saved for all analyses', view.uts_status.value)
+            self.assertEqual(app.store.data['uts_processing']['domain'], 'plastic')
             after = app.session.property_tables(state, spec)
             self.assertFalse(np.isclose(first['Uniform Elongation (%)'],
                                         after['tensile_samples'].iloc[0]['Uniform Elongation (%)']))
             self.assertTrue((after['specimen_diagnostics']['Calc UTS polynomial order'] == 4).all())
-            view = app.session.render({**state, 'family': FAMILY, 'graph_index': app._index()})
-            row = view['figure']._considere_rows[0]
+            plot = app.session.render({**state, 'family': FAMILY, 'graph_index': app._index()})
+            row = plot['figure']._considere_rows[0]
             self.assertEqual(row['uts_rate'], row['uts_stress'])
-            self.assertEqual(view['specimen_fit_policy']['uts_processing']['poly_order'], 4)
+            self.assertEqual(plot['specimen_fit_policy']['uts_processing']['poly_order'], 4)
+            button = view.grid.children[0].children[-1]
+            self.assertEqual(button.description, 'Inspect / adjust')
+            button.click()
             inspector = app.tables.inspector
-            inspector.select(first['Specimen ID'])
-            self.assertIsNone(inspector.uts_chart)
-            inspector.detail_tabs.selected_index = 1
+            self.assertEqual(inspector.choice.value, first['Specimen ID'])
+            self.assertEqual(inspector.view.value, 'uts')
+            self.assertEqual(app.tables.tabs.get_title(app.tables.tabs.selected_index), 'Calculation inspector')
             self.assertIn('order 4', inspector.uts_summary.value)
-            self.assertIn('1.45', inspector.uts_summary.value)
+            self.assertIn('true plastic strain', inspector.uts_summary.value)
             self.assertEqual(inspector.uts_chart.data[-1].name, 'Calc UTS crossing')
             self.assertAlmostEqual(inspector.uts_chart.data[-1].x[0],
                 100*np.log1p(after['tensile_samples'].iloc[0]['Uniform Elongation (%)']/100))
-            reordered = deepcopy(app.store.data)
-            reordered['uts_processing']['poly_order'] = 6
+            inspector.uts_settings_button.click()
+            self.assertEqual(app.tables.tabs.get_title(app.tables.tabs.selected_index), 'Group UTS fits')
+            rejected = deepcopy(app.store.data)
+            rejected['uts_processing']['poly_order'] = 6
             with self.assertRaisesRegex(ValueError, 'order'):
-                validate_project(reordered)
+                validate_project(rejected)

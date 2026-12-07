@@ -155,7 +155,7 @@ UTS. Representative work hardening uses the shared work-hardening settings;
 Considère uses the preprocessing fit that defines Calc UTS.
 The curve workbook identifies the selected specimens on separate sheets.
 
-Use **Data processing** above Specimen properties to change the Calc UTS smoothing window and polynomial order for all analyses. The standalone work-hardening derivative order is a separate per-analysis setting in the same panel. In **Calculation inspector → Calc UTS**, compare the raw and fitted stress with its derivative and inspect measured support on both sides of the crossing.
+Use **Specimen properties → Group UTS fits** to review specimen cards on shared or individual axes. Try engineering-strain or true-plastic-strain smoothing, with optional Hampel despiking and rolling median before the moving polynomial. **Preview fits** does not change saved results; **Apply to all analyses** updates Calc UTS, uniform elongation and Considère. **Inspect / adjust** opens the selected specimen in **Calculation inspector → UTS detail**, where the saved fit and both sides of the crossing are visible. The standalone work-hardening derivative order is a separate per-analysis setting under Data processing.
 
 **Considère criterion:** tick any combination of **Group average**, **Specimens by group**, **Representative**, and **All specimens overlaid** under **Work hardening**, then
 **Update plots**. **Specimens by group** creates one panel per group; **All specimens overlaid** overlays eligible specimens with one colour and specimen count per group, without averaging. Under **Plot layouts**, choose any combination: full
