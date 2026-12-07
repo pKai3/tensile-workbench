@@ -375,7 +375,10 @@ class ConsidereIntegration(unittest.TestCase):
             app.controls['groups'].value = ('Alloy A', 'Alloy B')
             app.family_boxes[OVERLAY_FAMILY].value = True
             app.controls['considere_layouts'].value = ('full', 'inset')
+            self.assertEqual(app.title_inputs[SPECIMEN_FAMILY].description, 'Specimen group plot title:')
+            self.assertEqual(app.title_inputs[OVERLAY_FAMILY].description, 'All specimens plot title:')
             project = deepcopy(app.session.project)
+            project['graphs'][0]['definition'].setdefault('workbench_titles', {})[OVERLAY_FAMILY] = 'B09 hardening'
             project['specimen_data_modes'] = {'Alloy B/coupon_3.csv': {
                 'mode': 'exclude_shape', 'reason': 'Synthetic omission'}}
             project['graphs'][0]['definition']['youngs_modulus_overrides'] = {'Alloy B': 99000}
@@ -383,6 +386,7 @@ class ConsidereIntegration(unittest.TestCase):
             app.update(save=False)
             self.assertEqual(len(app._results), 2, app.details.value)
             full, inset = app._results
+            self.assertEqual([r['figure'].axes[0].get_title() for r in app._results], ['B09 hardening']*2)
             figure = full['figure']
             self.assertTrue(figure._considere_is_overlay)
             expected = {f'Alloy A/coupon_{i}.csv' for i in (1,2,3)}

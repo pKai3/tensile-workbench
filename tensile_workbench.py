@@ -966,7 +966,6 @@ class PreviewSession:
                     fig = e.render_landmark_work_hardening_plot(models, curves, **common, **wh)
                 elif family in CONSIDERE_FAMILIES:
                     region = state['considere_region']
-                    title += ' · ' + CONSIDERE_LABELS[region]
                     specimen_group = None
                     colors, order = common['color_map'], common['group_order']
                     if family == CONSIDERE_SPECIMEN:
@@ -1546,8 +1545,8 @@ class TensileWorkbench:
             self.title_inputs[family].description = "Title:"
             if family in (CONSIDERE_SPECIMEN, CONSIDERE_OVERLAY, CONSIDERE_REPRESENTATIVE):
                 # All Considère choices use the same settings view.
-                self.title_inputs[family].description = {CONSIDERE_SPECIMEN: 'Specimen plot title:',
-                    CONSIDERE_OVERLAY: 'Overlay title:', CONSIDERE_REPRESENTATIVE: 'Representative plot title:'}[family]
+                self.title_inputs[family].description = {CONSIDERE_SPECIMEN: 'Specimen group plot title:',
+                    CONSIDERE_OVERLAY: 'All specimens plot title:', CONSIDERE_REPRESENTATIVE: 'Representative plot title:'}[family]
                 self.title_inputs[family].style.description_width = 'initial'
                 self.plot_settings[family] = self.plot_settings[CONSIDERE]
                 continue
