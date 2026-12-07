@@ -139,7 +139,13 @@ Research exclusions use file paths relative to the data folder, not absolute mac
 
 **Landmark plot counts:** the tensile legend uses `(n=8)` only when shape and all landmark-coordinate counts agree. Otherwise it distinguishes the populations, for example `(shape n=6; YS/UTS/EL n=8/8/7)`. The YS and UTS counts refer to strength; EL refers to failure elongation. Hover over a tensile landmark in Plotly (including the aligned group-review view) for its separate **Strain n** and **Stress n**; these govern the corresponding means and SD bars. The curve workbook already retains these counts in **Curve checks**. Landmark-derived WH legends show only `(shape n=6)`: the number of specimens contributing to the pre-peak shape. YS/UTS/UE are input anchors, not plotted WH points; their counts remain in the calculation log and curve export, not the WH legend. No YS/UTS error bars are added to WH plots. Pointwise-only plot counts are unchanged.
 
-**Considère criterion:** tick **Group average**, **By specimen**, or both in the same card under **Work hardening**, then
+**Representative work hardening** and **Considère → Representative** use one
+specimen per group, matching **Representative tensile curves**. Change the
+selection in **Representative tensile curves → Settings**. Both plots use only
+the measured loading branch through UTS and the shared work-hardening settings.
+The curve workbook identifies the selected specimens on separate sheets.
+
+**Considère criterion:** tick any combination of **Group average**, **By specimen**, and **Representative** under **Work hardening**, then
 **Update plots**. Under **Plot layouts**, choose any combination: full
 pre-UTS response, the necking region on its own, and full range with that
 region enlarged in a framed inset. The window follows the measured UTS

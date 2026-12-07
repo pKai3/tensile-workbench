@@ -421,15 +421,22 @@ def export_curves(results, engine, path):
                                    **wh_info})
         for identity, curve in getattr(view['figure'], '_considere_data', {}).items():
             by_specimen = view['figure']._considere_is_specimen
-            add('Considère specimens' if by_specimen else 'Considère curves', curve['export_label'],
-                curve['strain'], curve['stress'], extra={'hardening rate (MPa)': curve['rate']},
-                info={'Basis': 'Measured pre-peak specimen' if by_specimen else 'Pre-peak landmark average',
-                      'Specimen ID': identity if by_specimen else None, 'E (GPa)': curve['modulus_gpa']})
+            representative = family == 'work_hardening_considere_representative'
+            sheet = 'Considère representatives' if representative else 'Considère specimens' if by_specimen else 'Considère curves'
+            basis = 'Measured pre-peak representative' if representative else 'Measured pre-peak specimen' if by_specimen else 'Pre-peak landmark average'
+            add(sheet, curve['export_label'], curve['strain'], curve['stress'],
+                extra={'hardening rate (MPa)': curve['rate']},
+                info={'Basis': basis, 'Specimen ID': curve.get('specimen_id'), 'E (GPa)': curve['modulus_gpa']})
         for sheet, group, index, x, y in getattr(view['figure'], '_export_wh', []):
             if index is not None and wh is not None:
                 continue  # Individual WH is exported independently of plot visibility.
             label = group if index is None else group + ' · ' + records[group][index]['sample']
             info = {'Basis': 'Measured pre-peak response', 'View': view_number}
+            if sheet == 'WH representatives':
+                item = view['representatives'][group]
+                label = group + ' · ' + item['label']
+                info['Specimen ID'] = item['record']['specimen_id']
+                info['Basis'] = 'Measured pre-peak representative'
             if sheet == 'WH landmark':
                 landmark = models.get(group, {}).get('landmark') or {}
                 info.update({'Shape n': landmark.get('shape_n'),

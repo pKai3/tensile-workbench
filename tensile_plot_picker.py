@@ -4,9 +4,8 @@ from base64 import b64encode
 import anywidget
 from tensile_help import help_html
 from tensile_popup import SettingsPopup
-from tensile_considere import FAMILY as CONSIDERE, SPECIMEN_FAMILY as CONSIDERE_SPECIMEN
-
-CONSIDERE_CHOICES = (CONSIDERE, CONSIDERE_SPECIMEN)
+from tensile_considere import (FAMILY as CONSIDERE, SPECIMEN_FAMILY as CONSIDERE_SPECIMEN,
+                               REPRESENTATIVE_FAMILY as CONSIDERE_REPRESENTATIVE, FAMILIES as CONSIDERE_CHOICES)
 
 
 class CardClicks(anywidget.AnyWidget):
@@ -31,7 +30,7 @@ class CardClicks(anywidget.AnyWidget):
 
 SECTIONS = (
     ('Tensile response', ('landmark', 'pointwise', 'comparison', 'representative')),
-    ('Work hardening', ('work_hardening_landmark', 'work_hardening', 'work_hardening_comparison', CONSIDERE, CONSIDERE_SPECIMEN)),
+    ('Work hardening', ('work_hardening_landmark', 'work_hardening', 'work_hardening_comparison', 'work_hardening_representative', *CONSIDERE_CHOICES)),
     ('Properties & trends', ('ys_vs_el', 'uts_vs_el', 'properties_by_group', 'properties_by_specimen')),
 )
 
@@ -50,6 +49,10 @@ DESCRIPTIONS = {
                        'Calculate each specimen’s work-hardening rate, then average on a common true plastic-strain grid.'),
     'work_hardening_comparison': ('Compare both work-hardening methods.',
                                  'Overlay mean specimen work hardening and the derivative of the landmark mean. Modulus and filter settings stay linked.'),
+    'work_hardening_representative': ('Differentiate one representative per group.',
+                                      'Uses the same specimens as Representative tensile curves, through UTS.'),
+    CONSIDERE_REPRESENTATIVE: ('Compare the representative specimens through UTS.',
+                            'Uses the same specimens as Representative tensile curves, one per group.'),
     CONSIDERE: ('Compare flow stress and hardening at necking.',
                 'Overlay true stress and hardening through UTS, with full, necking-only and inset layouts, plus predicted necking strains.'),
     CONSIDERE_SPECIMEN: ('Compare individual specimens through UTS.',
@@ -130,7 +133,7 @@ def thumbnail(family):
                  '<path class="tw-sketch-green" d="M17 66Q19 25 32 24Q62 6 86 26L107 43"/>'
                  '<g class="tw-sketch-blue"><circle cx="32" cy="24" r="3"/>'
                  '<path d="M103 39l8 8m0-8-8 8"/></g>')
-    elif family in (CONSIDERE, CONSIDERE_SPECIMEN):
+    elif family in CONSIDERE_CHOICES:
         marks = ('<path class="tw-sketch-blue" d="M18 66Q23 34 38 33L103 25"/>'
                  '<path class="tw-sketch-blue" stroke-dasharray="4 3" d="M27 9Q43 19 62 25L103 39"/>'
                  '<path class="tw-sketch-blue" d="M103 20l4 8h-8Z" fill="currentColor"/>')
@@ -222,7 +225,7 @@ class PlotPicker:
         for heading, families in SECTIONS:
             cards = []
             for family in families:
-                if family == CONSIDERE_SPECIMEN:
+                if family in CONSIDERE_CHOICES and family != CONSIDERE:
                     continue
                 _, help_text = DESCRIPTIONS[family]
                 checkbox = boxes[family]
@@ -234,7 +237,8 @@ class PlotPicker:
                     box.tooltip = DESCRIPTIONS[choice][1]
                     box.add_class('tw-plot-choice')
                     if grouped:
-                        box.description = 'Group average' if choice == CONSIDERE else 'By specimen'
+                        box.description = {CONSIDERE: 'Group average', CONSIDERE_SPECIMEN: 'By specimen',
+                                           CONSIDERE_REPRESENTATIVE: 'Representative'}[choice]
                     controls.append(box)
                 sketch = w.HTML('<div title="' + escape(help_text, quote=True) + '">' + thumbnail(family) + '</div>', layout=w.Layout(width='112px', flex='0 0 112px', margin='0'))
                 heading_row = w.HBox([sketch, w.VBox(controls,

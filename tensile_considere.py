@@ -8,7 +8,8 @@ from tensile_order import ordered_groups
 
 FAMILY = 'work_hardening_considere'
 SPECIMEN_FAMILY = 'work_hardening_considere_specimen'
-FAMILIES = (FAMILY, SPECIMEN_FAMILY)
+REPRESENTATIVE_FAMILY = 'work_hardening_considere_representative'
+FAMILIES = (FAMILY, SPECIMEN_FAMILY, REPRESENTATIVE_FAMILY)
 LAYOUTS = (('Full range', 'full'), ('Necking region only', 'necking'), ('Full range with necking inset', 'inset'))
 LAYOUT_LABELS = {key: label for label, key in LAYOUTS}
 NECKING_DEFAULTS = {
@@ -126,17 +127,22 @@ def compute_considere(engine, landmark, *, youngs_modulus_mpa, **settings):
             'intersection': intersection, 'derivative_mae': derivative_mae, 'status': status}
 
 
+def prepeak_specimen_curve(engine, record):
+    x, y, _ = engine.loading_curve(record)
+    if len(x) > 1:
+        i = int(np.argmax(y))
+        return {'x': x, 'y': y, 'knots': (None, None, x[i]), 'mean_uts': y[i]}
+    return None
+
+
 def specimen_models(engine, records, group_label, swatches):
     """Prepare each included specimen's original loading branch, not its aligned shape."""
     models, colors = {}, {}
     for index, (record, label) in enumerate(zip(records, engine.scatter_specimen_labels(records))):
-        x, y, _ = engine.loading_curve(record)
         key = record['specimen_id']
-        model = models[key] = {'label': label, 'sample_group': group_label}
+        models[key] = {'label': label, 'sample_group': group_label,
+                       'landmark': prepeak_specimen_curve(engine, record)}
         colors[key] = swatches[index % len(swatches)]
-        if len(x) > 1:
-            i = int(np.argmax(y))
-            model['landmark'] = {'x': x, 'y': y, 'knots': (None, None, x[i]), 'mean_uts': y[i]}
     return models, colors
 
 
@@ -278,6 +284,8 @@ def render_considere(engine, models, *, title, region, color_map, name_overrides
         identity = {'group': model.get('sample_group', label)}
         if specimen_group is not None:
             identity['specimen'] = label
+        elif model.get('representative') is not None:
+            identity['specimen'] = model['representative']
         E = (youngs_modulus_overrides or {}).get(specimen_group or group, youngs_modulus_mpa)
         result = compute_considere(engine, model.get('landmark'), youngs_modulus_mpa=E,
             min_plastic_strain_percent=min_plastic_strain_percent, num_points=num_points,
@@ -286,7 +294,9 @@ def render_considere(engine, models, *, title, region, color_map, name_overrides
             rows.append({**identity, 'modulus_gpa': E / 1000, 'status':
                          model.get('landmark_diagnostic') or 'Pre-UTS curve unavailable'})
             continue
-        data[group] = {**result, 'export_label': f"{identity['group']} · {label}" if specimen_group else group}
+        specimen = identity.get('specimen')
+        data[group] = {**result, 'export_label': f"{group if not specimen_group else identity['group']} · {specimen}" if specimen else group,
+                       'specimen_id': model.get('representative_id', group if specimen_group else None)}
         rows.append({**{key: result[key] for key, _ in METRICS if key != 'group'}, **identity})
         plot_response(ax, group, label, result, color_map[group])
     if not data:
@@ -372,10 +382,13 @@ def metric_columns(by_specimen=False):
     return (METRICS[0], ('specimen', 'Specimen'), *METRICS[1:]) if by_specimen else METRICS
 
 
-def summary_html(rows, by_specimen=False):
+def summary_html(rows, by_specimen=False, representative=False):
     """Portable table for the plot card. The adjacent CSV retains full precision."""
     metrics = metric_columns(by_specimen)
-    caption = 'Considère results by specimen' if by_specimen else 'Considère results'
+    if representative:
+        metrics = metric_columns(True)
+    caption = ('Considère results · representative specimens' if representative else
+               'Considère results by specimen' if by_specimen else 'Considère results')
     header = ''.join(f'<th scope="col">{escape(label)}</th>' for _, label in metrics)
     def value(v):
         return '—' if v is None else f'{v:.3f}' if isinstance(v, float) else escape(str(v))
@@ -386,5 +399,6 @@ def summary_html(rows, by_specimen=False):
             '<p>Solid: true stress. Dashed: hardening rate. Triangles: measured UTS landmarks.</p>'
             '<p>Predicted necking is the first descending crossing before or at the UTS landmark. '
             'A dash means unavailable or no crossing. Derivative difference compares with the numerical '
-            'slope of the unsmoothed true stress curve, away from endpoints. Smoothing and landmark '
-            'averaging can leave a nonzero residual at UTS.</p>')
+            'slope of the unsmoothed true stress curve, away from endpoints. '
+            + ('Smoothing can leave a nonzero residual at UTS.</p>' if by_specimen or representative else
+               'Smoothing and landmark averaging can leave a nonzero residual at UTS.</p>'))

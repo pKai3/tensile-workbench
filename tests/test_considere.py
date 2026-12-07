@@ -13,7 +13,7 @@ from openpyxl import load_workbook
 
 from selection_fixture import make_fixture
 import tensile_core
-from tensile_considere import FAMILY, SPECIMEN_FAMILY, compute_considere, first_necking_crossing
+from tensile_considere import FAMILY, SPECIMEN_FAMILY, REPRESENTATIVE_FAMILY, compute_considere, first_necking_crossing
 from tensile_plotly import figure_to_plotly
 from tensile_workbench import TensileWorkbench
 
@@ -121,7 +121,8 @@ class ConsidereIntegration(unittest.TestCase):
             group, individual = [app.family_boxes[key] for key in (FAMILY, SPECIMEN_FAMILY)]
             card = picker.cards[FAMILY]
             self.assertIs(card, picker.cards[SPECIMEN_FAMILY])
-            self.assertEqual(card.children[0].children[1].children[-2:], (group, individual))
+            self.assertEqual(card.children[0].children[1].children[-3:],
+                             (group, individual, app.family_boxes[REPRESENTATIVE_FAMILY]))
             gear = picker.settings_buttons[FAMILY]
             self.assertIs(gear, picker.settings_buttons[SPECIMEN_FAMILY])
             self.assertTrue(gear.disabled)

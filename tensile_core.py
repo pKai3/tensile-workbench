@@ -1107,6 +1107,7 @@ def render_work_hardening_plot(
     preview=False,
     specimen_labels=None,
     group_order=(),
+    representative_labels=None,
 ):
     """
     Plot theta = d(true stress)/d(true plastic strain) up to uniform elongation.
@@ -1156,18 +1157,18 @@ def render_work_hardening_plot(
         if not wh_curves:
             continue
 
-        averaged = average_group_curves(
-            wh_curves,
-            num_points=num_points,
-        )
-        if averaged[0] is None:
-            continue
-
-        grid_pct, mean_theta, _, _ = averaged
+        if representative_labels is not None:
+            grid_pct, mean_theta = wh_curves[0]
+        else:
+            averaged = average_group_curves(wh_curves, num_points=num_points)
+            if averaged[0] is None:
+                continue
+            grid_pct, mean_theta, _, _ = averaged
         figure = plt.gcf()
         if not hasattr(figure, '_export_wh'):
             figure._export_wh = []
-        figure._export_wh.append(('WH specimen average', group_name, None, grid_pct, mean_theta))
+        sheet = 'WH representatives' if representative_labels is not None else 'WH specimen average'
+        figure._export_wh.append((sheet, group_name, None, grid_pct, mean_theta))
         if show_individual:
             figure._export_wh.extend(('WH individuals', group_name, i, x, y)
                                      for i, (x, y) in zip(wh_indices, wh_curves))
@@ -1185,8 +1186,12 @@ def render_work_hardening_plot(
             mean_theta,
             lw=1.8,
             color=color,
-            label=f"{get_display_name(group_name, name_overrides)} (n={len(wh_curves)})",
+            label=(get_display_name(group_name, name_overrides) if representative_labels is not None else
+                   f"{get_display_name(group_name, name_overrides)} (n={len(wh_curves)})"),
         )
+        if representative_labels is not None:
+            mean_line._tensile_hover_label = (f'{get_display_name(group_name, name_overrides)} · '
+                                                f'{representative_labels[group_name]} (representative)')
         mean_line._tensile_group = group_name
         plotted = True
 
