@@ -11,6 +11,24 @@ from tensile_plot_theme import DARK_BACKGROUND, dark_color
 
 
 class PlotlyPopupTests(unittest.TestCase):
+    def test_grouped_picker_and_arrows_switch_the_existing_popup(self):
+        fig, ax = plt.subplots()
+        self.addCleanup(plt.close, fig)
+        ax.plot([0, 1], [0, 1], label='Plot')
+        view = PlotlyView(w, w.Dropdown(options=[1]), w.IntSlider(value=640, min=300, max=1200))
+        self.addCleanup(view.clear)
+        view.set_items([
+            {'key': key, 'label': key, 'result': {'figure': fig}, 'gallery': (section, key, key)}
+            for key, section in [('a', 'Tensile response'), ('b', 'Work hardening')]
+        ])
+        self.assertEqual(view.focus_popup.events.plot_sections, ['Tensile response', 'Work hardening'])
+        view.open_focus('a')
+        original = view._popup_chart
+        view.focus_popup._handle_event(None, {'action': 'step_plot', 'direction': 1}, [])
+        self.assertEqual(view._focused_key, 'b')
+        self.assertIsNot(view._popup_chart, original)
+        self.assertEqual(view.focus_popup.overlay.layout.display, 'flex')
+
     def test_property_popup_keeps_each_group_colour_and_sd_bars(self):
         figure, axis = plt.subplots()
         self.addCleanup(plt.close, figure)

@@ -720,7 +720,7 @@ class PlotlyView:
         self._viewport_height = 0
         self.hint = help_widget(w, 'Interacting with plots', 'Drag to zoom; use the plot toolbar to pan or reset. Zoom-out stops at the initial view. Click legend entries to hide/show groups. '
                           'Dense lines show every Nth reading; use the specimen inspector for full detail. '
-                          'Calculations and publication exports use the full data.')
+                          'Use Left and Right in enlarged previews. Calculations and publication exports use the full data.')
         self.toolbar = control_row(w, [columns, plot_width, self.hint])
         self.empty = w.HTML('Choose plots and click Update plots.')
         self.board = w.GridBox(layout=w.Layout(width='100%', grid_gap='16px', align_items='flex-start'))
@@ -731,6 +731,7 @@ class PlotlyView:
         self.focus = w.VBox([self.choice, self.focus_content], layout=w.Layout(
             width='100%', min_width='0', overflow='hidden', grid_gap='10px'))
         self.focus_popup = SettingsPopup(w, on_close=self._focus_closed, width='1100px')
+        self.focus_popup.bind_plot_picker(self.choice)
         self.focus_popup.ui.add_class('tw-dismiss-outside-media')
         self.focus_popup.done.description = 'Close'
         self.focus_popup.done.tooltip = 'Return to all plots.'
@@ -749,7 +750,7 @@ class PlotlyView:
         self.gallery.clear()
         self.focus_content.children = ()
         self._selecting = True
-        self.choice.options = []
+        self.focus_popup.set_plot_choices([])
         self._selecting = False
         for widget in reversed(self._owned):
             widget.close()
@@ -793,7 +794,7 @@ class PlotlyView:
             cards.append(card)
         self.gallery.show(self._items, cards)
         self._selecting = True
-        self.choice.options = [(item['label'], item['key']) for item in items if item['key'] in self._frames]
+        self.focus_popup.set_plot_choices([item for item in self._items if item['key'] in self._frames])
         self._selecting = False
         self.empty.layout.display = 'none' if items else ''
         self.apply_layout()

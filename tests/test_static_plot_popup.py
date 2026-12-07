@@ -38,6 +38,34 @@ class StaticPlotPopupTests(unittest.TestCase):
         self.assertIsNone(view._focused_key)
         self.assertNotEqual(view.board.layout.display, 'none')
 
+    def test_arrow_navigation_groups_and_skips_unavailable_plots(self):
+        view = PlotView(w, w.Dropdown(options=[1]), w.IntSlider(value=640, min=300, max=1200))
+        self.addCleanup(view.clear)
+        result = {'figure': Figure(), 'svg': b'<svg/>'}
+        view.set_items([
+            {'key': key, 'label': key, 'result': result if key != 'b' else None,
+             'gallery': (section, key, key)}
+            for key, section in [('a','Tensile response'), ('b','Work hardening'),
+                                 ('c','Work hardening'), ('d','Properties & trends')]
+        ])
+        self.assertEqual(view.focus_popup.events.plot_sections,
+                         ['Tensile response', 'Work hardening', 'Properties & trends'])
+        def step(direction):
+            view.focus_popup._handle_event(None, {'action': 'step_plot', 'direction': direction}, [])
+        view.open_focus('a')
+        step(-1)
+        self.assertEqual(view._focused_key, 'a')
+        step(1)
+        self.assertEqual(view._focused_key, 'c')
+        step(1)
+        step(1)
+        self.assertEqual(view._focused_key, 'd')
+        step(-1)
+        self.assertEqual(view._focused_key, 'c')
+        view.close_focus()
+        step(1)
+        self.assertIsNone(view._focused_key)
+
 
 if __name__ == '__main__':
     unittest.main()

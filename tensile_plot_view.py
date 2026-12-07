@@ -37,6 +37,7 @@ class PlotView:
         self.focus = w.VBox([self.choice, self.viewport], layout=w.Layout(
             width='100%', min_width='0', overflow='hidden', grid_gap='10px'))
         self.focus_popup = SettingsPopup(w, on_close=self._focus_closed, width='1600px')
+        self.focus_popup.bind_plot_picker(self.choice)
         self.focus_popup.ui.add_class('tw-dismiss-outside-media')
         self.focus_popup.done.description = 'Close'
         self.focus_popup.done.tooltip = 'Return to all plots.'
@@ -45,7 +46,7 @@ class PlotView:
         self.focus_popup.dialog.layout.max_height = '90dvh'
         self.focus_popup.dialog.layout.padding = '16px'
         self.focus_popup.body.layout.overflow = 'hidden'
-        self.hint = help_widget(w, 'Viewing plots', 'Click a plot to enlarge it. Vector previews stay sharp at any size.')
+        self.hint = help_widget(w, 'Viewing plots', 'Click a plot to enlarge it. Use Left and Right to switch enlarged plots. Vector previews stay sharp at any size.')
         self.toolbar = control_row(w, [columns, plot_width, self.hint])
         self.ui = w.VBox([self.toolbar, self.empty, self.board, self.focus_popup.ui], layout=w.Layout(width='100%'))
         self.ui.add_class(self._scope)
@@ -63,7 +64,7 @@ class PlotView:
         self.gallery.clear()
         self._dispose_cards()
         self._items = []
-        self.choice.options = []
+        self.focus_popup.set_plot_choices([])
         self.focus_image.value = ''
         self.empty.value = escape(message)
         self.empty.layout.display = ''
@@ -115,7 +116,7 @@ class PlotView:
         self.empty.layout.display = 'none' if items else ''
         self._setting_focus = True
         try:
-            self.choice.options = [(item['label'], item['key']) for item in items if item.get('result') is not None]
+            self.focus_popup.set_plot_choices([item for item in self._items if item.get('result') is not None])
         finally:
             self._setting_focus = False
         self.apply_layout()
