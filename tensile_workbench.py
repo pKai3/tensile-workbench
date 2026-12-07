@@ -136,6 +136,15 @@ FAMILIES = [
     ("YS/UTS/EL by specimen", SPECIMEN_FAMILY),
 ]
 
+INDIVIDUAL_PLOT_FAMILIES = ('landmark', 'work_hardening_landmark')
+INDIVIDUAL_PLOT_OPTIONS = (
+    ('Follow Plot views', 'default'), ('Groups only', 'groups'),
+    ('With specimens', 'individuals'), ('Both versions', 'both'),
+)
+INDIVIDUAL_PLOT_VARIANTS = {'groups': (False,), 'individuals': (True,), 'both': (False, True)}
+INDIVIDUAL_PLOT_DEFAULTS = {f'{family}_specimen_display': 'default' for family in INDIVIDUAL_PLOT_FAMILIES}
+PLOT_DISPLAY_DEFAULTS = {**INDIVIDUAL_PLOT_DEFAULTS, 'landmark_wh_log_y': False}
+
 PROPERTY_FAMILIES = ('ys_vs_el', 'uts_vs_el')
 PROPERTY_DEFAULTS = {'property_error_bars': True,
                      **{family + '_mean_population': 'independent' for family in PROPERTY_FAMILIES},
@@ -406,7 +415,7 @@ class PreviewSession:
     def defaults(self, graph_index=0):
         result = deepcopy(self.project["graphs"][graph_index]["settings"])
         result['poly_order'] = self.uts_settings()['poly_order']
-        for key, value in {**PROPERTY_DEFAULTS, **GROUP_DEFAULTS, **NECKING_DEFAULTS}.items():
+        for key, value in {**PROPERTY_DEFAULTS, **GROUP_DEFAULTS, **NECKING_DEFAULTS, **PLOT_DISPLAY_DEFAULTS}.items():
             result.setdefault(key, deepcopy(value))
         result.setdefault("considere_min_true_strain", 0.0)
         result.setdefault("considere_max_true_strain", 0.0)
@@ -777,6 +786,10 @@ class PreviewSession:
         for key in ("families", "show_both_versions", "graph_index", VARIANTS_KEY, SPECIMEN_VARIANTS_KEY, *VIEW_ONLY_SETTINGS):
             key_state.pop(key, None)
         family = state["family"]
+        for setting in INDIVIDUAL_PLOT_DEFAULTS:
+            key_state.pop(setting, None)  # show_individuals selects the rendered variant.
+        if family != 'work_hardening_landmark':
+            key_state.pop('landmark_wh_log_y', None)
         for setting in ("considere_layout", "considere_layouts"):
             key_state.pop(setting, None)  # Region already selects the actual figure.
         if family not in CONSIDERE_FAMILIES or state.get('considere_region') == 'necking':
@@ -975,7 +988,8 @@ class PreviewSession:
                         representative_labels={g: item['label'] for g, item in representatives.items()},
                         representative_support=support, use_supplied_endpoint=True)
                 elif family == "work_hardening_landmark":
-                    fig = e.render_landmark_work_hardening_plot(models, curves, use_supplied_endpoint=True, **common, **wh)
+                    fig = e.render_landmark_work_hardening_plot(models, curves, use_supplied_endpoint=True,
+                        log_y=state.get('landmark_wh_log_y', False), **common, **wh)
                 elif family in CONSIDERE_FAMILIES:
                     region = state['considere_region']
                     specimen_group = None
@@ -1283,6 +1297,12 @@ class TensileWorkbench:
         self._check("show_individuals", "Show individual specimens")
         self._check("show_both_versions", "Display both with/without-individuals versions")
         self._check("landmark_error_bars", "Landmark ±1 SD bars")
+        self._check("landmark_wh_log_y", "Log Y scale")
+        self.controls['landmark_wh_log_y'].tooltip = 'Shows positive rates only. Does not change calculations or exported data.'
+        for family in INDIVIDUAL_PLOT_FAMILIES:
+            self.controls[f'{family}_specimen_display'] = w.Dropdown(
+                options=INDIVIDUAL_PLOT_OPTIONS, description='Specimens:', value='default',
+                style={'description_width': 'initial'}, layout=w.Layout(width='min(100%, 350px)'))
         self._check("property_error_bars", "Group mean ±1 SD bars · strength–EL plots")
         for family in PROPERTY_FAMILIES:
             self.controls[family + '_mean_population'] = w.Dropdown(
@@ -1597,6 +1617,10 @@ class TensileWorkbench:
                 self.plot_settings[family] = settings
                 continue
             local = [self.title_inputs[family]]
+            if family in INDIVIDUAL_PLOT_FAMILIES:
+                local.append(self.controls[f'{family}_specimen_display'])
+            if family == 'work_hardening_landmark':
+                local.append(self.controls['landmark_wh_log_y'])
             wh = family.startswith("work_hardening")
             property_plot = family in PROPERTY_FAMILIES
             axes_prefix = family if property_plot else ("wh" if wh else "tensile")
@@ -2065,7 +2089,7 @@ class TensileWorkbench:
             self.considere_overview_x_min_auto.value = state.get(
                 'considere_overview_x_min_auto', not state.get('considere_min_true_strain', 0))
             for key, control in self.controls.items():
-                value = state.get(key, {"color_palette": DEFAULT_PALETTE, "export_tables": False, "live_update": False, "plot_width": 640, "renderer": "static", "gallery_alignment": "left", "gallery_sizing": "same", "considere_min_true_strain": 0.0, "considere_max_true_strain": 0.0, **NECKING_DEFAULTS, **PROPERTY_DEFAULTS, **GROUP_DEFAULTS}.get(key, control.value))
+                value = state.get(key, {"color_palette": DEFAULT_PALETTE, "export_tables": False, "live_update": False, "plot_width": 640, "renderer": "static", "gallery_alignment": "left", "gallery_sizing": "same", "considere_min_true_strain": 0.0, "considere_max_true_strain": 0.0, **NECKING_DEFAULTS, **PROPERTY_DEFAULTS, **GROUP_DEFAULTS, **PLOT_DISPLAY_DEFAULTS}.get(key, control.value))
                 if key == "groups":
                     value = tuple(self.session.visible_groups(value))
                 if key == 'considere_min_true_strain' and self.considere_overview_x_min_auto.value:
@@ -3238,9 +3262,10 @@ class TensileWorkbench:
             for family, chart, group in charts:
                 chart_state = {**state, **chart['settings']} if chart else state
                 individual_chart = family == SPECIMEN_FAMILY
+                family_variants = INDIVIDUAL_PLOT_VARIANTS.get(state.get(f'{family}_specimen_display'), variants)
                 plot_variants = ([(False, region) for region in selected_layouts(state)] if family in CONSIDERE_FAMILIES else
                                  [(v, None) for v in ([True] if individual_chart else
-                                   [False] if family == 'work_hardening_representative' else variants)])
+                                   [False] if family == 'work_hardening_representative' else family_variants)])
                 for individuals, region in plot_variants:
                     label = dict((value, label) for label, value in FAMILIES)[family]
                     location = gallery_location(family, label)

@@ -1282,7 +1282,7 @@ def render_landmark_work_hardening_plot(
     youngs_modulus_mpa=YOUNGS_MODULUS_MPA, youngs_modulus_overrides=None,
     min_plastic_strain_percent=WH_MIN_PLASTIC_STRAIN_PERCENT, num_points=WH_POINTS,
     wh_filter_settings=None, preview=False, specimen_labels=None, group_order=(),
-    use_supplied_endpoint=False,
+    use_supplied_endpoint=False, log_y=False,
 ):
     """Plot the derivative of each landmark mean; optional faint specimen rates."""
     if not np.isfinite(youngs_modulus_mpa) or youngs_modulus_mpa <= 0:
@@ -1299,8 +1299,30 @@ def render_landmark_work_hardening_plot(
             print(f"[WARN] Modulus override '{group}' matches no selected data folder.", file=sys.stderr)
     figure, ax = plt.subplots(figsize=PLOT_FIGSIZE)
     plotted = False
-    all_rates = []
+    all_rates, log_rates = [], []
     x_max = 0.0
+    def visible_rate(rate):
+        if log_y:
+            log_rates.extend(rate[rate > 0])
+            return np.where(rate > 0, rate, np.nan)
+        return rate
+
+    def uts_marker(x, theta, strain, stress, modulus, color, group, label, *, individual=False):
+        # Locate the actual UTS in plastic strain rather than marking the
+        # rightmost data point if strain reverses near the end.
+        e = strain / 100
+        position = 100 * (np.log1p(e) - stress * (1 + e) / modulus)
+        if not np.isfinite(position) or not x[0]-1e-9 <= position <= x[-1]+1e-9:
+            return
+        rate = np.interp(position, x, theta)
+        if not np.isfinite(rate) or (log_y and rate <= 0):
+            return
+        marker, = ax.plot(position, rate, '^', color=color, ls='None',
+                          ms=4 if individual else 6, alpha=.38 if individual else 1,
+                          zorder=1.6 if individual else 3)
+        marker._tensile_series_key = group
+        marker._tensile_hover_label = label + ' · UTS'
+
     for group in ordered_groups(sorted(models), group_order):
         model = models[group]
         settings = {
@@ -1327,9 +1349,16 @@ def render_landmark_work_hardening_plot(
                 if individual is not None:
                     ix, iy, _ = individual
                     iv = np.isfinite(ix) & np.isfinite(iy)
-                    line, = ax.plot(ix[iv], iy[iv], color=color, alpha=.18, lw=.7)
-                    if specimen_index < len(labels):
-                        line._tensile_hover_label = f'{get_display_name(group, name_overrides)} · {labels[specimen_index]}'
+                    line, = ax.plot(ix, visible_rate(iy), color=color, alpha=.18, lw=.7, zorder=1.5)
+                    line._tensile_series_key = group
+                    specimen = labels[specimen_index] if specimen_index < len(labels) else f'Specimen {specimen_index + 1}'
+                    line._tensile_hover_label = f'{get_display_name(group, name_overrides)} · {specimen}'
+                    if iv.any():
+                        usable = np.flatnonzero(np.isfinite(strain) & np.isfinite(stress))
+                        if usable.size:
+                            peak = usable[-1] if use_supplied_endpoint else usable[np.argmax(np.asarray(stress)[usable])]
+                            uts_marker(ix, iy, strain[peak], stress[peak], settings['youngs_modulus_mpa'],
+                                       color, group, line._tensile_hover_label, individual=True)
                     if not hasattr(figure, '_export_wh'):
                         figure._export_wh = []
                     figure._export_wh.append(('WH individuals', group, specimen_index, ix[iv], iy[iv]))
@@ -1337,9 +1366,13 @@ def render_landmark_work_hardening_plot(
             figure._export_wh = []
         figure._export_wh.append(('WH landmark', group, None, x, theta))
         shape_n = landmark.get('shape_n', landmark.get('n', 0))
-        mean_line, = ax.plot(x, theta, color=color, lw=1.8,
+        mean_line, = ax.plot(x, visible_rate(theta), color=color, lw=1.8,
                 label=f"{get_display_name(group, name_overrides)} (shape n={shape_n})")
         mean_line._tensile_group = group
+        mean_line._tensile_series_key = group
+        if 'mean_uts' in landmark:
+            uts_marker(x, theta, landmark['knots'][2], landmark['mean_uts'], settings['youngs_modulus_mpa'],
+                       color, group, get_display_name(group, name_overrides))
         all_rates.extend(theta[theta >= 0].tolist())
         x_max = max(x_max, float(x[-1]))
         plotted = True
@@ -1355,7 +1388,22 @@ def render_landmark_work_hardening_plot(
     ax.set(title=title, xlabel="True plastic strain (%)",
            ylabel=r"Work-hardening rate, $\Theta$ (MPa)")
     ax.set_xlim(xlim if xlim is not None else (0, x_max * 1.03 if x_max > 0 else 1))
-    if ylim is not None:
+    if log_y:
+        ax.set_yscale('log', nonpositive='mask')
+        if not log_rates:
+            plt.close(figure)
+            raise ValueError('Log Y scale needs at least one positive hardening rate.')
+        low, high = ax.get_ylim()
+        if ylim is not None:
+            if ylim[1] <= 0:
+                plt.close(figure)
+                raise ValueError('Set a positive Y-axis maximum for log scale.')
+            high = ylim[1]
+            low = ylim[0] if ylim[0] > 0 else min(low, high / 10)
+            if low >= high:
+                low = high / 10
+        ax.set_ylim(low, high)
+    elif ylim is not None:
         ax.set_ylim(ylim)
     elif all_rates:
         robust_max = float(np.nanpercentile(all_rates, 99.0))
@@ -1364,7 +1412,9 @@ def render_landmark_work_hardening_plot(
     ax.legend()
     ax.grid(True, linestyle="--", alpha=.6)
     note = "Derivative of landmark-aligned mean, not mean specimen hardening rate."
-    note += "\nEnds at mean uniform elongation."
+    note += "\nTriangles: hardening rate at UTS."
+    if log_y:
+        note += " Log scale omits nonpositive rates."
     if show_individual:
         note += " Faint lines: individual specimens."
     print('[PLOT INFO] ' + note.replace('\n', ' '))

@@ -194,6 +194,68 @@ class LandmarkCountTests(unittest.TestCase):
                 np.testing.assert_array_equal(figure._export_wh[-1][4], result[1])
                 self.assertFalse(self.output.exists())
 
+    def test_landmark_wh_uts_markers_and_log_scale_are_display_only(self):
+        modulus = 115000.
+        landmark = {**synthetic_landmark(), 'mean_uts': 800.}
+        engineering = np.array([0., 5.8])
+        stress = np.array([0., 780.])
+        end = lambda e, y: 100 * (np.log1p(e/100) - y*(1+e/100)/modulus)
+        rates = np.linspace(1800., 600., 12)
+        rates[2] = -30.
+        landmark_result = (np.linspace(.2, end(6., 800.), 12), rates, None)
+        specimen_result = (np.linspace(.2, end(5.8, 780.), 12), rates, None)
+        for log_y in (False, True):
+            with patch.object(core, 'compute_landmark_work_hardening_curve', return_value=landmark_result), \
+                 patch.object(core, 'compute_work_hardening_curve', return_value=specimen_result), \
+                 redirect_stdout(io.StringIO()):
+                figure = core.render_landmark_work_hardening_plot(
+                    {'Alloy': {'landmark': landmark}}, {'Alloy': [(engineering, stress)]}, self.output,
+                    {'Alloy': '#336699'}, show_individual=True, use_supplied_endpoint=True,
+                    youngs_modulus_mpa=modulus, ylim=(0, 2500), preview=True, log_y=log_y)
+            ax = figure.axes[0]
+            specimen, specimen_uts, mean, mean_uts = ax.lines
+            self.assertLess(specimen.get_alpha(), .3)
+            self.assertEqual(mean.get_linestyle(), '-')
+            for marker, expected in ((specimen_uts, specimen_result), (mean_uts, landmark_result)):
+                self.assertEqual(marker.get_marker(), '^')
+                self.assertAlmostEqual(marker.get_xdata()[0], expected[0][-1])
+                self.assertEqual(marker.get_ydata()[0], expected[1][-1])
+            self.assertEqual(ax.get_yscale(), 'log' if log_y else 'linear')
+            self.assertEqual(np.isnan(specimen.get_ydata()[2]), log_y)
+            self.assertEqual(figure._export_wh[0][-1][2], -30.)
+            chart = figure_to_plotly(figure)
+            self.assertEqual(len({trace.legendgroup for trace in chart.data}), 1)
+            self.assertEqual([t.marker.symbol for t in chart.data if t.mode == 'markers'],
+                             ['triangle-up', 'triangle-up'])
+            if log_y:
+                self.assertGreater(ax.get_ylim()[0], 0)
+                self.assertEqual(chart.layout.yaxis.type, 'log')
+                np.testing.assert_allclose(10**np.asarray(chart.layout.yaxis.range), ax.get_ylim())
+
+    def test_landmark_tensile_and_hardening_specimen_settings_are_independent(self):
+        from selection_fixture import make_fixture
+        from tensile_workbench import TensileWorkbench
+        with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):
+            root = Path(directory)
+            make_fixture(root)
+            app = TensileWorkbench(root)
+            wh = 'work_hardening_landmark'
+            app.family_boxes['landmark'].value = True
+            app.family_boxes[wh].value = True
+            app.controls['landmark_specimen_display'].value = 'groups'
+            app.controls[wh + '_specimen_display'].value = 'both'
+            app.controls['landmark_wh_log_y'].value = True
+            app.update(save=False)
+            views = {(v['state']['family'], v['state']['show_individuals']): v['figure'] for v in app._results}
+            self.assertEqual(set(views), {('landmark', False), (wh, False), (wh, True)}, app.details.value)
+            self.assertEqual(views[('landmark', False)].axes[0].get_yscale(), 'linear')
+            self.assertEqual(views[(wh, True)].axes[0].get_yscale(), 'log')
+            self.assertTrue(any(line.get_alpha() == .18 for line in views[(wh, True)].axes[0].lines))
+            app.controls['landmark_specimen_display'].value = 'individuals'
+            app.update(save=False)
+            tensile = next(v['figure'] for v in app._results if v['state']['family'] == 'landmark')
+            self.assertTrue(any(line.get_alpha() == .18 for line in tensile.axes[0].lines))
+
     def test_wh_comparison_inherits_shape_only_legend(self):
         from tensile_workbench import PreviewSession
         result = (np.linspace(.2, 2., 10), np.linspace(2000., 800., 10), None)

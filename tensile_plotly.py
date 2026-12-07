@@ -26,7 +26,7 @@ def limit_zoom(figure, ranges=None):
                     low, high = sorted(map(float, values))
                 except (ValueError, TypeError):
                     continue
-                if np.isfinite([low, high]).all() and low < high:
+                if np.isfinite([low, high]).all() and low < high and axis.type != 'log':
                     axis.minallowed, axis.maxallowed = low, high
 
 
@@ -658,6 +658,8 @@ def _axis_to_plotly(ax, *, width=640, allow_empty=False):
         legend=dict(orientation='v', x=0, xanchor='left', yanchor='top',
                     tracegroupgap=8, groupclick='togglegroup', font=dict(size=11)),
         dragmode='zoom', hovermode='closest', uirevision='exploration')
+    if ax.get_yscale() == 'log':
+        result.update_yaxes(type='log', range=np.log10(ax.get_ylim()).tolist())
     if bars:
         # Offsets are already explicit, including bars on the secondary axis.
         result.update_layout(barmode='overlay')
