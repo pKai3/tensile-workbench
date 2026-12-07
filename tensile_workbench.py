@@ -1667,7 +1667,8 @@ class TensileWorkbench:
                 modulus = w.Accordion(children=[w.VBox([self.override_group, self.override_e_enabled, self.override_e, self.override_button])], selected_index=None)
                 modulus.set_title(0, "Per-group WH modulus")
                 if family in CONSIDERE_FAMILIES:
-                    local += [w.HTML("Stress and slope use the same preprocessing fit as Calc UTS. "
+                    local += [w.HTML("The solid line includes the elastic loading curve before the fit starts. "
+                                     "Where the fit has support, stress and slope use the Calc UTS fit. "
                                      "The modulus and minimum plastic strain only control where the dashed line starts."), modulus]
                 else:
                     local += [filters, modulus]

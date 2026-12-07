@@ -47,12 +47,13 @@ def first_necking_crossing(x, residual):
     return None
 
 
-def matched_fit_result(fits, end, peak, modulus, *, points=800, min_plastic=0.):
-    """Sample both quantities from the same engineering-stress function.
+def matched_fit_result(fits, end, peak, modulus, *, loading, points=800, min_plastic=0.):
+    """Use the same fit for stress and rate wherever the fit has support.
 
     Group fits are translated horizontally so their individual peaks align
     to the group Calc uniform strain. Translation and a constant stress scale
     preserve each zero engineering slope. Do not extrapolate any constituent.
+    Before the fit starts, show the measured or landmark loading curve only.
     """
     if not fits:
         return None
@@ -92,6 +93,14 @@ def matched_fit_result(fits, end, peak, modulus, *, points=800, min_plastic=0.):
     delta = np.abs(rate[1:-1] - numeric[1:-1])
     derivative_mae = float(np.median(delta[np.isfinite(delta)])) if np.isfinite(delta).any() else None
     x = strain*100
+    loading_x, loading_y = map(np.asarray, loading)
+    early = np.isfinite(loading_x) & np.isfinite(loading_y) & (loading_x > -100) & (loading_x < start)
+    prefix, indices = np.unique(loading_x[early], return_index=True)
+    prefix_true = 100 * np.log1p(prefix/100)
+    keep = prefix_true < x[0]
+    x = np.r_[prefix_true[keep], x]
+    stress = np.r_[(loading_y[early][indices] * (1 + prefix/100))[keep], stress]
+    rate = np.r_[np.full(np.count_nonzero(keep), np.nan), rate]
     return {'strain': x, 'stress': stress, 'rate': rate, 'modulus_gpa': modulus / 1000,
             'uts_strain': float(x[-1]), 'uts_stress': float(stress[-1]), 'uts_rate': float(rate[-1]),
             'uts_residual': float(residual[-1]), 'intersection': float(x[-1]), 'derivative_mae': derivative_mae,
@@ -115,7 +124,7 @@ def compute_considere(engine, landmark, *, youngs_modulus_mpa, **settings):
     if not np.isfinite(end) or not np.isfinite(peak) or end <= -100:
         return None
     if 'uts_fits' in landmark:
-        return matched_fit_result(landmark['uts_fits'], end, peak, E,
+        return matched_fit_result(landmark['uts_fits'], end, peak, E, loading=(landmark['x'], landmark['y']),
             points=settings.get('num_points', 800), min_plastic=settings.get('min_plastic_strain_percent', 0.))
     eng, stress_eng = np.asarray(landmark['x']), np.asarray(landmark['y'])
     valid = np.isfinite(eng) & np.isfinite(stress_eng) & (eng > -100) & (eng < end)
