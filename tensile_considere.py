@@ -12,6 +12,8 @@ FAMILY = 'work_hardening_considere'
 SPECIMEN_FAMILY = 'work_hardening_considere_specimen'
 REPRESENTATIVE_FAMILY = 'work_hardening_considere_representative'
 OVERLAY_FAMILY = 'work_hardening_considere_overlay'
+SPECIMEN_LABEL = 'Specimens by group'
+OVERLAY_LABEL = 'All specimens overlaid'
 FAMILIES = (FAMILY, SPECIMEN_FAMILY, REPRESENTATIVE_FAMILY, OVERLAY_FAMILY)
 LAYOUTS = (('Full range', 'full'), ('Necking region only', 'necking'), ('Full range with necking inset', 'inset'))
 LAYOUT_LABELS = {key: label for label, key in LAYOUTS}
@@ -419,13 +421,14 @@ def metric_columns(by_specimen=False):
     return (METRICS[0], ('specimen', 'Specimen'), *METRICS[1:]) if by_specimen else METRICS
 
 
-def summary_html(rows, by_specimen=False, representative=False):
+def summary_html(rows, by_specimen=False, representative=False, overlay=False):
     """Portable table for the plot card. The adjacent CSV retains full precision."""
     metrics = metric_columns(by_specimen)
     if representative:
         metrics = metric_columns(True)
     caption = ('Considère results · representative specimens' if representative else
-               'Considère results by specimen' if by_specimen else 'Considère results')
+               'Considère results · ' + OVERLAY_LABEL if overlay else
+               'Considère results · ' + SPECIMEN_LABEL if by_specimen else 'Considère results')
     header = ''.join(f'<th scope="col">{escape(label)}</th>' for _, label in metrics)
     def value(v):
         return '—' if v is None else f'{v:.3f}' if isinstance(v, float) else escape(str(v))

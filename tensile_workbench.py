@@ -16,7 +16,7 @@ from time import perf_counter
 from workbench_project import ProjectStore, ProjectConflict, validate_project
 from tensile_plot_view import DualPlotView, GroupCheckboxes
 from tensile_considere import (FAMILY as CONSIDERE, SPECIMEN_FAMILY as CONSIDERE_SPECIMEN,
-    REPRESENTATIVE_FAMILY as CONSIDERE_REPRESENTATIVE, OVERLAY_FAMILY as CONSIDERE_OVERLAY, prepeak_specimen_curve, FAMILIES as CONSIDERE_FAMILIES, LAYOUTS as CONSIDERE_LAYOUTS, LAYOUT_LABELS as CONSIDERE_LABELS, NECKING_DEFAULTS, metric_columns as considere_columns, render_considere, selected_layouts, specimen_models, summary_html, automatic_necking_window, window_y_limits)
+    REPRESENTATIVE_FAMILY as CONSIDERE_REPRESENTATIVE, OVERLAY_FAMILY as CONSIDERE_OVERLAY, SPECIMEN_LABEL, OVERLAY_LABEL, prepeak_specimen_curve, FAMILIES as CONSIDERE_FAMILIES, LAYOUTS as CONSIDERE_LAYOUTS, LAYOUT_LABELS as CONSIDERE_LABELS, NECKING_DEFAULTS, metric_columns as considere_columns, render_considere, selected_layouts, specimen_models, summary_html, automatic_necking_window, window_y_limits)
 from tensile_plot_picker import PlotPicker, review_selector_css, compact_button_css
 from tensile_popup import SettingsPopup
 from tensile_help import help_html, help_widget, control_row, notice_widget, HelpTooltips
@@ -122,8 +122,8 @@ FAMILIES = [
     ("Original work hardening", "work_hardening"),
     ("Compare both work-hardening methods", "work_hardening_comparison"),
     ("Considère criterion", CONSIDERE),
-    ("Considère by specimen", CONSIDERE_SPECIMEN),
-    ("Considère specimen overlay", CONSIDERE_OVERLAY),
+    (SPECIMEN_LABEL, CONSIDERE_SPECIMEN),
+    (OVERLAY_LABEL, CONSIDERE_OVERLAY),
     ("Representative work hardening", "work_hardening_representative"),
     ("Representative Considère", CONSIDERE_REPRESENTATIVE),
     ("Landmark tensile average", "landmark"),
@@ -1545,8 +1545,8 @@ class TensileWorkbench:
             self.title_inputs[family].description = "Title:"
             if family in (CONSIDERE_SPECIMEN, CONSIDERE_OVERLAY, CONSIDERE_REPRESENTATIVE):
                 # All Considère choices use the same settings view.
-                self.title_inputs[family].description = {CONSIDERE_SPECIMEN: 'Specimen group plot title:',
-                    CONSIDERE_OVERLAY: 'All specimens plot title:', CONSIDERE_REPRESENTATIVE: 'Representative plot title:'}[family]
+                self.title_inputs[family].description = {CONSIDERE_SPECIMEN: f'{SPECIMEN_LABEL} title:',
+                    CONSIDERE_OVERLAY: f'{OVERLAY_LABEL} title:', CONSIDERE_REPRESENTATIVE: 'Representative plot title:'}[family]
                 self.title_inputs[family].style.description_width = 'initial'
                 self.plot_settings[family] = self.plot_settings[CONSIDERE]
                 continue
@@ -3191,7 +3191,8 @@ class TensileWorkbench:
                             item['warning'] = getattr(result['figure'], '_tensile_variable_warning', '')
                         if region and region == selected_layouts(state)[0]:
                             item['summary_html'] = summary_html(result['figure']._considere_rows, family in (CONSIDERE_SPECIMEN, CONSIDERE_OVERLAY),
-                                                                family == CONSIDERE_REPRESENTATIVE)
+                                                                family == CONSIDERE_REPRESENTATIVE,
+                                                                family == CONSIDERE_OVERLAY)
                         self._results.append(result)
                         items.append({**item, "result": result})
                         messages.append(label + ":\n" + result["log"])

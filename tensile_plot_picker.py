@@ -6,7 +6,7 @@ from tensile_help import help_html
 from tensile_popup import SettingsPopup
 from tensile_considere import (FAMILY as CONSIDERE, SPECIMEN_FAMILY as CONSIDERE_SPECIMEN,
                                REPRESENTATIVE_FAMILY as CONSIDERE_REPRESENTATIVE, OVERLAY_FAMILY as CONSIDERE_OVERLAY,
-                               FAMILIES as CONSIDERE_CHOICES)
+                               FAMILIES as CONSIDERE_CHOICES, SPECIMEN_LABEL, OVERLAY_LABEL)
 
 
 class CardClicks(anywidget.AnyWidget):
@@ -240,9 +240,9 @@ class PlotPicker:
                     box.tooltip = DESCRIPTIONS[choice][1]
                     box.add_class('tw-plot-choice')
                     if grouped:
-                        box.description = {CONSIDERE: 'Group average', CONSIDERE_SPECIMEN: 'By specimen',
+                        box.description = {CONSIDERE: 'Group average', CONSIDERE_SPECIMEN: SPECIMEN_LABEL,
                                            CONSIDERE_REPRESENTATIVE: 'Representative',
-                                           CONSIDERE_OVERLAY: 'All specimens on one plot'}[choice]
+                                           CONSIDERE_OVERLAY: OVERLAY_LABEL}[choice]
                     controls.append(box)
                 sketch = w.HTML('<div title="' + escape(help_text, quote=True) + '">' + thumbnail(family) + '</div>', layout=w.Layout(width='112px', flex='0 0 112px', margin='0'))
                 heading_row = w.HBox([sketch, w.VBox(controls,

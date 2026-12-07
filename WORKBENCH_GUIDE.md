@@ -148,8 +148,8 @@ without being plotted. Specimens marked usable only through UTS retain a one-sid
 endpoint estimate; group landmark averages are unchanged.
 The curve workbook identifies the selected specimens on separate sheets.
 
-**Considère criterion:** tick any combination of **Group average**, **By specimen**, **Representative**, and **All specimens on one plot** under **Work hardening**, then
-**Update plots**. **By specimen** creates one panel per group; **All specimens on one plot** overlays eligible specimens with one colour and specimen count per group, without averaging. Under **Plot layouts**, choose any combination: full
+**Considère criterion:** tick any combination of **Group average**, **Specimens by group**, **Representative**, and **All specimens overlaid** under **Work hardening**, then
+**Update plots**. **Specimens by group** creates one panel per group; **All specimens overlaid** overlays eligible specimens with one colour and specimen count per group, without averaging. Under **Plot layouts**, choose any combination: full
 pre-UTS response, the necking region on its own, and full range with that
 region enlarged in a framed inset. The window follows the measured UTS
 points by default. In **Axis limits**, untick **Automatic necking window**
@@ -169,7 +169,7 @@ curves are supported. A nonzero UTS residual can result from smoothing and
 landmark averaging. The median derivative difference is a check against the
 unsmoothed true stress curve, not an uncertainty estimate. Export plots to
 save the selected layouts and the metrics CSV; include tables to export the plotted
-curves too. **By specimen** instead gives each selected group its
+curves too. **Specimens by group** instead gives each selected group its
 own plots in the selected layouts, with a colour per specimen and its own measured UTS.
 It uses measured pre-peak curves eligible for work hardening and leaves
 the group averages unchanged. Its metrics CSV and curve worksheet are separate.
