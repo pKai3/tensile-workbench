@@ -61,17 +61,19 @@ class SelectionTests(FixtureTests):
         self.app._specimen_changed('Alloy A/coupon_3.csv', True, '', action='mode', mode='after_uts')
         frames = self.frames()
         row = frames['tensile_summary'].iloc[0]
-        self.assertEqual((row['Available n'], row['Properties n'],
-                          row['Tensile shape n'], row['Pre-UTS shape n']), (3, 3, 1, 2))
+        self.assertEqual((row['Available n'], row['Tensile shape n'], row['Pre-UTS shape n']), (3, 1, 2))
         self.assertEqual(row['UTS (MPa) · Calc · n'], 3)
         html = summary_html(frames['tensile_summary_details'])
-        for label, count in (('Properties', 3), ('Tensile shape', 1), ('Pre-UTS shape', 2)):
+        for label, count in (('Tensile shape', 1), ('Pre-UTS shape', 2)):
             self.assertIn(f'{label}</span><span>{count} / 3</span>', html)
         copied = summary_copy_frame(frames['tensile_summary'], group_counts=True)
-        self.assertEqual(list(copied.columns[3:6]), ['Properties n', 'Tensile shape n', 'Pre-UTS shape n'])
+        self.assertEqual(list(copied.columns[3:5]), ['Tensile shape n', 'Pre-UTS shape n'])
+        self.assertIn('<th scope="row">UTS</th><td>3</td>', html)
+        self.assertIn('<th scope="row">EL</th><td>2</td>', html)
+        self.assertNotIn('Properties n', copied.columns)
         self.exclude('coupon_1.csv')
         row = self.frames()['tensile_summary'].iloc[0]
-        self.assertEqual((row['Properties n'], row['Tensile shape n'], row['Pre-UTS shape n']), (2, 0, 1))
+        self.assertEqual((row['Included n'], row['Tensile shape n'], row['Pre-UTS shape n']), (2, 0, 1))
 
     def test_global_inclusion_persists_and_graph_override_survives_reopen_and_copy(self):
         self.exclude()

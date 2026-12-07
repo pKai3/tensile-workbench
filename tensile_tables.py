@@ -17,7 +17,6 @@ from tensile_order import sort_group_frame
 from tensile_colors import group_badge
 
 GROUP_COUNTS = (
-    ('Properties n', 'Properties'),
     ('Tensile shape n', 'Tensile shape'),
     ('Pre-UTS shape n', 'Pre-UTS shape'),
 )
@@ -333,15 +332,6 @@ def property_tables(records, spec, engine, instron, project=None):
                                     for key, value in el_report.items()})
                 group_counts['Tensile shape n'] += curve_allowed({'_data_mode': mode})
                 group_counts['Pre-UTS shape n'] += curve_allowed({'_data_mode': mode}, prepeak=True)
-                # Count a specimen once if it contributes to any displayed property or source.
-                valid = [elongations[-1][key] for _, key in EL_SOURCE_FIELDS]
-                for label, _, field, ref_key in METRICS:
-                    if label == 'Failure elongation':
-                        continue
-                    for source, _ in property_table_sources(label):
-                        valid.append(properties[-1][field] if source == 'Calculated' else
-                                     references[-1]['values'].get(ref_key, np.nan))
-                group_counts['Properties n'] += bool(np.isfinite(np.asarray(valid, dtype=float)).any())
             identity = {'Included': included, 'Group': group, 'Sample': row['sample'],
                         'Data use mode': mode, 'Data use': DATA_MODES[mode],
                         'Global data use mode': selection['global_mode'],
@@ -557,6 +547,11 @@ def summary_html(details, color_map=None, group_labels=None):
       .tw-summary small {display:block;color:var(--tw-muted, #526170);}
       .tw-summary .tw-counts {display:grid;grid-template-columns:auto auto;column-gap:1ch;row-gap:1px;}
       .tw-summary .tw-count-label {text-align:left;color:var(--tw-muted, #526170);}
+      .tw-summary .tw-property-counts {width:100%;margin-top:.45em;font-size:.94em;}
+      .tw-summary .tw-property-counts th,.tw-summary .tw-property-counts td {
+        padding:0 .35em;position:static;background:none;border:0;text-align:right;}
+      .tw-summary .tw-count-source {color:var(--tw-muted, #526170);}
+      .tw-summary .tw-property-counts th:first-child {padding-left:0;text-align:left;}
       .tw-summary .property-start {border-left:1px solid var(--tw-border, #cbd5e1);}
       .tw-summary .tw-summary-stat {display:inline-grid;grid-template-columns:var(--tw-mean-width) var(--tw-pm-width) var(--tw-sd-width);column-gap:var(--tw-stat-gap);align-items:baseline;text-align:right;}
       .tw-summary .tw-summary-pm {text-align:center;}
@@ -578,7 +573,24 @@ def summary_html(details, color_map=None, group_labels=None):
         if count_lines:
             counts = ''.join(f'<span class="tw-count-label">{label}</span><span>{n} / {available}</span>'
                              for label, n in count_lines)
-            count_cell = f'<div class="tw-counts">{counts}</div>'
+            property_counts = []
+            for label, short_label in (('0.2% yield strength', 'YS'), ('UTS', 'UTS'),
+                                       ('Failure elongation', 'EL')):
+                by_source = data.loc[data.Property == label].set_index('Source')['n']
+                calc = int(by_source.get('Calculated', by_source.get('Calc', 0)))
+                instron = int(by_source.get('Instron', 0))
+                reconstructed = int(by_source.get('Reconstruct', 0))
+                property_counts.append(f'<tr><th scope="row">{short_label}</th><td>{calc}</td><td>{instron}</td>'
+                                       + (f'<td>{reconstructed}</td>' if label == 'Failure elongation' and reconstructed
+                                          else '<td></td>') + '</tr>')
+            reconstructed_heading = ('<th scope="col" class="tw-count-source">Recon.</th>'
+                                     if any(int(n) for n in data.loc[data.Source == 'Reconstruct', 'n'])
+                                     else '<th scope="col"></th>')
+            count_cell = (f'<div class="tw-counts">{counts}</div>'
+                          '<table class="tw-property-counts" aria-label="Valid specimens per property source">'
+                          '<thead><tr><td></td><th scope="col" class="tw-count-source">Calc</th><th scope="col" class="tw-count-source">Instron</th>'
+                          + reconstructed_heading + '</tr></thead><tbody>'
+                          + ''.join(property_counts) + '</tbody></table>')
         else:
             count_cell = f'{included}<small>of {available}</small>'
         result.append(f'<tr><td>{badge}</td><td>{count_cell}</td>')
@@ -954,7 +966,7 @@ class PropertyTablesView:
                 labels.append(escape(str(group)) + ': ' + escape(basis))
             basis_note = help_html('EL sources by group', '; '.join(labels) + '. Instron EL is reported separately, never used for identity verification.')
         self.panels[0].value = (help_html('Summary definitions', '<p>Mean ± sample SD of included specimens, not properties of an average curve. '
-                               'Properties n counts specimens supplying at least one valid Calc, Instron or reconstructed value. '
+                               'YS, UTS and failure EL counts are separate by source. Recon. is reconstructed EL. '
                                'Tensile shape n counts specimens eligible for the full curve; Pre-UTS shape n also includes '
                                'specimens usable only through UTS. Shape counts show selection eligibility, not fit success. '
                                'Counts use loaded specimens as the denominator. '
