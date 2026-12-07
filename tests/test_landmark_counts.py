@@ -255,6 +255,13 @@ class LandmarkCountTests(unittest.TestCase):
             app.update(save=False)
             tensile = next(v['figure'] for v in app._results if v['state']['family'] == 'landmark')
             self.assertTrue(any(line.get_alpha() == .18 for line in tensile.axes[0].lines))
+            app.controls[wh + '_specimen_display'].value = 'groups'
+            app.controls['landmark_wh_uts_bars'].value = True
+            app.update(save=False)
+            hardening = next(v['figure'] for v in app._results if v['state']['family'] == wh)
+            ax = hardening.axes[0]
+            self.assertEqual(len(ax.containers), 1)
+            self.assertFalse(any(line.get_alpha() == .18 for line in ax.lines))
 
     def test_wh_comparison_inherits_shape_only_legend(self):
         from tensile_workbench import PreviewSession

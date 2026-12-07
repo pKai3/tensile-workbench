@@ -143,7 +143,9 @@ INDIVIDUAL_PLOT_OPTIONS = (
 )
 INDIVIDUAL_PLOT_VARIANTS = {'groups': (False,), 'individuals': (True,), 'both': (False, True)}
 INDIVIDUAL_PLOT_DEFAULTS = {f'{family}_specimen_display': 'default' for family in INDIVIDUAL_PLOT_FAMILIES}
-PLOT_DISPLAY_DEFAULTS = {**INDIVIDUAL_PLOT_DEFAULTS, 'landmark_wh_log_y': False}
+PLOT_DISPLAY_DEFAULTS = {**INDIVIDUAL_PLOT_DEFAULTS, 'landmark_wh_log_y': False,
+                         'considere_specimen_context': 'off', 'considere_log_y': False,
+                         'considere_uts_bars': False, 'landmark_wh_uts_bars': False}
 
 PROPERTY_FAMILIES = ('ys_vs_el', 'uts_vs_el')
 PROPERTY_DEFAULTS = {'property_error_bars': True,
@@ -790,6 +792,12 @@ class PreviewSession:
             key_state.pop(setting, None)  # show_individuals selects the rendered variant.
         if family != 'work_hardening_landmark':
             key_state.pop('landmark_wh_log_y', None)
+            key_state.pop('landmark_wh_uts_bars', None)
+        if family != CONSIDERE:
+            key_state.pop('considere_specimen_context', None)
+            key_state.pop('considere_uts_bars', None)
+        if family not in CONSIDERE_FAMILIES:
+            key_state.pop('considere_log_y', None)
         for setting in ("considere_layout", "considere_layouts"):
             key_state.pop(setting, None)  # Region already selects the actual figure.
         if family not in CONSIDERE_FAMILIES or state.get('considere_region') == 'necking':
@@ -989,7 +997,8 @@ class PreviewSession:
                         representative_support=support, use_supplied_endpoint=True)
                 elif family == "work_hardening_landmark":
                     fig = e.render_landmark_work_hardening_plot(models, curves, use_supplied_endpoint=True,
-                        log_y=state.get('landmark_wh_log_y', False), **common, **wh)
+                        log_y=state.get('landmark_wh_log_y', False), uts_error_bars=state.get('landmark_wh_uts_bars', False),
+                        **common, **wh)
                 elif family in CONSIDERE_FAMILIES:
                     region = state['considere_region']
                     specimen_group = None
@@ -1035,7 +1044,22 @@ class PreviewSession:
                                     if specimen_id(r) in cohort]
                             selected_models[group] = {**model, 'landmark': {
                                 **landmark, 'uts_fits': [f for f in fits if 'curve' in f]}}
+                    context_mode = state.get('considere_specimen_context', 'off') if family == CONSIDERE else 'off'
+                    context = {}
+                    uts_bars = family == CONSIDERE and state.get('considere_uts_bars', False)
+                    if context_mode != 'off' or uts_bars:
+                        for group, model in selected_models.items():
+                            if not (landmark := model.get('landmark')):
+                                continue
+                            cohort = set(landmark['shape_specimens'])
+                            rows = [r for r in shape_records.get(group, []) if specimen_id(r) in cohort]
+                            items, _ = specimen_models(e, rows, e.get_display_name(group, common['name_overrides']),
+                                                        [colors[group]])
+                            context.update({key: {**item, 'overlay_group': group} for key, item in items.items()})
                     fig = render_considere(e, selected_models, title=title, region=region,
+                        specimen_overlay=context, show_specimens=context_mode != 'off',
+                        show_specimen_stress=context_mode == 'both', uts_error_bars=uts_bars,
+                        log_y=state.get('considere_log_y', False),
                         color_map=colors, name_overrides=common['name_overrides'], group_order=order,
                         specimen_group=specimen_group, overlay=family == CONSIDERE_OVERLAY, display_min=state.get('considere_min_true_strain', 0.0),
                         display_max=state.get('considere_max_true_strain', 0.0),
@@ -1298,6 +1322,16 @@ class TensileWorkbench:
         self._check("show_both_versions", "Display both with/without-individuals versions")
         self._check("landmark_error_bars", "Landmark ±1 SD bars")
         self._check("landmark_wh_log_y", "Log Y scale")
+        self._check("considere_log_y", "Log Y scale")
+        self._check("considere_uts_bars", "Landmark UTS error bars (±1 SD)")
+        self._check("landmark_wh_uts_bars", "Landmark UTS error bars (±1 SD)")
+        self.controls['considere_uts_bars'].tooltip = 'Spread in individual UTS true strain and true stress among included shape specimens.'
+        self.controls['landmark_wh_uts_bars'].tooltip = 'Spread in individual UTS plastic strain and hardening rate among included shape specimens.'
+        self.controls['considere_log_y'].tooltip = 'Nonpositive values are hidden on log scale; data are unchanged.'
+        self.controls['considere_specimen_context'] = w.Dropdown(
+            options=[('Off', 'off'), ('Hardening only', 'rate'), ('Stress and hardening', 'both')],
+            description='Faint specimens on group plot:', style={'description_width': 'initial'},
+            layout=w.Layout(width='min(100%, 460px)'))
         self.controls['landmark_wh_log_y'].tooltip = 'Shows positive rates only. Does not change calculations or exported data.'
         for family in INDIVIDUAL_PLOT_FAMILIES:
             self.controls[f'{family}_specimen_display'] = w.Dropdown(
@@ -1620,7 +1654,7 @@ class TensileWorkbench:
             if family in INDIVIDUAL_PLOT_FAMILIES:
                 local.append(self.controls[f'{family}_specimen_display'])
             if family == 'work_hardening_landmark':
-                local.append(self.controls['landmark_wh_log_y'])
+                local += [self.controls['landmark_wh_log_y'], self.controls['landmark_wh_uts_bars']]
             wh = family.startswith("work_hardening")
             property_plot = family in PROPERTY_FAMILIES
             axes_prefix = family if property_plot else ("wh" if wh else "tensile")
@@ -1640,7 +1674,8 @@ class TensileWorkbench:
                 self.title_inputs[family].description = 'Group plot title:'
                 self.title_inputs[family].style.description_width = 'initial'
                 local += [self.title_inputs[CONSIDERE_SPECIMEN], self.title_inputs[CONSIDERE_REPRESENTATIVE],
-                          self.title_inputs[CONSIDERE_OVERLAY], self.considere_layout_options]
+                          self.title_inputs[CONSIDERE_OVERLAY], self.controls['considere_specimen_context'],
+                          self.controls['considere_log_y'], self.controls['considere_uts_bars'], self.considere_layout_options]
             else:
                 local.append(axes)
             if family == GROUP_FAMILY:
@@ -3193,7 +3228,8 @@ class TensileWorkbench:
             if result['state']['family'] != family:
                 continue
             fig = result['figure']
-            data = fig._considere_data
+            data = fig._considere_axis_data
+            log_y = fig.axes[0].get_yscale() == 'log'
             (xlo, xhi), y_base = fig._considere_auto_base
             overview_min = (xlo if self.considere_overview_x_min_auto.value else
                             self.controls['considere_min_true_strain'].value)
@@ -3202,7 +3238,7 @@ class TensileWorkbench:
             values['overview_x'].append((xlo, xhi))
             if not (self.considere_overview_x_min_auto.value and self.considere_overview_x_auto.value):
                 window = (overview_min, overview_max)
-                y_overview = window_y_limits(data, window) if window[0] < window[1] else None
+                y_overview = window_y_limits(data, window, log_y=log_y) if window[0] < window[1] else None
             else:
                 y_overview = y_base
             if y_overview:
@@ -3211,7 +3247,7 @@ class TensileWorkbench:
             values['necking_x'].append(auto_window)
             neck_window = (auto_window if self.controls['considere_necking_auto'].value else
                            tuple(self.controls[k].value for k in ('considere_necking_min', 'considere_necking_max')))
-            if neck_window[0] < neck_window[1] and (y_neck := window_y_limits(data, neck_window)):
+            if neck_window[0] < neck_window[1] and (y_neck := window_y_limits(data, neck_window, log_y=log_y)):
                 values['considere_necking_ylim'].append(y_neck)
         for key, fields in boxes.items():
             for index, field in enumerate(fields):

@@ -235,14 +235,25 @@ def specimen_models(engine, records, group_label, swatches):
     return models, colors
 
 
-def plot_response(ax, group, label, result, color, *, overlay=False, legend=None):
+def uts_marker(ax, x, y, color, *, size=6, alpha=1, zorder=3, samples=()):
+    """Landmark marker with optional sample SD, not uncertainty on the mean."""
+    if len(samples) >= 2:
+        x_sd, y_sd = np.std(samples, axis=0, ddof=1)
+        yerr = y_sd if ax.get_yscale() != 'log' or y-y_sd > 0 else [[0.], [y_sd]]
+        return ax.errorbar([x], [y], xerr=x_sd, yerr=yerr, fmt='^', color=color, ms=size,
+                           alpha=alpha, zorder=zorder, capsize=3, elinewidth=1).lines[0]
+    marker, = ax.plot(x, y, '^', color=color, ms=size, alpha=alpha, zorder=zorder)
+    return marker
+
+
+def plot_response(ax, group, label, result, color, *, overlay=False, legend=None, uts_samples=()):
     solid, = ax.plot(result['strain'], result['stress'], color=color, lw=.95 if overlay else 1.8,
                      alpha=.72 if overlay else 1, label=label if legend is None else legend,
                      zorder=3 if overlay else 2)
     dashed, = ax.plot(result['strain'], result['rate'], color=color, lw=.85 if overlay else 1.6,
                       alpha=.50 if overlay else 1, ls='--')
-    peak_marker, = ax.plot(result['uts_strain'], result['uts_stress'], '^', color=color,
-                           ms=3.3 if overlay else 6, zorder=4 if overlay else 2)
+    peak_marker = uts_marker(ax, result['uts_strain'], result['uts_stress'], color,
+                             size=3.3 if overlay else 6, zorder=4 if overlay else 2, samples=uts_samples)
     for artist, quantity in ((solid, 'True stress'), (dashed, 'Hardening rate'), (peak_marker, 'Calc UTS landmark')):
         artist._tensile_group = group
         artist._tensile_series_key = group
@@ -260,7 +271,7 @@ def automatic_necking_window(data):
     return (max(data_start, earliest - before), latest + after)
 
 
-def window_y_limits(data, window):
+def window_y_limits(data, window, *, log_y=False):
     left, right = window
     visible = []
     for curve in data.values():
@@ -272,8 +283,14 @@ def window_y_limits(data, window):
             visible.extend(series[inside & np.isfinite(series)])
             edges = np.interp(window, x, series, left=np.nan, right=np.nan)
             visible.extend(edges[np.isfinite(edges)])
+    if log_y:
+        visible = [value for value in visible if value > 0]
     if visible:
         lo, hi = min(visible), max(visible)
+        if log_y:
+            lo, hi = np.log10([lo, hi])
+            pad = max(.025, (hi - lo) * .08)
+            return 10**(lo-pad), 10**(hi+pad)
         pad = max(25, (hi - lo) * .08)
         return lo - pad, hi + pad
     return None
@@ -281,7 +298,7 @@ def window_y_limits(data, window):
 
 def fit_window(ax, data, window):
     ax.set_xlim(window)
-    if (limits := window_y_limits(data, window)) is not None:
+    if (limits := window_y_limits(data, window, log_y=ax.get_yscale() == 'log')) is not None:
         ax.set_ylim(limits)
     else:
         ax.text(.5, .5, 'No data in the displayed strain window', transform=ax.transAxes, ha='center')
@@ -297,7 +314,7 @@ def detail_bounds(inset_x, inset_y, overview_x, overview_y):
     return left, max(bottom - dy, overview_y[0]), right, min(top + dy, overview_y[1])
 
 
-def inset_geometry(curves, overview_x, overview_y, aspect):
+def inset_geometry(curves, overview_x, overview_y, aspect, *, log_y=False):
     """Anchor the frame with an equal physical gap; fit it around visible curves."""
     gap_y = .105
     gap_x = gap_y / aspect
@@ -306,7 +323,11 @@ def inset_geometry(curves, overview_x, overview_y, aspect):
     left_x, left_y, right_x, right_y = [], [], [], []
     for x, y in curves:
         x = (np.asarray(x, dtype=float) - overview_x[0]) / (overview_x[1] - overview_x[0])
-        y = (np.asarray(y, dtype=float) - overview_y[0]) / (overview_y[1] - overview_y[0])
+        y = np.asarray(y, dtype=float)
+        if log_y:
+            with np.errstate(invalid='ignore', divide='ignore'):
+                y = np.log10(y)
+        y = (y - overview_y[0]) / (overview_y[1] - overview_y[0])
         if len(x) == 1:
             x, y = np.repeat(x, 2), np.repeat(y, 2)  # UTS marker.
         left_x.extend(x[:-1])
@@ -353,10 +374,14 @@ def draw_detail_callout(ax, inset, frame):
     fx, fy, fw, fh = frame
     ax.add_artist(Rectangle((fx, fy), fw, fh, transform=ax.transAxes, facecolor='white',
                             edgecolor=DETAIL_INK, linewidth=1, zorder=5.5))
-    bounds = detail_bounds(inset.get_xlim(), inset.get_ylim(), ax.get_xlim(), ax.get_ylim())
+    log_y = ax.get_yscale() == 'log'
+    scale = np.log10 if log_y else lambda limits: limits
+    bounds = detail_bounds(inset.get_xlim(), scale(inset.get_ylim()), ax.get_xlim(), scale(ax.get_ylim()))
     if bounds is None:
         return
     left, bottom, right, top = bounds
+    if log_y:
+        bottom, top = 10**bottom, 10**top
     ax.add_artist(Rectangle((left, bottom), right-left, top-bottom, fill=False, edgecolor=DETAIL_INK,
                            linewidth=.8, linestyle=(0, (4, 3)), zorder=2.3))
     for x, frame_x in ((left, fx), (right, fx+fw)):
@@ -368,9 +393,12 @@ def render_considere(engine, models, *, title, region, color_map, name_overrides
                      specimen_group=None, overlay=False, display_min=0.0, display_max=0.0, necking_window=None,
                      overview_ylim=None, necking_ylim=None, overview_min_auto=None,
                      youngs_modulus_mpa, youngs_modulus_overrides=None, min_plastic_strain_percent,
-                     num_points, wh_filter_settings):
+                     num_points, wh_filter_settings, specimen_overlay=None, show_specimens=False,
+                     show_specimen_stress=False, log_y=False, uts_error_bars=False):
     fig, ax = engine.plt.subplots(figsize=engine.PLOT_FIGSIZE)
-    rows, data = [], {}
+    rows, data, faint, samples_by_group = [], {}, {}, {}
+    if log_y:
+        ax.set_yscale('log', nonpositive='mask')
     is_specimen = specimen_group is not None or overlay
     for group in ordered_groups(sorted(models), group_order):
         model = models[group]
@@ -396,11 +424,45 @@ def render_considere(engine, models, *, title, region, color_map, name_overrides
         engine.plt.close(fig)
         detail = '; '.join(f"{row.get('specimen', row['group'])}: {row['status']}" for row in rows)
         raise ValueError('No usable pre-UTS curves.' + (' ' + detail if detail else ''))
+    for key, item in (specimen_overlay or {}).items():
+        group = item['overlay_group']
+        if group not in data:
+            continue
+        result = compute_considere(engine, item['landmark'], youngs_modulus_mpa=1000*data[group]['modulus_gpa'],
+            min_plastic_strain_percent=min_plastic_strain_percent, num_points=num_points, **wh_filter_settings)
+        if result is not None and uts_error_bars:
+            samples_by_group.setdefault(group, []).append((result['uts_strain'], result['uts_stress']))
+        if result is not None and show_specimens:
+            faint[key] = {**result, 'export_label': f"{item['sample_group']} · {item['label']}", 'specimen_id': key}
+    axis_data = {**data, **{key: {**item, 'stress': item['stress'] if show_specimen_stress else
+                                 np.full_like(item['stress'], np.nan)} for key, item in faint.items()}}
+    def visible_rate(values):
+        return np.where(values > 0, values, np.nan) if log_y else values
+
     counts = Counter(models[key]['overlay_group'] for key in data) if overlay else {}
     def draw_curves(axis):
+        for key, result in faint.items():
+            item = specimen_overlay[key]
+            group, label = item['overlay_group'], result['export_label']
+            color = color_map[group]
+            rates, = axis.plot(result['strain'], visible_rate(result['rate']), '--', color=color,
+                               lw=.7, alpha=.20, zorder=1.5)
+            artists = [(rates, 'Hardening rate')]
+            if show_specimen_stress:
+                stress, = axis.plot(result['strain'], visible_rate(result['stress']), color=color,
+                                    lw=.7, alpha=.20, zorder=1.5)
+                artists.append((stress, 'True stress'))
+            marker, = axis.plot(result['uts_strain'], result['uts_stress'], '^', color=color,
+                                ms=3.7, alpha=.40, zorder=1.7)
+            artists.append((marker, 'Calc UTS'))
+            for line, kind in artists:
+                line._tensile_series_key = group
+                line._tensile_hover_label = f'{label} · {kind}'
         seen = set()
         for key, result in data.items():
             model = models[key]
+            if log_y:
+                result = {**result, 'stress': visible_rate(result['stress']), 'rate': visible_rate(result['rate'])}
             label = model.get('label') or engine.get_display_name(key, name_overrides or {})
             if overlay:
                 group = model['overlay_group']
@@ -410,10 +472,10 @@ def render_considere(engine, models, *, title, region, color_map, name_overrides
                 plot_response(axis, group, f'{display_group} · {label}', result,
                               color_map[key], overlay=True, legend=legend)
             else:
-                plot_response(axis, key, label, result, color_map[key])
+                plot_response(axis, key, label, result, color_map[key], uts_samples=samples_by_group.get(key, ()))
     draw_curves(ax)
     fig._considere_auto_base = (ax.get_xlim(), ax.get_ylim())
-    detail_window = (necking_window if necking_window is not None else automatic_necking_window(data)) if region != 'full' else None
+    detail_window = (necking_window if necking_window is not None else automatic_necking_window(axis_data)) if region != 'full' else None
     window = detail_window if region == 'necking' else None
     if region != 'necking':
         left, right = ax.get_xlim()
@@ -425,14 +487,30 @@ def render_considere(engine, models, *, title, region, color_map, name_overrides
         if not min_is_auto or display_max > 0:
             window = (left, right if right > left else left + 1)
     if window is not None:
-        fit_window(ax, data, window)
-    y_limits = necking_ylim if region == 'necking' else overview_ylim
-    if y_limits is not None:
-        ax.set_ylim(y_limits)
+        fit_window(ax, axis_data, window)
+    def apply_y_limits(axis, limits):
+        if limits is None:
+            return
+        if log_y:
+            lo, hi = limits
+            if hi <= 0:
+                raise ValueError('Set a positive Y-axis maximum for log scale.')
+            if lo <= 0:
+                lo = min(axis.get_ylim()[0], hi/10)
+            limits = lo, hi
+        axis.set_ylim(limits)
+    apply_y_limits(ax, necking_ylim if region == 'necking' else overview_ylim)
     ax.set(xlabel='Total true strain (%)', ylabel='Stress and hardening rate (MPa)')
-    ax.set_title(title, pad=22)
-    ax.text(0, 1.015, 'Solid: true stress   ·   Dashed: hardening   ·   ▲: Calc UTS',
-            transform=ax.transAxes, fontsize=9, va='bottom')
+    ax.set_title(title, pad=32 if (faint or any(len(points) >= 2 for points in samples_by_group.values())) else 22)
+    caption = 'Solid: true stress   ·   Dashed: hardening   ·   ▲: Calc UTS'
+    extra_caption = []
+    if faint:
+        extra_caption.append('Faint: individual specimens')
+    if any(len(points) >= 2 for points in samples_by_group.values()):
+        extra_caption.append('UTS bars: ±1 specimen SD')
+    if extra_caption:
+        caption += '\n' + '   ·   '.join(extra_caption)
+    ax.text(0, 1.015, caption, transform=ax.transAxes, fontsize=9, va='bottom')
     handles, labels = ax.get_legend_handles_labels()
     if specimen_group is None:
         from matplotlib import rcParams
@@ -461,13 +539,16 @@ def render_considere(engine, models, *, title, region, color_map, name_overrides
     if region == 'inset':
         box = ax.get_position()
         aspect = box.width * fig.get_figwidth() / (box.height * fig.get_figheight())
-        curves = ((line.get_xdata(), line.get_ydata()) for line in ax.lines)
-        frame, positions = inset_geometry(curves, ax.get_xlim(), ax.get_ylim(), aspect)
+        caps = {id(line) for container in ax.containers for line in container.lines[1]}
+        curves = ((line.get_xdata(), line.get_ydata()) for line in ax.lines if id(line) not in caps)
+        overview_bounds = np.log10(ax.get_ylim()) if log_y else ax.get_ylim()
+        frame, positions = inset_geometry(curves, ax.get_xlim(), overview_bounds, aspect, log_y=log_y)
         inset = ax.inset_axes(positions, zorder=6, facecolor='white')
+        if log_y:
+            inset.set_yscale('log', nonpositive='mask')
         draw_curves(inset)
-        fit_window(inset, data, detail_window)
-        if necking_ylim is not None:
-            inset.set_ylim(necking_ylim)
+        fit_window(inset, axis_data, detail_window)
+        apply_y_limits(inset, necking_ylim)
         inset.set(xlabel='Total true strain (%)', ylabel='Stress and hardening rate (MPa)')
         inset.xaxis.label.set_visible(False)
         inset.yaxis.label.set_visible(False)
@@ -476,10 +557,14 @@ def render_considere(engine, models, *, title, region, color_map, name_overrides
         draw_detail_callout(ax, inset, frame)
         inset.locator_params(axis='x', nbins=5)
         inset.tick_params(labelsize=7, length=2)
-        inset.locator_params(axis='y', nbins=4)
+        if not log_y:
+            inset.locator_params(axis='y', nbins=4)
         inset.grid(True, linestyle='--', alpha=.4)
         fig._considere_inset = inset
     fig._considere_rows, fig._considere_data = rows, data
+    fig._considere_specimen_context = faint
+    fig._considere_specimen_stress = show_specimen_stress
+    fig._considere_axis_data = axis_data
     fig._considere_is_specimen = is_specimen
     fig._considere_is_overlay = overlay
     fig._considere_window = detail_window

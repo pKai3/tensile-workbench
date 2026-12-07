@@ -439,6 +439,7 @@ def _add_considere_inset(chart, inset, width):
     secondary = _axis_to_plotly(inset, width=width)
     xl, xh = inset.get_xlim()
     yl, yh = inset.get_ylim()
+    log_y = inset.get_yscale() == 'log'
     # Draw the inset on its own subplot, in the normal axes layer. A
     # raised trace on the overview can cover both subplots' tick labels.
     chart.add_trace(go.Scatter(x=[xl, xh, xh, xl, xl], y=[yl, yl, yh, yh, yl],
@@ -454,13 +455,17 @@ def _add_considere_inset(chart, inset, width):
                 ticks='outside', ticklen=3, tickfont={'size': 9})
     chart.update_layout(
         xaxis2={**axis, 'anchor': 'y2', 'range': [xl, xh], 'tickvals': xticks},
-        yaxis2={**axis, 'anchor': 'x2', 'range': [yl, yh], 'tickvals': yticks})
+        yaxis2={**axis, 'anchor': 'x2', 'type': 'log' if log_y else 'linear',
+                'range': np.log10([yl, yh]).tolist() if log_y else [yl, yh],
+                'tickvals': yticks if len(yticks) >= 2 else None})
     # A translucent grid above the opaque inset background remains visible.
     grid = dict(color='#8190a0', width=1, dash='solid')
     for direction in ('xaxis', 'yaxis'):
         chart.layout[direction].update(showgrid=True, gridcolor='rgba(129,144,160,.35)', griddash=grid['dash'])
-    segments = [f'M {t},{yl} L {t},{yh}' for t in xticks if xl < t < xh]
-    segments += [f'M {xl},{t} L {xh},{t}' for t in yticks if yl < t < yh]
+    grid_lo, grid_hi = np.log10([yl, yh]) if log_y else (yl, yh)
+    grid_y = np.log10(yticks) if log_y else yticks
+    segments = [f'M {t},{grid_lo} L {t},{grid_hi}' for t in xticks if xl < t < xh]
+    segments += [f'M {xl},{t} L {xh},{t}' for t in grid_y if grid_lo < t < grid_hi]
     if segments:
         chart.add_shape(type='path', path=' '.join(segments), xref='x2', yref='y2',
                         name='Inset grid', opacity=.35, line=grid)
@@ -484,7 +489,8 @@ def _position_detail_callout(chart, view_x, view_y):
     margin = layout.margin
     aspect = max(1, layout.width - margin.l - margin.r) / max(1, layout.height - margin.t - margin.b)
     series = ((trace.x, trace.y) for trace in chart.data if trace.xaxis in (None, 'x') and trace.visible not in (False, 'legendonly'))
-    (fx, fy, fw, fh), (ix, iy, iw, ih) = inset_geometry(series, view_x, view_y, aspect)
+    log_y = layout.yaxis.type == 'log'
+    (fx, fy, fw, fh), (ix, iy, iw, ih) = inset_geometry(series, view_x, view_y, aspect, log_y=log_y)
     layout.xaxis2.domain, layout.yaxis2.domain = (ix, ix+iw), (iy, iy+ih)
     for shape in layout.shapes:
         if shape.name in ('Inset frame', 'Inset surround'):
@@ -499,6 +505,8 @@ def _position_detail_callout(chart, view_x, view_y):
     if bounds is None:
         return
     left, bottom, right, top = bounds
+    if log_y:
+        bottom, top, c = 10**bottom, 10**top, 10**c
     box.update(x0=left, x1=right, y0=bottom, y1=top)
     for leader, source_x, target_x in zip(leaders, (left, right), (a, b)):
         leader.update(x0=source_x, y0=top, x1=target_x, y1=c)
@@ -539,9 +547,16 @@ def _axis_to_plotly(ax, *, width=640, allow_empty=False):
             segments = collections[index].get_segments()
             index += 1
             coordinate = 0 if dim == 'x' else 1
-            errors['error_' + dim] = dict(type='data', symmetric=True,
-                array=[abs(float(seg[-1, coordinate] - seg[0, coordinate])) / 2 if len(seg) else 0 for seg in segments],
+            values = data_line.get_xdata() if dim == 'x' else data_line.get_ydata()
+            upper = [abs(float(seg[-1, coordinate] - value)) if len(seg) else 0
+                     for seg, value in zip(segments, values)]
+            lower = [abs(float(value - seg[0, coordinate])) if len(seg) else 0
+                     for seg, value in zip(segments, values)]
+            symmetric = np.allclose(upper, lower, rtol=1e-12, atol=1e-12)
+            errors['error_' + dim] = dict(type='data', symmetric=symmetric, array=upper,
                 thickness=1, width=4, visible=True, color=color)
+            if not symmetric:
+                errors['error_' + dim]['arrayminus'] = lower
         error_by_line[id(data_line)] = errors
 
     traces = []

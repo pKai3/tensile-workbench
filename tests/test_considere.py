@@ -142,6 +142,62 @@ class ConsidereNumerics(unittest.TestCase):
 
 
 class ConsidereIntegration(unittest.TestCase):
+    def test_landmark_context_derivative_only_log_inset_and_uts_bars(self):
+        from tensile_exports import export_curves
+        with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):
+            root = Path(directory)
+            make_fixture(root)
+            app = TensileWorkbench(root)
+            app.family_boxes[FAMILY].value = True
+            app.controls['considere_layouts'].value = ('inset',)
+            app.controls['considere_specimen_context'].value = 'rate'
+            app.controls['considere_log_y'].value = True
+            app.controls['considere_uts_bars'].value = True
+            app.update(save=False)
+            self.assertEqual(len(app._results), 1, app.details.value)
+            view, = app._results
+            figure = view['figure']
+            group, = figure._considere_data
+            individuals = figure._considere_specimen_context
+            self.assertGreaterEqual(len(individuals), 2)
+            ax, inset = figure.axes[0], figure._considere_inset
+            for axis in (ax, inset):
+                self.assertEqual(axis.get_yscale(), 'log')
+                self.assertGreater(axis.get_ylim()[0], 0)
+                self.assertEqual(len(axis.containers), 1)
+                faint_curves = [line for line in axis.lines if line.get_alpha() == .20]
+                self.assertEqual(len(faint_curves), len(individuals))
+                self.assertTrue(all(line.get_linestyle() == '--' for line in faint_curves))
+                self.assertEqual(sum(line.get_marker() == '^' for line in axis.lines), 1 + len(individuals))
+            chart = figure_to_plotly(figure)
+            self.assertEqual(chart.layout.yaxis.type, 'log')
+            self.assertEqual(chart.layout.yaxis2.type, 'log')
+            triangle = next(t for t in chart.data if t.error_y.array is not None and t.yaxis in (None, 'y'))
+            stress_sd = np.std([c['uts_stress'] for c in individuals.values()], ddof=1)
+            strain_sd = np.std([c['uts_strain'] for c in individuals.values()], ddof=1)
+            self.assertAlmostEqual(triangle.error_x.array[0], strain_sd)
+            self.assertAlmostEqual(triangle.error_y.array[0], stress_sd)
+            self.assertEqual(triangle.marker.symbol, 'triangle-up')
+            self.assertGreater(next(s for s in chart.layout.shapes if s.name == 'Callout source').y1, 0)
+            filename = root / 'overlay.xlsx'
+            export_curves([view], app.session.engine, filename)
+            with filename.open('rb') as source:
+                book = load_workbook(source, read_only=True)
+                self.assertIn('Considère specimen overlay', book.sheetnames)
+                book.close()
+            baseline = figure._considere_data[group]
+            app.controls['considere_specimen_context'].value = 'both'
+            app.controls['considere_log_y'].value = False
+            app.update(save=False)
+            ax2 = app._results[0]['figure'].axes[0]
+            self.assertEqual(sum(line.get_alpha() == .20 for line in ax2.lines), 2*len(individuals))
+            np.testing.assert_array_equal(app._results[0]['figure']._considere_data[group]['rate'], baseline['rate'])
+            app.controls['considere_specimen_context'].value = 'off'
+            app.update(save=False)
+            ax3 = app._results[0]['figure'].axes[0]
+            self.assertEqual(len(ax3.containers), 1)
+            self.assertFalse(any(line.get_alpha() == .20 for line in ax3.lines))
+
     def test_plot_settings_apply_once_on_close_with_or_without_live_preview(self):
         from unittest.mock import patch
         for live in (False, True):

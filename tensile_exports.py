@@ -427,6 +427,13 @@ def export_curves(results, engine, path):
             add(sheet, curve['export_label'], curve['strain'], curve['stress'],
                 extra={'hardening rate (MPa)': curve['rate']},
                 info={'Basis': basis, 'Specimen ID': curve.get('specimen_id'), 'E (GPa)': curve['modulus_gpa']})
+        for identity, curve in getattr(view['figure'], '_considere_specimen_context', {}).items():
+            stress = (curve['stress'] if view['figure']._considere_specimen_stress
+                      else np.full_like(curve['stress'], np.nan))
+            add('Considère specimen overlay', curve['export_label'], curve['strain'], stress,
+                extra={'hardening rate (MPa)': curve['rate']},
+                info={'Basis': 'Individual loading response overlaid on landmark curves',
+                      'Specimen ID': identity, 'E (GPa)': curve['modulus_gpa']})
         for sheet, group, index, x, y in getattr(view['figure'], '_export_wh', []):
             if index is not None and wh is not None:
                 continue  # Individual WH is exported independently of plot visibility.
