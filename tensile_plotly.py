@@ -1,5 +1,6 @@
 """Plotly view of already-calculated Matplotlib artists; no analysis or file I/O."""
 from html import escape
+from pathlib import Path
 from tensile_help import help_widget, control_row
 import textwrap
 import numpy as np
@@ -42,7 +43,8 @@ def width_probe(on_resize, *, on_theme=None, on_viewport=None, on_paint=None,
         viewport_height = traitlets.Int(0).tag(sync=True)
         theme = traitlets.Enum(['light', 'dark'], default_value='light').tag(sync=True)
         trace_styles = traitlets.List(traitlets.Dict(), default_value=[]).tag(sync=True)
-        _esm = """
+        _css = '.tw-themed-plot .hoverlayer, .tw-themed-plot .hoverlayer * {pointer-events:none !important;}'
+        _esm = (Path(__file__).resolve().parent / 'web/static/tensile-plot-hover.js').read_text(encoding='utf-8') + """
         export default {render({model, el}) {
           el.style.height = '0px'; el.style.overflow = 'hidden';
           el.style.width = '100%';
@@ -75,6 +77,7 @@ def width_probe(on_resize, *, on_theme=None, on_viewport=None, on_paint=None,
           globalThis.addEventListener?.('resize', measure);
           let fallback, paint, drawing, revealUnmatched=false;
           const bounded = new WeakSet();
+          const hoverListeners = new Map();
           const paintedThemes = new WeakMap();
           const recoloring = new WeakSet();
           const plots = () => el.closest('.tw-plot-theme-host')?.querySelectorAll('.tw-themed-plot') || [];
@@ -111,6 +114,8 @@ def width_probe(on_resize, *, on_theme=None, on_viewport=None, on_paint=None,
             plots().forEach((plot, index) => {
               // Autoranged plots have their full bounds only after the first draw.
               const graph=plot.matches('.js-plotly-plot') ? plot : plot.querySelector('.js-plotly-plot');
+              if(graph?._fullLayout && !hoverListeners.has(graph))
+                hoverListeners.set(graph,watchPlotHover(graph));
               if(graph?._fullLayout && !bounded.has(graph)) {
                 const axes={};
                 for(const [name, axis] of Object.entries(graph._fullLayout)) {
@@ -166,7 +171,7 @@ def width_probe(on_resize, *, on_theme=None, on_viewport=None, on_paint=None,
           themes.observe(document.documentElement,{attributes:true,attributeFilter:['data-tw-theme']});
           model.on?.('change:trace_styles', painted);
           appearance();
-          return () => {observer.disconnect(); themes.disconnect(); drawing?.disconnect(); model.off?.('change:trace_styles', painted); cancelAnimationFrame(frame); cancelAnimationFrame(paint); clearTimeout(fallback); globalThis.removeEventListener?.('resize',measure);};
+          return () => {hoverListeners.forEach(cleanup => cleanup()); hoverListeners.clear(); observer.disconnect(); themes.disconnect(); drawing?.disconnect(); model.off?.('change:trace_styles', painted); cancelAnimationFrame(frame); cancelAnimationFrame(paint); clearTimeout(fallback); globalThis.removeEventListener?.('resize',measure);};
         }};
         """
     probe = WidthProbe(trace_styles=list(trace_styles))
