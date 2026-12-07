@@ -1,4 +1,5 @@
 """Considère diagnostic of the measured pre-peak landmark mean."""
+from collections import Counter
 from html import escape
 from textwrap import fill
 
@@ -10,7 +11,8 @@ from tensile_selection import record_mode
 FAMILY = 'work_hardening_considere'
 SPECIMEN_FAMILY = 'work_hardening_considere_specimen'
 REPRESENTATIVE_FAMILY = 'work_hardening_considere_representative'
-FAMILIES = (FAMILY, SPECIMEN_FAMILY, REPRESENTATIVE_FAMILY)
+OVERLAY_FAMILY = 'work_hardening_considere_overlay'
+FAMILIES = (FAMILY, SPECIMEN_FAMILY, REPRESENTATIVE_FAMILY, OVERLAY_FAMILY)
 LAYOUTS = (('Full range', 'full'), ('Necking region only', 'necking'), ('Full range with necking inset', 'inset'))
 LAYOUT_LABELS = {key: label for label, key in LAYOUTS}
 NECKING_DEFAULTS = {
@@ -162,10 +164,14 @@ def specimen_models(engine, records, group_label, swatches):
     return models, colors
 
 
-def plot_response(ax, group, label, result, color):
-    solid, = ax.plot(result['strain'], result['stress'], color=color, lw=1.8, label=label)
-    dashed, = ax.plot(result['strain'], result['rate'], color=color, lw=1.6, ls='--')
-    peak_marker, = ax.plot(result['uts_strain'], result['uts_stress'], '^', color=color, ms=6)
+def plot_response(ax, group, label, result, color, *, overlay=False, legend=None):
+    solid, = ax.plot(result['strain'], result['stress'], color=color, lw=.95 if overlay else 1.8,
+                     alpha=.72 if overlay else 1, label=label if legend is None else legend,
+                     zorder=3 if overlay else 2)
+    dashed, = ax.plot(result['strain'], result['rate'], color=color, lw=.85 if overlay else 1.6,
+                      alpha=.50 if overlay else 1, ls='--')
+    peak_marker, = ax.plot(result['uts_strain'], result['uts_stress'], '^', color=color,
+                           ms=3.3 if overlay else 6, zorder=4 if overlay else 2)
     for artist, quantity in ((solid, 'True stress'), (dashed, 'Hardening rate'), (peak_marker, 'Measured UTS landmark')):
         artist._tensile_group = group
         artist._tensile_series_key = group
@@ -288,21 +294,22 @@ def draw_detail_callout(ax, inset, frame):
 
 
 def render_considere(engine, models, *, title, region, color_map, name_overrides=None, group_order=(),
-                     specimen_group=None, display_min=0.0, display_max=0.0, necking_window=None,
+                     specimen_group=None, overlay=False, display_min=0.0, display_max=0.0, necking_window=None,
                      overview_ylim=None, necking_ylim=None, overview_min_auto=None,
                      youngs_modulus_mpa, youngs_modulus_overrides=None, min_plastic_strain_percent,
                      num_points, wh_filter_settings):
     fig, ax = engine.plt.subplots(figsize=engine.PLOT_FIGSIZE)
     rows, data = [], {}
+    is_specimen = specimen_group is not None or overlay
     for group in ordered_groups(sorted(models), group_order):
         model = models[group]
         label = model.get('label') or engine.get_display_name(group, name_overrides or {})
         identity = {'group': model.get('sample_group', label)}
-        if specimen_group is not None:
+        if is_specimen:
             identity['specimen'] = label
         elif model.get('representative') is not None:
             identity['specimen'] = model['representative']
-        E = (youngs_modulus_overrides or {}).get(specimen_group or group, youngs_modulus_mpa)
+        E = (youngs_modulus_overrides or {}).get(model.get('overlay_group') or specimen_group or group, youngs_modulus_mpa)
         result = compute_considere(engine, model.get('landmark'), youngs_modulus_mpa=E,
             min_plastic_strain_percent=min_plastic_strain_percent, num_points=num_points,
             **wh_filter_settings)
@@ -311,14 +318,29 @@ def render_considere(engine, models, *, title, region, color_map, name_overrides
                          model.get('landmark_diagnostic') or 'Pre-UTS curve unavailable'})
             continue
         specimen = identity.get('specimen')
-        data[group] = {**result, 'export_label': f"{group if not specimen_group else identity['group']} · {specimen}" if specimen else group,
-                       'specimen_id': model.get('representative_id', group if specimen_group else None)}
+        data[group] = {**result, 'export_label': f"{identity['group'] if is_specimen else group} · {specimen}" if specimen else group,
+                       'specimen_id': model.get('representative_id', group if is_specimen else None)}
         rows.append({**{key: result[key] for key, _ in METRICS if key != 'group'}, **identity})
-        plot_response(ax, group, label, result, color_map[group])
     if not data:
         engine.plt.close(fig)
         detail = '; '.join(f"{row.get('specimen', row['group'])}: {row['status']}" for row in rows)
         raise ValueError('No usable pre-UTS curves.' + (' ' + detail if detail else ''))
+    counts = Counter(models[key]['overlay_group'] for key in data) if overlay else {}
+    def draw_curves(axis):
+        seen = set()
+        for key, result in data.items():
+            model = models[key]
+            label = model.get('label') or engine.get_display_name(key, name_overrides or {})
+            if overlay:
+                group = model['overlay_group']
+                display_group = model['sample_group']
+                legend = f'{display_group} (n={counts[group]})' if group not in seen else '_nolegend_'
+                seen.add(group)
+                plot_response(axis, group, f'{display_group} · {label}', result,
+                              color_map[key], overlay=True, legend=legend)
+            else:
+                plot_response(axis, key, label, result, color_map[key])
+    draw_curves(ax)
     fig._considere_auto_base = (ax.get_xlim(), ax.get_ylim())
     detail_window = (necking_window if necking_window is not None else automatic_necking_window(data)) if region != 'full' else None
     window = detail_window if region == 'necking' else None
@@ -371,9 +393,7 @@ def render_considere(engine, models, *, title, region, color_map, name_overrides
         curves = ((line.get_xdata(), line.get_ydata()) for line in ax.lines)
         frame, positions = inset_geometry(curves, ax.get_xlim(), ax.get_ylim(), aspect)
         inset = ax.inset_axes(positions, zorder=6, facecolor='white')
-        for group, result in data.items():
-            label = models[group].get('label') or engine.get_display_name(group, name_overrides or {})
-            plot_response(inset, group, label, result, color_map[group])
+        draw_curves(inset)
         fit_window(inset, data, detail_window)
         if necking_ylim is not None:
             inset.set_ylim(necking_ylim)
@@ -389,7 +409,8 @@ def render_considere(engine, models, *, title, region, color_map, name_overrides
         inset.grid(True, linestyle='--', alpha=.4)
         fig._considere_inset = inset
     fig._considere_rows, fig._considere_data = rows, data
-    fig._considere_is_specimen = specimen_group is not None
+    fig._considere_is_specimen = is_specimen
+    fig._considere_is_overlay = overlay
     fig._considere_window = detail_window
     return fig
 

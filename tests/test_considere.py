@@ -13,7 +13,7 @@ from openpyxl import load_workbook
 
 from selection_fixture import make_fixture
 import tensile_core
-from tensile_considere import FAMILY, SPECIMEN_FAMILY, REPRESENTATIVE_FAMILY, compute_considere, first_necking_crossing, prepeak_specimen_curve
+from tensile_considere import FAMILY, SPECIMEN_FAMILY, REPRESENTATIVE_FAMILY, OVERLAY_FAMILY, compute_considere, first_necking_crossing, prepeak_specimen_curve
 from tensile_plotly import figure_to_plotly
 from tensile_workbench import TensileWorkbench
 
@@ -143,8 +143,9 @@ class ConsidereIntegration(unittest.TestCase):
             group, individual = [app.family_boxes[key] for key in (FAMILY, SPECIMEN_FAMILY)]
             card = picker.cards[FAMILY]
             self.assertIs(card, picker.cards[SPECIMEN_FAMILY])
-            self.assertEqual(card.children[0].children[1].children[-3:],
-                             (group, individual, app.family_boxes[REPRESENTATIVE_FAMILY]))
+            self.assertEqual(card.children[0].children[1].children[-4:],
+                             (group, individual, app.family_boxes[REPRESENTATIVE_FAMILY],
+                              app.family_boxes[OVERLAY_FAMILY]))
             gear = picker.settings_buttons[FAMILY]
             self.assertIs(gear, picker.settings_buttons[SPECIMEN_FAMILY])
             self.assertTrue(gear.disabled)
@@ -364,6 +365,52 @@ class ConsidereIntegration(unittest.TestCase):
         self.assertEqual(chart.layout.legend.font.size, 12)
         self.assertEqual(chart.layout.legend.entrywidthmode, 'pixels')
         self.assertTrue(all('<br>' not in trace.name for trace in chart.data if trace.showlegend))
+
+    def test_overlay_uses_one_legend_entry_per_group_and_exports_exact_specimens(self):
+        with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):
+            root = Path(directory)
+            make_fixture(root)
+            shutil.copytree(root / 'data/Alloy A', root / 'data/Alloy B')
+            app = TensileWorkbench(root)
+            app.controls['groups'].value = ('Alloy A', 'Alloy B')
+            app.family_boxes[OVERLAY_FAMILY].value = True
+            app.controls['considere_layouts'].value = ('full', 'inset')
+            project = deepcopy(app.session.project)
+            project['specimen_data_modes'] = {'Alloy B/coupon_3.csv': {
+                'mode': 'exclude_shape', 'reason': 'Synthetic omission'}}
+            project['graphs'][0]['definition']['youngs_modulus_overrides'] = {'Alloy B': 99000}
+            app.session.set_project(project)
+            app.update(save=False)
+            self.assertEqual(len(app._results), 2, app.details.value)
+            full, inset = app._results
+            figure = full['figure']
+            self.assertTrue(figure._considere_is_overlay)
+            expected = {f'Alloy A/coupon_{i}.csv' for i in (1,2,3)}
+            expected.update({f'Alloy B/coupon_{i}.csv' for i in (1,2)})
+            self.assertEqual(set(figure._considere_data), expected)
+            self.assertEqual(len(figure.axes[0].lines), 15)
+            self.assertEqual(len(inset['figure']._considere_inset.lines), 15)
+            self.assertEqual(figure.axes[0].get_legend_handles_labels()[1],
+                             ['Alloy A (n=3)', 'Alloy B (n=2)'])
+            self.assertEqual({row['modulus_gpa'] for row in figure._considere_rows
+                              if row['group'] == 'Alloy B'}, {99})
+            chart = figure_to_plotly(inset['figure'])
+            self.assertEqual(sum(bool(t.showlegend) for t in chart.data), 2)
+            self.assertEqual({t.legendgroup for t in chart.data if t.legendgroup is not None},
+                             {'Alloy A', 'Alloy B'})
+            app.session.engine.PLOT_DPI = 90
+            dest = app.session.export(app._results, include_tables=True)
+            self.assertEqual(len(list(dest.glob('*overlay*.png'))), 2)
+            with next(dest.glob('*_considere_overlay.csv')).open(encoding='utf-8-sig') as f:
+                rows = list(csv.DictReader(f))
+            self.assertEqual(len(rows), 5)
+            self.assertEqual({row['Group'] for row in rows}, {'Alloy A', 'Alloy B'})
+            self.assertTrue(all(row['Specimen'] for row in rows))
+            book = load_workbook(next(dest.glob('*_curves.xlsx')), read_only=True)
+            try:
+                self.assertIn('Considère specimens', book.sheetnames)
+            finally:
+                book.close()
 
     def test_specimen_plots_are_per_group_and_keep_distinct_measured_peaks(self):
         with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):

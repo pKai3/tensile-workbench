@@ -5,7 +5,8 @@ import anywidget
 from tensile_help import help_html
 from tensile_popup import SettingsPopup
 from tensile_considere import (FAMILY as CONSIDERE, SPECIMEN_FAMILY as CONSIDERE_SPECIMEN,
-                               REPRESENTATIVE_FAMILY as CONSIDERE_REPRESENTATIVE, FAMILIES as CONSIDERE_CHOICES)
+                               REPRESENTATIVE_FAMILY as CONSIDERE_REPRESENTATIVE, OVERLAY_FAMILY as CONSIDERE_OVERLAY,
+                               FAMILIES as CONSIDERE_CHOICES)
 
 
 class CardClicks(anywidget.AnyWidget):
@@ -55,6 +56,8 @@ DESCRIPTIONS = {
                             'Uses the same specimens as Representative tensile curves, one per group.'),
     CONSIDERE: ('Compare flow stress and hardening at necking.',
                 'Overlay true stress and hardening through UTS, with full, necking-only and inset layouts, plus predicted necking strains.'),
+    CONSIDERE_OVERLAY: ('Overlay every eligible specimen on one plot.',
+                        'One colour per group, no averages. Each specimen ends at its measured UTS.'),
     CONSIDERE_SPECIMEN: ('Compare individual specimens through UTS.',
                          'One plot per group, using each specimen’s own loading curve and measured UTS.'),
     'ys_vs_el': ('Compare yield strength and failure EL.',
@@ -238,7 +241,8 @@ class PlotPicker:
                     box.add_class('tw-plot-choice')
                     if grouped:
                         box.description = {CONSIDERE: 'Group average', CONSIDERE_SPECIMEN: 'By specimen',
-                                           CONSIDERE_REPRESENTATIVE: 'Representative'}[choice]
+                                           CONSIDERE_REPRESENTATIVE: 'Representative',
+                                           CONSIDERE_OVERLAY: 'All specimens on one plot'}[choice]
                     controls.append(box)
                 sketch = w.HTML('<div title="' + escape(help_text, quote=True) + '">' + thumbnail(family) + '</div>', layout=w.Layout(width='112px', flex='0 0 112px', margin='0'))
                 heading_row = w.HBox([sketch, w.VBox(controls,

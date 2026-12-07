@@ -16,7 +16,7 @@ from time import perf_counter
 from workbench_project import ProjectStore, ProjectConflict, validate_project
 from tensile_plot_view import DualPlotView, GroupCheckboxes
 from tensile_considere import (FAMILY as CONSIDERE, SPECIMEN_FAMILY as CONSIDERE_SPECIMEN,
-    REPRESENTATIVE_FAMILY as CONSIDERE_REPRESENTATIVE, prepeak_specimen_curve, FAMILIES as CONSIDERE_FAMILIES, LAYOUTS as CONSIDERE_LAYOUTS, LAYOUT_LABELS as CONSIDERE_LABELS, NECKING_DEFAULTS, metric_columns as considere_columns, render_considere, selected_layouts, specimen_models, summary_html, automatic_necking_window, window_y_limits)
+    REPRESENTATIVE_FAMILY as CONSIDERE_REPRESENTATIVE, OVERLAY_FAMILY as CONSIDERE_OVERLAY, prepeak_specimen_curve, FAMILIES as CONSIDERE_FAMILIES, LAYOUTS as CONSIDERE_LAYOUTS, LAYOUT_LABELS as CONSIDERE_LABELS, NECKING_DEFAULTS, metric_columns as considere_columns, render_considere, selected_layouts, specimen_models, summary_html, automatic_necking_window, window_y_limits)
 from tensile_plot_picker import PlotPicker, review_selector_css, compact_button_css
 from tensile_popup import SettingsPopup
 from tensile_help import help_html, help_widget, control_row, notice_widget, HelpTooltips
@@ -123,6 +123,7 @@ FAMILIES = [
     ("Compare both work-hardening methods", "work_hardening_comparison"),
     ("Considère criterion", CONSIDERE),
     ("Considère by specimen", CONSIDERE_SPECIMEN),
+    ("Considère specimen overlay", CONSIDERE_OVERLAY),
     ("Representative work hardening", "work_hardening_representative"),
     ("Representative Considère", CONSIDERE_REPRESENTATIVE),
     ("Landmark tensile average", "landmark"),
@@ -789,7 +790,7 @@ class PreviewSession:
         else:
             for key in ("pointwise_points", "tail_enabled", "tail_window", "tail_setback", "landmark_error_bars", "tensile_xlim", "tensile_ylim"):
                 key_state.pop(key, None)
-            if family in ("work_hardening", "work_hardening_representative", CONSIDERE_SPECIMEN, CONSIDERE_REPRESENTATIVE):
+            if family in ("work_hardening", "work_hardening_representative", CONSIDERE_SPECIMEN, CONSIDERE_OVERLAY, CONSIDERE_REPRESENTATIVE):
                 key_state.pop("landmark_points", None)
             if family == 'work_hardening_representative':
                 key_state.pop('show_individuals', None)
@@ -873,7 +874,7 @@ class PreviewSession:
                     xlim = state['wh_xlim'] if is_wh else state['tensile_xlim'] or auto_x
                     ylim = state['wh_ylim'] if is_wh else state['tensile_ylim'] or auto_y
                 models = None
-                if not representative_view and family not in ("work_hardening", "representative", CONSIDERE_SPECIMEN, *PROPERTY_FAMILIES, GROUP_FAMILY, SPECIMEN_FAMILY):
+                if not representative_view and family not in ("work_hardening", "representative", CONSIDERE_SPECIMEN, CONSIDERE_OVERLAY, *PROPERTY_FAMILIES, GROUP_FAMILY, SPECIMEN_FAMILY):
                     key = json.dumps({'groups': list(records),
                         'specimens': {g: [specimen_id(r) for r in rows] for g, rows in records.items()},
                         'fractions': spec.get('landmark_yield_fit_fractions', e.LANDMARK_YIELD_FIT_FRACTIONS),
@@ -976,6 +977,16 @@ class PreviewSession:
                             e.plt.rcParams['axes.prop_cycle'].by_key()['color'])
                         selected_models, colors = specimen_models(e, shape_records.get(specimen_group, []), label, swatches)
                         order = list(selected_models)
+                    elif family == CONSIDERE_OVERLAY:
+                        selected_models, colors = {}, {}
+                        for group in ordered_groups(self.visible_groups(state['groups']), order):
+                            label = e.get_display_name(group, common['name_overrides'])
+                            rows = shape_records.get(group, [])
+                            group_models, group_colors = specimen_models(e, rows, label, [common['color_map'][group]])
+                            selected_models.update({key: {**model, 'overlay_group': group}
+                                                    for key, model in group_models.items()})
+                            colors.update(group_colors)
+                        order = list(selected_models)
                     elif family == CONSIDERE_REPRESENTATIVE:
                         selected_models = {}
                         for group in self.visible_groups(state['groups']):
@@ -991,7 +1002,7 @@ class PreviewSession:
                                            for group in self.visible_groups(state['groups'])}
                     fig = render_considere(e, selected_models, title=title, region=region,
                         color_map=colors, name_overrides=common['name_overrides'], group_order=order,
-                        specimen_group=specimen_group, display_min=state.get('considere_min_true_strain', 0.0),
+                        specimen_group=specimen_group, overlay=family == CONSIDERE_OVERLAY, display_min=state.get('considere_min_true_strain', 0.0),
                         display_max=state.get('considere_max_true_strain', 0.0),
                         overview_min_auto=state.get('considere_overview_x_min_auto'),
                         overview_ylim=state.get('considere_overview_ylim'), necking_ylim=state.get('considere_necking_ylim'),
@@ -1111,7 +1122,7 @@ class PreviewSession:
             for view in results:
                 view_state = view["state"]
                 variant = "with_individuals" if view_state["show_individuals"] else "without_individuals"
-                family_number = {"pointwise": "01", "landmark": "02", "comparison": "03", "representative": "04", "work_hardening": "05", "work_hardening_landmark": "06", "work_hardening_comparison": "07", "ys_vs_el": "08", "uts_vs_el": "09", GROUP_FAMILY: "10", SPECIMEN_FAMILY: "11", CONSIDERE: "12", CONSIDERE_SPECIMEN: "13", "work_hardening_representative": "14", CONSIDERE_REPRESENTATIVE: "15"}[view_state["family"]]
+                family_number = {"pointwise": "01", "landmark": "02", "comparison": "03", "representative": "04", "work_hardening": "05", "work_hardening_landmark": "06", "work_hardening_comparison": "07", "ys_vs_el": "08", "uts_vs_el": "09", GROUP_FAMILY: "10", SPECIMEN_FAMILY: "11", CONSIDERE: "12", CONSIDERE_SPECIMEN: "13", "work_hardening_representative": "14", CONSIDERE_REPRESENTATIVE: "15", CONSIDERE_OVERLAY: "16"}[view_state["family"]]
                 chart_id = view_state.get('property_chart_id')
                 chart_suffix = ''
                 if chart_id:
@@ -1137,10 +1148,11 @@ class PreviewSession:
             for family, rows_by_group in considere_rows.items():
                 if not rows_by_group:
                     continue
-                by_specimen = family == CONSIDERE_SPECIMEN
+                by_specimen = family in (CONSIDERE_SPECIMEN, CONSIDERE_OVERLAY)
                 representative = family == CONSIDERE_REPRESENTATIVE
                 columns = considere_columns(by_specimen or representative)
-                suffix = '_specimens' if by_specimen else '_representatives' if representative else ''
+                suffix = {CONSIDERE_SPECIMEN: '_specimens', CONSIDERE_OVERLAY: '_overlay',
+                          CONSIDERE_REPRESENTATIVE: '_representatives'}.get(family, '')
                 with (destination / f'{graph}_considere{suffix}.csv').open('w', encoding='utf-8-sig', newline='') as file:
                     writer = csv.writer(file)
                     writer.writerow([label for _, label in columns])
@@ -1532,10 +1544,10 @@ class TensileWorkbench:
         self.viewer.set_toolbar_actions([self.plot_labels_button])
         for label, family in FAMILIES:
             self.title_inputs[family].description = "Title:"
-            if family in (CONSIDERE_SPECIMEN, CONSIDERE_REPRESENTATIVE):
+            if family in (CONSIDERE_SPECIMEN, CONSIDERE_OVERLAY, CONSIDERE_REPRESENTATIVE):
                 # All Considère choices use the same settings view.
-                self.title_inputs[family].description = ('Specimen plot title:' if family == CONSIDERE_SPECIMEN
-                                                         else 'Representative plot title:')
+                self.title_inputs[family].description = {CONSIDERE_SPECIMEN: 'Specimen plot title:',
+                    CONSIDERE_OVERLAY: 'Overlay title:', CONSIDERE_REPRESENTATIVE: 'Representative plot title:'}[family]
                 self.title_inputs[family].style.description_width = 'initial'
                 self.plot_settings[family] = self.plot_settings[CONSIDERE]
                 continue
@@ -1564,7 +1576,7 @@ class TensileWorkbench:
                 self.title_inputs[family].description = 'Group plot title:'
                 self.title_inputs[family].style.description_width = 'initial'
                 local += [self.title_inputs[CONSIDERE_SPECIMEN], self.title_inputs[CONSIDERE_REPRESENTATIVE],
-                          self.considere_layout_options]
+                          self.title_inputs[CONSIDERE_OVERLAY], self.considere_layout_options]
             else:
                 local.append(axes)
             if family == GROUP_FAMILY:
@@ -3179,7 +3191,7 @@ class TensileWorkbench:
                         if chart:
                             item['warning'] = getattr(result['figure'], '_tensile_variable_warning', '')
                         if region and region == selected_layouts(state)[0]:
-                            item['summary_html'] = summary_html(result['figure']._considere_rows, family == CONSIDERE_SPECIMEN,
+                            item['summary_html'] = summary_html(result['figure']._considere_rows, family in (CONSIDERE_SPECIMEN, CONSIDERE_OVERLAY),
                                                                 family == CONSIDERE_REPRESENTATIVE)
                         self._results.append(result)
                         items.append({**item, "result": result})

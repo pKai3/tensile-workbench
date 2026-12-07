@@ -404,7 +404,8 @@ def figure_to_plotly(figure, *, width=640):
     """
     if len(figure.axes) == 1:
         result = _axis_to_plotly(figure.axes[0], width=width)
-        if hasattr(figure, '_considere_data') and not figure._considere_is_specimen:
+        if hasattr(figure, '_considere_data') and (not figure._considere_is_specimen or
+                                                  getattr(figure, '_considere_is_overlay', False)):
             result.layout.meta = {**(result.layout.meta or {}), 'considere_group_legend': True}
             resize_chart(result, width)
         inset = getattr(figure, '_considere_inset', None)
