@@ -54,6 +54,12 @@ class InspectorLayoutTests(unittest.TestCase):
         self.inspector.select('Alloy A/coupon_1.csv')
         self.payload = deepcopy(self.inspector._payload)
 
+    def test_space_between_specimen_picker_and_view_switch(self):
+        _, specimen_controls, detail_controls, *_ = self.inspector.ui.children
+        self.assertIn(self.inspector.choice, specimen_controls.children)
+        self.assertIn(self.inspector.view, detail_controls.children)
+        self.assertEqual(detail_controls.layout.margin, '10px 0 0 0')
+
     def test_editors_below_checks_above_plot_and_outside_details_fold(self):
         self.assertIn(('UTS detail', 'uts'), self.inspector.view.options)
         children = list(self.inspector.curve_details.children)

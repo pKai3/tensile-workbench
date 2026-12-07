@@ -891,8 +891,10 @@ class SpecimenInspector:
             self.uts_settings_button.on_click(lambda _: on_uts_settings(self.choice.value))
         self.uts_details = w.VBox([self.uts_summary, self.uts_settings_button, self.uts_chart_box],
                                   layout=w.Layout(width='100%', min_width='0', display='none'))
-        self.ui = w.VBox([selector_style, control_row(w, [self.choice, self.previous, self.next, self.status]),
-                          control_row(w, [self.view, self.reset, self.gauge_overlay]),
+        specimen_controls = control_row(w, [self.choice, self.previous, self.next, self.status])
+        detail_controls = control_row(w, [self.view, self.reset, self.gauge_overlay])
+        detail_controls.layout.margin = '10px 0 0 0'
+        self.ui = w.VBox([selector_style, specimen_controls, detail_controls,
                           self.group_badge, self.curve_details, self.uts_details],
                          layout=w.Layout(width='100%', min_width='0'))
         self.choice.observe(self._selected, names='value')
