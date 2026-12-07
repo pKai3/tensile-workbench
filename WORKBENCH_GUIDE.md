@@ -141,8 +141,11 @@ Research exclusions use file paths relative to the data folder, not absolute mac
 
 **Representative work hardening** and **Considère → Representative** use one
 specimen per group, matching **Representative tensile curves**. Change the
-selection in **Representative tensile curves → Settings**. Both plots use only
-the measured loading branch through UTS and the shared work-hardening settings.
+selection in **Representative tensile curves → Settings**. Both plots are shown
+only through measured UTS and use the shared work-hardening settings. When usable
+post-peak measurements are available, they support the local derivative near UTS
+without being plotted. Specimens marked usable only through UTS retain a one-sided
+endpoint estimate; group landmark averages are unchanged.
 The curve workbook identifies the selected specimens on separate sheets.
 
 **Considère criterion:** tick any combination of **Group average**, **By specimen**, and **Representative** under **Work hardening**, then

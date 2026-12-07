@@ -10,7 +10,7 @@ import numpy as np
 from openpyxl import load_workbook
 
 from selection_fixture import make_fixture
-from tensile_considere import FAMILY, REPRESENTATIVE_FAMILY
+from tensile_considere import FAMILY, REPRESENTATIVE_FAMILY, prepeak_specimen_curve
 from tensile_plotly import figure_to_plotly
 from tensile_workbench import TensileWorkbench
 
@@ -61,6 +61,7 @@ class RepresentativeHardeningTests(unittest.TestCase):
                 wx, theta, _ = e.compute_work_hardening_curve(*e.loading_curve(record)[:2],
                     youngs_modulus_mpa=98000 if group == 'Alloy A' else state['modulus_gpa']*1000,
                     min_plastic_strain_percent=state['min_plastic_strain'], num_points=state['wh_points'],
+                    derivative_support=prepeak_specimen_curve(e, record).get('derivative_support'),
                     **wh['individual_wh_settings']['wh_filter_settings'])
                 np.testing.assert_array_equal(x, wx)
                 np.testing.assert_array_equal(y, theta)

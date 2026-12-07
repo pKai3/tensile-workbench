@@ -956,8 +956,11 @@ class PreviewSession:
                     fig = e.render_work_hardening_plot(curves, **common, **wh)
                 elif family == "work_hardening_representative":
                     loading = {g: [e.loading_curve(item['record'])[:2]] for g, item in representatives.items()}
+                    support = {g: (prepeak_specimen_curve(e, item['record']) or {}).get('derivative_support')
+                               for g, item in representatives.items()}
                     fig = e.render_work_hardening_plot(loading, **{**common, 'show_individual': False}, **wh,
-                        representative_labels={g: item['label'] for g, item in representatives.items()})
+                        representative_labels={g: item['label'] for g, item in representatives.items()},
+                        representative_support=support)
                 elif family == "work_hardening_landmark":
                     fig = e.render_landmark_work_hardening_plot(models, curves, **common, **wh)
                 elif family in CONSIDERE_FAMILIES:

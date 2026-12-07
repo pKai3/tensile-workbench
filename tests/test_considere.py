@@ -13,7 +13,7 @@ from openpyxl import load_workbook
 
 from selection_fixture import make_fixture
 import tensile_core
-from tensile_considere import FAMILY, SPECIMEN_FAMILY, REPRESENTATIVE_FAMILY, compute_considere, first_necking_crossing
+from tensile_considere import FAMILY, SPECIMEN_FAMILY, REPRESENTATIVE_FAMILY, compute_considere, first_necking_crossing, prepeak_specimen_curve
 from tensile_plotly import figure_to_plotly
 from tensile_workbench import TensileWorkbench
 
@@ -40,6 +40,28 @@ class ConsidereNumerics(unittest.TestCase):
                 self.assertLess(result['derivative_mae'], 1e-6)
                 self.assertTrue(np.isnan(result['rate'][0]))
                 self.assertIsNone(result['intersection'])
+
+    def test_fit_uses_measured_neighbors_after_uts_but_does_not_plot_them(self):
+        eng = np.linspace(.02, .10, 801)
+        peak = 400
+        stress = 800 - 125000*(eng-eng[peak])**2
+        record = {'strain_pct': eng*100, 'stress_mpa': stress,
+                  '_acquisition': {'strain': eng*100, 'stress': stress},
+                  '_fracture': {'row_before': len(eng)}}
+        model = prepeak_specimen_curve(tensile_core, record)
+        self.assertGreater(len(model['derivative_support'][0]), 1)
+        options = dict(youngs_modulus_mpa=115000, num_points=400,
+                       despike_enabled=False, median_filter_enabled=False, smooth_enabled=False)
+        with_support = compute_considere(tensile_core, model, **options)
+        without_support = compute_considere(tensile_core,
+            {k:v for k,v in model.items() if k != 'derivative_support'}, **options)
+        self.assertAlmostEqual(with_support['uts_strain'], 100*np.log1p(eng[peak]))
+        self.assertEqual(with_support['strain'][-1], with_support['uts_strain'])
+        self.assertEqual(with_support['uts_stress'], without_support['uts_stress'])
+        self.assertTrue(np.isfinite(with_support['uts_rate']))
+        self.assertLess(abs(with_support['uts_residual']), abs(without_support['uts_residual'])*.1)
+        prepeak_only = prepeak_specimen_curve(tensile_core, {**record, '_data_mode': 'after_uts'})
+        self.assertNotIn('derivative_support', prepeak_only)
 
     def test_prediction_uses_the_common_interval_not_the_uts_marker(self):
         E = 115000

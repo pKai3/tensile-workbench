@@ -5,6 +5,7 @@ from textwrap import fill
 import numpy as np
 
 from tensile_order import ordered_groups
+from tensile_selection import record_mode
 
 FAMILY = 'work_hardening_considere'
 SPECIMEN_FAMILY = 'work_hardening_considere_specimen'
@@ -128,10 +129,25 @@ def compute_considere(engine, landmark, *, youngs_modulus_mpa, **settings):
 
 
 def prepeak_specimen_curve(engine, record):
-    x, y, _ = engine.loading_curve(record)
+    x, y, rows = engine.loading_curve(record)
     if len(x) > 1:
         i = int(np.argmax(y))
-        return {'x': x, 'y': y, 'knots': (None, None, x[i]), 'mean_uts': y[i]}
+        result = {'x': x, 'y': y, 'knots': (None, None, x[i]), 'mean_uts': y[i]}
+        acquisition = record.get('_measured_record', record).get('_acquisition', {})
+        if rows[i] >= 0 and record_mode(record) != 'after_uts' and 'strain' in acquisition and 'stress' in acquisition:
+            first = rows[i] + 1
+            tail_x = np.asarray(acquisition['strain'])[first:]
+            tail_y = np.asarray(acquisition['stress'])[first:]
+            # A clear load drop is not useful derivative support. Nor is
+            # post-peak data marked unusable by the specimen selection.
+            drop = np.flatnonzero(np.isfinite(tail_y) & (tail_y < .90 * y[i]))
+            stop = int(drop[0]) if len(drop) else len(tail_y)
+            endpoint = engine.fracture_endpoint(record)
+            if np.isfinite(endpoint.get('row_before', np.nan)):
+                stop = min(stop, max(0, int(endpoint['row_before']) - first))
+            if stop:
+                result['derivative_support'] = tail_x[:stop], tail_y[:stop]
+        return result
     return None
 
 
@@ -400,5 +416,6 @@ def summary_html(rows, by_specimen=False, representative=False):
             '<p>Predicted necking is the first descending crossing before or at the UTS landmark. '
             'A dash means unavailable or no crossing. Derivative difference compares with the numerical '
             'slope of the unsmoothed true stress curve, away from endpoints. '
-            + ('Smoothing can leave a nonzero residual at UTS.</p>' if by_specimen or representative else
+            + ('Adjacent measured data can support the derivative at UTS, but no post-UTS curve is plotted. '
+               'Differentiation can leave a nonzero residual at UTS.</p>' if by_specimen or representative else
                'Smoothing and landmark averaging can leave a nonzero residual at UTS.</p>'))

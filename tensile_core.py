@@ -392,9 +392,13 @@ def compute_work_hardening_curve(
     smooth_enabled=WH_SMOOTH_ENABLED,
     smooth_window_percent=WH_SMOOTH_WINDOW_PERCENT,
     poly_order=WH_POLY_ORDER,
+    derivative_support=None,
 ):
     """
     Calculate work-hardening rate up to the onset of necking.
+
+    Optional measured post-UTS samples support the numerical differentiation
+    near the endpoint only. They are never returned as a material curve.
 
     Returns true plastic strain (%) and theta (MPa), where
     theta = d(true stress) / d(true plastic strain).
@@ -451,15 +455,45 @@ def compute_work_hardening_curve(
         return None
 
     grid = np.linspace(strain_plastic[0], strain_plastic[-1], int(num_points))
-    stress_grid = np.interp(grid, strain_plastic, stress_true)
     grid_percent = grid * 100.0
+    despike_window = strain_window_to_points(grid_percent, despike_window_percent, minimum_points=5)
+    median_window = strain_window_to_points(grid_percent, median_filter_window_percent, minimum_points=5)
+    smooth_window = strain_window_to_points(grid_percent, smooth_window_percent,
+                                          minimum_points=poly_order + 3)
+    n_prepeak = len(grid)
+    if derivative_support is not None:
+        support_eng, support_eng_stress = map(np.asarray, derivative_support)
+        valid_support = (np.isfinite(support_eng) & np.isfinite(support_eng_stress)
+                         & (support_eng > s_pct[-1]) & (support_eng_stress >= 0))
+        eng = support_eng[valid_support] / 100
+        extra_stress = support_eng_stress[valid_support] * (1 + eng)
+        extra_p = np.log1p(eng) - extra_stress / youngs_modulus_mpa
+        order = np.argsort(extra_p, kind='stable')
+        extra_p, unique = np.unique(extra_p[order], return_index=True)
+        extra_stress = extra_stress[order][unique]
+        # Retain exactly the old sampling grid up to the peak, with enough
+        # measured samples to supply the right half of each enabled filter.
+        step = grid[-1] - grid[-2]
+        half_windows = ((smooth_window // 2 if smooth_enabled else 1)
+                         + (median_window // 2 if median_filter_enabled else 0)
+                         + (despike_window // 2 if despike_enabled else 0))
+        extension = grid[-1] + step * np.arange(1, half_windows + 1)
+        beyond = extra_p > grid[-1]
+        if beyond.any():
+            right = extra_p[beyond]
+            # No extrapolation if the acquisition does not extend far enough.
+            extension = extension[extension <= right[-1]]
+            if not len(extension):
+                # Even a single subsequent measurement permits a centred
+                # uneven-grid difference when it is closer than one grid step.
+                extension = right[-1:]
+            grid = np.append(grid, extension)
+            strain_plastic = np.append(strain_plastic, right)
+            stress_true = np.append(stress_true, extra_stress[beyond])
+            grid_percent = grid * 100.0
+    stress_grid = np.interp(grid, strain_plastic, stress_true)
 
     if despike_enabled:
-        despike_window = strain_window_to_points(
-            grid_percent,
-            despike_window_percent,
-            minimum_points=5,
-        )
         stress_grid, _ = hampel_filter(
             stress_grid,
             window=despike_window,
@@ -467,19 +501,9 @@ def compute_work_hardening_curve(
         )
 
     if median_filter_enabled:
-        median_window = strain_window_to_points(
-            grid_percent,
-            median_filter_window_percent,
-            minimum_points=5,
-        )
         stress_grid = rolling_median_filter(stress_grid, median_window)
 
     if smooth_enabled:
-        smooth_window = strain_window_to_points(
-            grid_percent,
-            smooth_window_percent,
-            minimum_points=poly_order + 3,
-        )
         theta = local_polynomial_derivative(
             grid,
             stress_grid,
@@ -489,7 +513,7 @@ def compute_work_hardening_curve(
     else:
         theta = np.gradient(stress_grid, grid)
 
-    return grid_percent, theta, stress_grid
+    return grid_percent[:n_prepeak], theta[:n_prepeak], stress_grid[:n_prepeak]
 
 def require_excel_export():
     """Fail before a run writes any outputs if its Excel dependency is absent."""
@@ -1108,6 +1132,7 @@ def render_work_hardening_plot(
     specimen_labels=None,
     group_order=(),
     representative_labels=None,
+    representative_support=None,
 ):
     """
     Plot theta = d(true stress)/d(true plastic strain) up to uniform elongation.
@@ -1139,6 +1164,7 @@ def render_work_hardening_plot(
                 youngs_modulus_mpa=modulus_overrides.get(group_name, youngs_modulus_mpa),
                 min_plastic_strain_percent=min_plastic_strain_percent,
                 num_points=num_points,
+                derivative_support=(representative_support or {}).get(group_name),
                 **(wh_filter_settings or {}),
             )
             if result is None:
@@ -1360,6 +1386,9 @@ def compute_landmark_work_hardening_curve(landmark, **settings):
     before_peak = x < end
     loading_x = np.append(x[before_peak], end)
     loading_y = np.append(y[before_peak], landmark["mean_uts"])
+    support = landmark.get('derivative_support')
+    if support is not None:
+        settings = {**settings, 'derivative_support': support}
     return compute_work_hardening_curve(loading_x, loading_y, **settings)
 
 def render_landmark_work_hardening_plot(
