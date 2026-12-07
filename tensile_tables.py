@@ -519,6 +519,7 @@ def summary_copy_frame(summary, *, source='calc', statistics='mean', properties=
 def summary_html(details, color_map=None, group_labels=None):
     if details.empty:
         return '<p>No matching groups.</p>'
+    has_inclusion_details = all(key in details for key, _ in GROUP_COUNTS)
     # Size the three display tracks once per property/source column, not per
     # cell. Tabular digits and fixed decimal places then align both numbers
     # and every ± down the column, even when one SD has an extra digit.
@@ -545,6 +546,12 @@ def summary_html(details, color_map=None, group_labels=None):
       .tw-summary td:first-child {position:sticky;left:0;text-align:left;z-index:1;}
       .tw-summary th:first-child[rowspan] {left:0;z-index:3;}
       .tw-summary small {display:block;color:var(--tw-muted, #526170);}
+      .tw-summary .tw-count-toggle {display:flex;justify-content:center;align-items:center;gap:.3em;
+        margin-top:.15em;font-weight:normal;color:var(--tw-muted, #526170);cursor:pointer;}
+      .tw-summary .tw-count-toggle input {margin:0;accent-color:var(--tw-accent, #1767a5);}
+      .tw-summary .tw-count-detail {display:none;}
+      .tw-summary:has(.tw-count-toggle input:checked) .tw-count-detail {display:block;}
+      .tw-summary:has(.tw-count-toggle input:checked) .tw-count-compact {display:none;}
       .tw-summary .tw-counts {display:grid;grid-template-columns:auto auto;column-gap:1ch;row-gap:1px;}
       .tw-summary .tw-count-label {text-align:left;color:var(--tw-muted, #526170);}
       .tw-summary .tw-property-counts {width:100%;margin-top:.45em;font-size:.94em;}
@@ -556,7 +563,11 @@ def summary_html(details, color_map=None, group_labels=None):
       .tw-summary .tw-summary-stat {display:inline-grid;grid-template-columns:var(--tw-mean-width) var(--tw-pm-width) var(--tw-sd-width);column-gap:var(--tw-stat-gap);align-items:baseline;text-align:right;}
       .tw-summary .tw-summary-pm {text-align:center;}
       </style><div class="tw-summary" tabindex="0" role="region" aria-label="Summary properties; scroll horizontally for additional columns"><table><thead><tr>
-      <th rowspan="2" scope="col">Group</th><th rowspan="2" scope="col">Included n</th>''']
+      <th rowspan="2" scope="col">Group</th><th rowspan="2" scope="col">Included n''']
+    if has_inclusion_details:
+        result.append('<label class="tw-count-toggle" title="Show shape and per-property source counts">'
+                      '<input type="checkbox" aria-label="Show detailed specimen inclusion counts" /> Details</label>')
+    result.append('</th>')
     for label, unit, _, _ in METRICS:
         result.append(f'<th colspan="{len(property_table_sources(label))}" scope="colgroup" class="property-start">{escape(property_title(label))} ({escape(unit)})</th>')
     result.append('</tr><tr>')
@@ -570,7 +581,8 @@ def summary_html(details, color_map=None, group_labels=None):
         available = int(data.iloc[0]['Available Specimens'])
         badge = group_badge(group, (color_map or {}).get(group), (group_labels or {}).get(group))
         count_lines = [(label, int(data.iloc[0][key])) for key, label in GROUP_COUNTS if key in data]
-        if count_lines:
+        compact = f'<div class="tw-count-compact">{included}<small>of {available}</small></div>'
+        if has_inclusion_details:
             counts = ''.join(f'<span class="tw-count-label">{label}</span><span>{n} / {available}</span>'
                              for label, n in count_lines)
             property_counts = []
@@ -586,13 +598,13 @@ def summary_html(details, color_map=None, group_labels=None):
             reconstructed_heading = ('<th scope="col" class="tw-count-source">Recon.</th>'
                                      if any(int(n) for n in data.loc[data.Source == 'Reconstruct', 'n'])
                                      else '<th scope="col"></th>')
-            count_cell = (f'<div class="tw-counts">{counts}</div>'
+            count_cell = (compact + f'<div class="tw-count-detail"><div class="tw-counts">{counts}</div>'
                           '<table class="tw-property-counts" aria-label="Valid specimens per property source">'
                           '<thead><tr><td></td><th scope="col" class="tw-count-source">Calc</th><th scope="col" class="tw-count-source">Instron</th>'
                           + reconstructed_heading + '</tr></thead><tbody>'
-                          + ''.join(property_counts) + '</tbody></table>')
+                          + ''.join(property_counts) + '</tbody></table></div>')
         else:
-            count_cell = f'{included}<small>of {available}</small>'
+            count_cell = compact
         result.append(f'<tr><td>{badge}</td><td>{count_cell}</td>')
         for label, unit, _, _ in METRICS:
             for index, (source, _) in enumerate(property_table_sources(label)):
@@ -966,7 +978,7 @@ class PropertyTablesView:
                 labels.append(escape(str(group)) + ': ' + escape(basis))
             basis_note = help_html('EL sources by group', '; '.join(labels) + '. Instron EL is reported separately, never used for identity verification.')
         self.panels[0].value = (help_html('Summary definitions', '<p>Mean ± sample SD of included specimens, not properties of an average curve. '
-                               'YS, UTS and failure EL counts are separate by source. Recon. is reconstructed EL. '
+                               'Turn on Details under Included n to see shape counts and YS, UTS and failure EL counts by source. Recon. is reconstructed EL. '
                                'Tensile shape n counts specimens eligible for the full curve; Pre-UTS shape n also includes '
                                'specimens usable only through UTS. Shape counts show selection eligibility, not fit success. '
                                'Counts use loaded specimens as the denominator. '

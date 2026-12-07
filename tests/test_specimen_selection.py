@@ -64,6 +64,11 @@ class SelectionTests(FixtureTests):
         self.assertEqual((row['Available n'], row['Tensile shape n'], row['Pre-UTS shape n']), (3, 1, 2))
         self.assertEqual(row['UTS (MPa) · Calc · n'], 3)
         html = summary_html(frames['tensile_summary_details'])
+        self.assertEqual(html.count('type="checkbox"'), 1)
+        self.assertIn('Included n<label class="tw-count-toggle"', html)
+        self.assertIn('<div class="tw-count-compact">3<small>of 3</small></div>', html)
+        self.assertIn('<div class="tw-count-detail">', html)
+        self.assertIn('.tw-summary .tw-count-detail {display:none;}', html)
         for label, count in (('Tensile shape', 1), ('Pre-UTS shape', 2)):
             self.assertIn(f'{label}</span><span>{count} / 3</span>', html)
         copied = summary_copy_frame(frames['tensile_summary'], group_counts=True)
