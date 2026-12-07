@@ -1,6 +1,5 @@
 """Considère diagnostic of the measured pre-peak landmark mean."""
 from collections import Counter
-from html import escape
 from textwrap import fill
 
 import numpy as np
@@ -419,27 +418,3 @@ def render_considere(engine, models, *, title, region, color_map, name_overrides
 
 def metric_columns(by_specimen=False):
     return (METRICS[0], ('specimen', 'Specimen'), *METRICS[1:]) if by_specimen else METRICS
-
-
-def summary_html(rows, by_specimen=False, representative=False, overlay=False):
-    """Portable table for the plot card. The adjacent CSV retains full precision."""
-    metrics = metric_columns(by_specimen)
-    if representative:
-        metrics = metric_columns(True)
-    caption = ('Considère results · representative specimens' if representative else
-               'Considère results · ' + OVERLAY_LABEL if overlay else
-               'Considère results · ' + SPECIMEN_LABEL if by_specimen else 'Considère results')
-    header = ''.join(f'<th scope="col">{escape(label)}</th>' for _, label in metrics)
-    def value(v):
-        return '—' if v is None else f'{v:.3f}' if isinstance(v, float) else escape(str(v))
-    body = ''.join('<tr>' + ''.join(f'<td>{value(row.get(k))}</td>' for k, _ in metrics) + '</tr>'
-                   for row in rows)
-    return ('<div style="overflow-x:auto"><table><caption>' + caption + '</caption><thead><tr>'
-            + header + '</tr></thead><tbody>' + body + '</tbody></table></div>'
-            '<p>Solid: true stress. Dashed: hardening rate. Triangles: measured UTS landmarks.</p>'
-            '<p>Predicted necking is the first descending crossing before or at the UTS landmark. '
-            'A dash means unavailable or no crossing. Derivative difference compares with the numerical '
-            'slope of the unsmoothed true stress curve, away from endpoints. '
-            + ('Adjacent measured data can support the derivative at UTS, but no post-UTS curve is plotted. '
-               'Differentiation can leave a nonzero residual at UTS.</p>' if by_specimen or representative else
-               'Smoothing and landmark averaging can leave a nonzero residual at UTS.</p>'))

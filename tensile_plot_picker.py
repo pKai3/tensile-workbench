@@ -35,6 +35,16 @@ SECTIONS = (
     ('Properties & trends', ('ys_vs_el', 'uts_vs_el', 'properties_by_group', 'properties_by_specimen')),
 )
 
+PLOT_OUTPUT_ORDER = tuple(family for _, families in SECTIONS for family in families)
+PLOT_CATEGORIES = {family: category for category, families in SECTIONS for family in families}
+
+
+def gallery_location(family, label):
+    if family in CONSIDERE_CHOICES:
+        return PLOT_CATEGORIES[family], CONSIDERE, 'Considère criterion'
+    return PLOT_CATEGORIES[family], family, label
+
+
 DESCRIPTIONS = {
     'landmark': ('Align curve stages to group landmarks.',
                  'Average specimen shapes after aligning yield, UTS and failure landmarks. The curve passes through the eligible group means.'),

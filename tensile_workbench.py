@@ -16,8 +16,8 @@ from time import perf_counter
 from workbench_project import ProjectStore, ProjectConflict, validate_project
 from tensile_plot_view import DualPlotView, GroupCheckboxes
 from tensile_considere import (FAMILY as CONSIDERE, SPECIMEN_FAMILY as CONSIDERE_SPECIMEN,
-    REPRESENTATIVE_FAMILY as CONSIDERE_REPRESENTATIVE, OVERLAY_FAMILY as CONSIDERE_OVERLAY, SPECIMEN_LABEL, OVERLAY_LABEL, prepeak_specimen_curve, FAMILIES as CONSIDERE_FAMILIES, LAYOUTS as CONSIDERE_LAYOUTS, LAYOUT_LABELS as CONSIDERE_LABELS, NECKING_DEFAULTS, metric_columns as considere_columns, render_considere, selected_layouts, specimen_models, summary_html, automatic_necking_window, window_y_limits)
-from tensile_plot_picker import PlotPicker, review_selector_css, compact_button_css
+    REPRESENTATIVE_FAMILY as CONSIDERE_REPRESENTATIVE, OVERLAY_FAMILY as CONSIDERE_OVERLAY, SPECIMEN_LABEL, OVERLAY_LABEL, prepeak_specimen_curve, FAMILIES as CONSIDERE_FAMILIES, LAYOUTS as CONSIDERE_LAYOUTS, LAYOUT_LABELS as CONSIDERE_LABELS, NECKING_DEFAULTS, metric_columns as considere_columns, render_considere, selected_layouts, specimen_models, automatic_necking_window, window_y_limits)
+from tensile_plot_picker import PlotPicker, PLOT_OUTPUT_ORDER, gallery_location, review_selector_css, compact_button_css
 from tensile_popup import SettingsPopup
 from tensile_help import help_html, help_widget, control_row, notice_widget, HelpTooltips
 from tensile_move_review import MoveReview
@@ -1144,6 +1144,7 @@ class PreviewSession:
                 view["figure"].savefig(plot, dpi=self.engine.PLOT_DPI)
             def spreadsheet_value(value):
                 return "'" + value if isinstance(value, str) and value.lstrip().startswith(('=', '+', '-', '@')) else value
+            metric_sections = []
             for family, rows_by_group in considere_rows.items():
                 if not rows_by_group:
                     continue
@@ -1152,13 +1153,22 @@ class PreviewSession:
                 columns = considere_columns(by_specimen or representative)
                 suffix = {CONSIDERE_SPECIMEN: '_specimens', CONSIDERE_OVERLAY: '_overlay',
                           CONSIDERE_REPRESENTATIVE: '_representatives'}.get(family, '')
+                headers = [label for _, label in columns]
+                values = [[row.get(key) for key, _ in columns]
+                          for rows in rows_by_group.values() for row in rows]
                 with (destination / f'{graph}_considere{suffix}.csv').open('w', encoding='utf-8-sig', newline='') as file:
                     writer = csv.writer(file)
-                    writer.writerow([label for _, label in columns])
-                    writer.writerows([spreadsheet_value(row.get(key)) for key, _ in columns]
-                                     for rows in rows_by_group.values() for row in rows)
+                    writer.writerow(headers)
+                    writer.writerows([spreadsheet_value(value) for value in row] for row in values)
+                table = io.StringIO()
+                writer = csv.writer(table, delimiter='\t', lineterminator='\n')
+                writer.writerow(headers)
+                writer.writerows(values)
+                title = dict((key, label) for label, key in FAMILIES)[family]
+                metric_sections.append(f'Considère results: {title}\n' + table.getvalue().rstrip())
             (destination / "settings.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
-            (destination / "calculation_log.txt").write_text("\n\n".join(r["log"] for r in results), encoding="utf-8")
+            (destination / "calculation_log.txt").write_text("\n\n".join(
+                [r["log"] for r in results] + metric_sections), encoding="utf-8")
             if include_tables:
                 self._export_tables(destination, results)
         except Exception as error:
@@ -3144,7 +3154,9 @@ class TensileWorkbench:
         try:
             variants = [False, True] if state["show_both_versions"] else [state["show_individuals"]]
             charts = []
-            for family in state['families']:
+            for family in PLOT_OUTPUT_ORDER:
+                if family not in state['families']:
+                    continue
                 if family == GROUP_FAMILY:
                     charts.extend((family, chart, None) for chart in state[VARIANTS_KEY])
                 elif family == SPECIMEN_FAMILY:
@@ -3164,6 +3176,7 @@ class TensileWorkbench:
                                    [False] if family == 'work_hardening_representative' else variants)])
                 for individuals, region in plot_variants:
                     label = dict((value, label) for label, value in FAMILIES)[family]
+                    location = gallery_location(family, label)
                     chart_state = {**state, **chart['settings']} if chart else state
                     chart_key = ''
                     if chart:
@@ -3183,16 +3196,13 @@ class TensileWorkbench:
                         label += ' · ' + CONSIDERE_LABELS[region]
                         item = {"key": family + chart_key + '_' + region, "label": label}
                         chart_state = {**chart_state, 'considere_region': region}
+                    item['gallery'] = location
                     try:
                         if family in PROPERTY_FAMILIES:
                             item['warning'] = self.session.scatter_omission_warning(state, self._current()['definition'], family)
                         result = self.session.render({**chart_state, "graph_index": self._index(), "family": family, "show_individuals": individuals})
                         if chart:
                             item['warning'] = getattr(result['figure'], '_tensile_variable_warning', '')
-                        if region and region == selected_layouts(state)[0]:
-                            item['summary_html'] = summary_html(result['figure']._considere_rows, family in (CONSIDERE_SPECIMEN, CONSIDERE_OVERLAY),
-                                                                family == CONSIDERE_REPRESENTATIVE,
-                                                                family == CONSIDERE_OVERLAY)
                         self._results.append(result)
                         items.append({**item, "result": result})
                         messages.append(label + ":\n" + result["log"])
@@ -3208,6 +3218,8 @@ class TensileWorkbench:
             self.viewer.set_items(items)
             self._refresh_considere_axis_readouts(self.plot_picker._settings_family)
             self._signature = self._current_signature()
+            if any(r['state']['family'] in CONSIDERE_FAMILIES for r in self._results):
+                messages.insert(0, 'Considère: UTS and necking metrics are included in the calculation log and CSV when exporting plots.')
             self.details.value = "\n\n".join(messages)
             self.status.value = f"{len(self._results)} plots ready in {perf_counter()-start:.2f} s" + (f" · {failed} unavailable (see details)" if failed else "") + " · no results exported."
             self.export_button.disabled = not self._results

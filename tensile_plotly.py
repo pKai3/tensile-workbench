@@ -9,6 +9,7 @@ from tensile_display import preview_indices
 from tensile_plot_theme import apply_plot_theme, dark_color, DARK_BACKGROUND
 from tensile_considere import DETAIL_INK, detail_bounds, inset_geometry
 from tensile_popup import SettingsPopup
+from tensile_plot_gallery import GalleryGroups
 
 
 def limit_zoom(figure, ranges=None):
@@ -669,7 +670,7 @@ def _axis_to_plotly(ax, *, width=640, allow_empty=False):
 
 class PlotlyView:
     """Widget gallery with a fitted popup; navigation never reruns analysis."""
-    def __init__(self, widgets, columns, plot_width):
+    def __init__(self, widgets, columns, plot_width, *, folds=None):
         self.w, self.columns, self.plot_width = widgets, columns, plot_width
         w = widgets
         self._items, self._owned, self._charts, self._frames, self._base_figures = [], [], {}, {}, {}
@@ -683,6 +684,7 @@ class PlotlyView:
         self.empty = w.HTML('Choose plots and click Update plots.')
         self.board = w.GridBox(layout=w.Layout(width='100%', grid_gap='16px', align_items='flex-start'))
         self.board.add_class('tw-plot-board')
+        self.gallery = GalleryGroups(w, self.board, {} if folds is None else folds)
         self.choice = w.Dropdown(description='Plot:', layout=w.Layout(width='min(100%, 650px)'))
         self.focus_content = w.VBox(layout=w.Layout(width='100%', min_width='0', overflow='hidden'))
         self.focus = w.VBox([self.choice, self.focus_content], layout=w.Layout(
@@ -703,7 +705,7 @@ class PlotlyView:
 
     def clear(self, message='Choose plots and click Update plots.'):
         self.close_focus()
-        self.board.children = ()
+        self.gallery.clear()
         self.focus_content.children = ()
         self._selecting = True
         self.choice.options = []
@@ -747,7 +749,7 @@ class PlotlyView:
             card = self.w.VBox(body, layout=self.w.Layout(width='100%', min_width='0'))
             self._owned.append(card)
             cards.append(card)
-        self.board.children = tuple(cards)
+        self.gallery.show(self._items, cards)
         self._selecting = True
         self.choice.options = [(item['label'], item['key']) for item in items if item['key'] in self._frames]
         self._selecting = False
@@ -793,11 +795,12 @@ class PlotlyView:
 
     def apply_layout(self):
         columns, width = self.columns.value, self.plot_width.value
-        self.board.layout.max_width = 'none' if columns == 0 else f'{columns * width + (columns - 1) * 16}px'
-        self.board.layout.grid_template_columns = ('minmax(0, 1fr)' if columns == 1 else
-            f'repeat(auto-fit, minmax(min(100%, {width}px), 1fr))')
-        for card in self.board.children:
-            card.layout.max_width = f'{width}px'
+        if not self.gallery.grouped:
+            self.board.layout.max_width = 'none' if columns == 0 else f'{columns * width + (columns - 1) * 16}px'
+            self.board.layout.grid_template_columns = ('minmax(0, 1fr)' if columns == 1 else
+                f'repeat(auto-fit, minmax(min(100%, {width}px), 1fr))')
+            for card in self.board.children:
+                card.layout.max_width = f'{width}px'
         for key, chart in self._charts.items():
             self._resize(key, chart.layout.width or width)
         if self._popup_chart is not None:

@@ -198,7 +198,7 @@ class ConsidereIntegration(unittest.TestCase):
             zoom, = app._results
             self.assertEqual(zoom['figure'].axes[0].get_xlim(), (4, 8))
             self.assertEqual(zoom['figure']._considere_rows, full['figure']._considere_rows)
-            self.assertIn('Residual at UTS', app.viewer.summary.value)
+            self.assertIn('UTS and necking metrics are included', app.details.value)
             app.controls['considere_layouts'].value = ('inset',)
             app.update(save=False)
             combined, = app._results
@@ -299,8 +299,7 @@ class ConsidereIntegration(unittest.TestCase):
             self.assertEqual((box.x0, box.x1), (4, 8))
             self.assertEqual(sum(bool(trace.showlegend) for trace in inset_chart.data), 1)
             self.assertEqual({trace.legendgroup for trace in inset_chart.data if trace.mode != 'none'}, {group})
-            self.assertIn('Residual at UTS', app.viewer.summary.value)
-            self.assertIn('Alloy A', app.viewer.summary.value)
+            self.assertIn('UTS and necking metrics are included', app.details.value)
             self.assertEqual(full['export_models'][group]['landmark']['shape_n'], 3)
             chart = figure_to_plotly(full['figure'])
             self.assertEqual([trace.line.dash for trace in chart.data[:2]], ['solid', 'dash'])
@@ -328,10 +327,13 @@ class ConsidereIntegration(unittest.TestCase):
             app.considere_layout_boxes['necking'].value = True
             app.update(save=False)
             self.assertEqual([r['state']['considere_region'] for r in app._results], ['full', 'necking', 'inset'])
-            self.assertEqual(app.viewer.summary.value.count('<caption>Considère results</caption>'), 1)
+            self.assertNotIn('Residual at UTS (MPa)', app.details.value)
             all_dest = app.session.export(app._results, include_tables=True)
             self.assertEqual(len(list(all_dest.glob('*considere*.png'))), 3)
             self.assertEqual(len(list(all_dest.glob('*_considere.csv'))), 1)
+            log = (all_dest / 'calculation_log.txt').read_text(encoding='utf-8')
+            self.assertEqual(log.count('Residual at UTS (MPa)'), 1)
+            self.assertIn('Predicted necking strain (%)', log)
 
             # Shape exclusion keeps the specimen's valid landmark properties.
             project = deepcopy(app.session.project)

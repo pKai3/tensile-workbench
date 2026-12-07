@@ -11,10 +11,11 @@ import uuid
 from tensile_group_picker import GroupCheckboxes
 from tensile_activity import busy
 from tensile_popup import SettingsPopup
+from tensile_plot_gallery import GalleryGroups
 
 
 class PlotView:
-    def __init__(self, widgets, columns, plot_width):
+    def __init__(self, widgets, columns, plot_width, *, folds=None):
         w = self.w = widgets
         self.columns, self.plot_width = columns, plot_width
         self._items, self._cards, self._owned = [], [], []
@@ -23,6 +24,7 @@ class PlotView:
         self._scope = 'tensile-view-' + uuid.uuid4().hex
         self.board = w.GridBox(layout=w.Layout(width='100%', grid_gap='16px', align_items='flex-start'))
         self.board.add_class('tw-plot-board')
+        self.gallery = GalleryGroups(w, self.board, {} if folds is None else folds)
         self.empty = w.HTML('Choose plots and click <b>Update plots</b> to see them here.')
         self.choice = w.Dropdown(description='Plot:', layout=w.Layout(width='min(100%, 560px)'))
         self.choice.tooltip = 'Switch the enlarged plot without recalculating the results.'
@@ -58,7 +60,7 @@ class PlotView:
 
     def clear(self, message='Choose plots and click Update plots.'):
         self.close_focus()
-        self.board.children = ()
+        self.gallery.clear()
         self._dispose_cards()
         self._items = []
         self.choice.options = []
@@ -69,7 +71,7 @@ class PlotView:
     def set_items(self, items):
         """Each item has key, label and result (or error). Reuse computed figures."""
         previous = self._focused_key
-        self.board.children = ()
+        self.gallery.clear()
         self._dispose_cards()
         self._items = list(items)
         for index, item in enumerate(items):
@@ -107,7 +109,7 @@ class PlotView:
                 card.children = (card.children[0], warning, *card.children[1:])
                 self._owned.append(warning)
             self._cards.append(card)
-        self.board.children = tuple(self._cards)
+        self.gallery.show(self._items, self._cards)
         self.empty.layout.display = 'none' if items else ''
         self._setting_focus = True
         try:
@@ -121,6 +123,8 @@ class PlotView:
             self.close_focus()
 
     def apply_layout(self):
+        if self.gallery.grouped:
+            return
         columns, width = self.columns.value, self.plot_width.value
         # Selected columns are an upper bound: narrow notebooks must not crush
         # scientific labels or acquire a horizontal gallery scrollbar.
@@ -167,12 +171,12 @@ class DualPlotView:
     """Switch between the static SVG gallery and a lazy Plotly alternative."""
     def __init__(self, widgets, columns, plot_width, renderer):
         self.w, self.columns, self.plot_width, self.renderer = widgets, columns, plot_width, renderer
-        self.static = PlotView(widgets, columns, plot_width)
+        self._folds = {}
+        self.static = PlotView(widgets, columns, plot_width, folds=self._folds)
         self.plotly = None
         self._items = []
         self._plotly_current = False
         self._toolbar_actions = ()
-        self.summary = widgets.HTML(layout=widgets.Layout(display='none', width='100%', min_width='0'))
         self.ui = widgets.VBox([self.static.ui], layout=widgets.Layout(width='100%'))
         renderer.observe(self._switch, names='value')
 
@@ -189,18 +193,17 @@ class DualPlotView:
         if self.renderer.value == 'plotly':
             if self.plotly is None:
                 from tensile_plotly import PlotlyView
-                self.plotly = PlotlyView(self.w, self.columns, self.plot_width)
+                self.plotly = PlotlyView(self.w, self.columns, self.plot_width, folds=self._folds)
                 self.set_toolbar_actions(self._toolbar_actions)
             if not self._plotly_current:
                 self.plotly.set_items(self._items)
                 self._plotly_current = True
-        self.ui.children = (self.active.ui, self.summary) if self.summary.value else (self.active.ui,)
+        self.active.gallery.sync()
+        self.ui.children = (self.active.ui,)
         self.apply_layout()
 
     def set_items(self, items):
         self._items = list(items)
-        self.summary.value = ''.join(item.get('summary_html', '') for item in items)
-        self.summary.layout.display = '' if self.summary.value else 'none'
         self.static.set_items(items)
         if self.plotly is not None:
             self.plotly.clear()
@@ -209,8 +212,6 @@ class DualPlotView:
 
     def clear(self, message='Choose plots and click Update plots.'):
         self._items = []
-        self.summary.value = ''
-        self.summary.layout.display = 'none'
         self.ui.children = (self.active.ui,)
         self.static.clear(message)
         if self.plotly is not None:
@@ -226,4 +227,4 @@ class DualPlotView:
         self._toolbar_actions = tuple(actions)
         for view in (self.static, self.plotly):
             if view is not None:
-                view.toolbar.children = (self.columns, self.plot_width, *self._toolbar_actions, view.hint)
+                view.toolbar.children = (*self._toolbar_actions, view.hint)
