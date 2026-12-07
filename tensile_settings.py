@@ -6,6 +6,24 @@ must not load the calculation stack or read specimen data.
 import math
 import re
 
+UTS_DEFAULTS = {'window_pct': .75, 'poly_order': 2}
+
+
+def uts_processing(project):
+    """Read and validate project-wide Calc UTS processing settings."""
+    saved = project.get('uts_processing', {})
+    if not isinstance(saved, dict):
+        raise ValueError('Calc UTS processing must be a settings object.')
+    values = {**UTS_DEFAULTS, **saved}
+    width, order = values['window_pct'], values['poly_order']
+    if (isinstance(width, bool) or not isinstance(width, (int, float))
+            or not math.isfinite(width) or not .05 <= width <= 5):
+        raise ValueError('Calc UTS smoothing window must be 0.05–5 strain percentage points.')
+    if isinstance(order, bool) or not isinstance(order, int) or not 1 <= order <= 5:
+        raise ValueError('Calc UTS polynomial order must be 1–5.')
+    return {'window_pct': float(width), 'poly_order': order}
+
+
 GROUP_FAMILY = 'properties_by_group'
 SPECIMEN_TREND_KEY = 'properties_by_specimen_trend'
 SPECIMEN_GROUPS_KEY = 'properties_by_specimen_groups'

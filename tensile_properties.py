@@ -3,6 +3,7 @@ import numpy as np
 import json
 from tensile_selection import analysis_properties
 from tensile_uts import fit_uts, UTS_METHOD
+from tensile_settings import UTS_DEFAULTS
 from tensile_fit import validate_override, validate_threshold
 from tensile_fracture import FRACTURE_METHOD, prepared_points, loading_curve, automatic_fracture_endpoint, fracture_endpoint, fracture_curve, fracture_audit, endpoint_available
 
@@ -95,7 +96,8 @@ def _specimen_properties(record, fit_fractions=DEFAULT_FIT_FRACTIONS, r2_warning
     r2_warning = validate_threshold(record.get('_fit_r2_threshold', r2_warning))
     key = (low, high, r2_warning, json.dumps(record.get('_fit_override'), sort_keys=True),
            json.dumps(record.get('_failure_override'), sort_keys=True),
-           record.get('source_sha256'), FRACTURE_METHOD, ELASTIC_METHOD, ELASTIC_REVIEW_METHOD, UTS_METHOD)
+           record.get('source_sha256'), FRACTURE_METHOD, ELASTIC_METHOD, ELASTIC_REVIEW_METHOD, UTS_METHOD,
+           tuple(sorted(record.get('_uts_processing', UTS_DEFAULTS).items())))
     cache = record.setdefault('_property_cache', {})
     if key in cache:
         return dict(cache[key])
@@ -311,7 +313,7 @@ def specimen_uts(record, *, include_curve=False):
     last = endpoint.get('row_before', np.nan)
     return fit_uts(*uts_measurements(record),
                    last_row=int(last) - 1 if np.isfinite(last) else endpoint.get('supplied_index'),
-                   include_curve=include_curve)
+                   include_curve=include_curve, **record.get('_uts_processing', UTS_DEFAULTS))
 
 
 def uniform_curve(record):
@@ -387,6 +389,8 @@ def specimen_calculation(record, fit_fractions=DEFAULT_FIT_FRACTIONS, r2_warning
     calculation['uts'] = uts_result
     p.update({'UTS (MPa)': uts_result['stress_mpa'], 'Uniform elongation (%)': uts_result['strain_pct'],
               'Calc UTS method': UTS_METHOD, 'Calc UTS status': uts_result['reason'] or 'Resolved',
+              'Calc UTS smoothing window (%)': uts_result['settings']['window_pct'],
+              'Calc UTS polynomial order': uts_result['settings']['poly_order'],
               'Recorded peak stress (MPa)': uts_result['raw_stress_mpa'],
               'Recorded peak strain (%)': uts_result['raw_strain_pct']})
     raw_strain, raw_stress = uts_measurements(record)

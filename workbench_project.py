@@ -8,7 +8,7 @@ import re
 import uuid
 from tensile_selection import valid_specimen_id, validate_data_mode
 from tensile_fit import validate_threshold, validate_override
-from tensile_settings import validate_group_policy, validate_failure_override, validate_group_display
+from tensile_settings import validate_group_policy, validate_failure_override, validate_group_display, uts_processing
 from tensile_property_variants import VARIANTS_KEY, SPECIMEN_VARIANTS_KEY, validate_variants, split_property_charts
 from tensile_locations import ensure_required_variables
 from tensile_order import validate_group_order
@@ -27,6 +27,7 @@ def validate_project(project):
     validate_tracking(project)
     validate_disabled(project)
     validate_threshold(project.get('yield_r2_warning', .98))
+    uts_processing(project)
     reviewed = project.get('specimen_review_acknowledgements', {})
     if not isinstance(reviewed, dict):
         raise ValueError('Reviewed specimen checks must be a mapping.')

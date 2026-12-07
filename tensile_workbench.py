@@ -279,6 +279,8 @@ class PreviewSession:
         return [group for group in groups if not self.hidden_sample_group(group)]
 
     def set_project(self, project):
+        from tensile_settings import uts_processing
+        previous_uts = uts_processing(self.project)
         previous_policy = fit_policy(self.project)
         previous_selections = self.selection_signature()
         project = split_property_charts(ensure_required_variables(
@@ -289,13 +291,14 @@ class PreviewSession:
         self.graphs = [{**g["definition"], "name": g["name"]} for g in project["graphs"]]
         self.engine.NAME_LOOKUP = deepcopy(project.get("display_names", {}))
         policy = fit_policy(project)
-        if previous_policy != policy and hasattr(self, '_records'):
+        uts_changed = previous_uts != uts_processing(project)
+        if (previous_policy != policy or uts_changed) and hasattr(self, '_records'):
             affected = set()
             threshold_changed = previous_policy['yield_r2_warning'] != policy['yield_r2_warning']
             for group, records in self._records.items():
                 for record in records:
                     ident = specimen_id(record)
-                    if threshold_changed or any(previous_policy[key].get(ident) != policy[key].get(ident)
+                    if uts_changed or threshold_changed or any(previous_policy[key].get(ident) != policy[key].get(ident)
                             for key in ('specimen_fit_overrides', 'specimen_failure_overrides')):
                         self._bind_fit_context(record)
                         record.pop('_property_cache', None)
@@ -320,6 +323,8 @@ class PreviewSession:
                     del cache[key]
 
     def _bind_fit_context(self, record):
+        from tensile_settings import uts_processing
+        record['_uts_processing'] = uts_processing(self.project)
         record['_fit_override'] = deepcopy(self.project.get('specimen_fit_overrides', {}).get(specimen_id(record)))
         record['_failure_override'] = deepcopy(self.project.get('specimen_failure_overrides', {}).get(specimen_id(record)))
         record['_fit_r2_threshold'] = self.project.get('yield_r2_warning', .98)
@@ -346,7 +351,8 @@ class PreviewSession:
         return None
 
     def fit_signature(self, groups=None):
-        policy = fit_policy(self.project)
+        from tensile_settings import uts_processing
+        policy = {**fit_policy(self.project), 'uts_processing': uts_processing(self.project)}
         if groups is not None:
             ids = self._group_specimen_ids(groups)
             policy = {**policy, **{key: {ident: value for ident, value in policy[key].items() if ident in ids}
@@ -374,7 +380,9 @@ class PreviewSession:
 
     def fit_provenance(self, state):
         ids = {specimen_id(r) for group in self.visible_groups(state['groups']) for r in self._load(group)}
+        from tensile_settings import uts_processing
         return {'yield_r2_warning': self.project.get('yield_r2_warning', .98),
+                'uts_processing': uts_processing(self.project),
                 'specimen_fit_overrides': {k: v for k, v in self.project.get('specimen_fit_overrides', {}).items() if k in ids},
                 'specimen_fit_history': [event for event in self.project.get('specimen_fit_history', []) if event['specimen_id'] in ids],
                 'specimen_failure_overrides': {k: v for k, v in self.project.get('specimen_failure_overrides', {}).items() if k in ids},
@@ -799,7 +807,7 @@ class PreviewSession:
                     key_state.pop(setting, None)
         key = json.dumps([key_state, self.graphs[state["graph_index"]], self.project.get("display_names", {}),
                           self.selection_signature(state['groups'], self.graphs[state['graph_index']]),
-                          self.variable_signature(state)], sort_keys=True)
+                          self.fit_signature(state['groups']), self.variable_signature(state)], sort_keys=True)
         if key not in self._previews:
             self._previews[key] = self._render_uncached(state)
             if len(self._previews) > 12:
@@ -1421,7 +1429,8 @@ class TensileWorkbench:
                            ("despike", "Hampel despiking"), ("median", "Rolling median"),
                            ("smooth", "Local-polynomial derivative"), ("tail_enabled", "Pointwise fitted tail (tensile only)")):
             self._check(key, label)
-        self.controls["poly_order"] = w.Dropdown(options=[1,2,3,4,5], description="Order:")
+        self.controls["poly_order"] = w.Dropdown(options=range(1, 6), description="WH derivative order:",
+            style={'description_width': 'initial'})
         for key, title in (("tensile_xlim", "Tensile strain (%)"), ("tensile_ylim", "Tensile stress (MPa)"),
                            ("wh_xlim", "WH plastic strain (%)"), ("wh_ylim", "WH rate (MPa)"),
                            ("considere_overview_ylim", "Y-axis · MPa"),
@@ -1543,7 +1552,25 @@ class TensileWorkbench:
         self.custom_variables_panel.set_title(0, 'Custom variables · shared by all analyses')
         self.custom_variables_panel.observe(lambda _: self._refresh_specimen_variables(), names='selected_index')
         self.custom_variable_tabs.observe(lambda _: self._refresh_specimen_variables(), names='selected_index')
-        self.workspace_panels = {'order': self.display_order_panel, 'colours': self.labels_panel,
+        from tensile_settings import UTS_DEFAULTS
+        self.uts_window = w.BoundedFloatText(value=UTS_DEFAULTS['window_pct'], min=.05, max=5., step=.05,
+            description='Window (strain pp):', style={'description_width': 'initial'})
+        self.uts_order = w.Dropdown(options=range(1, 6), value=UTS_DEFAULTS['poly_order'],
+            description='Polynomial order:', style={'description_width': 'initial'})
+        self.uts_apply = w.Button(description='Apply Calc UTS settings', button_style='primary')
+        self.uts_apply.on_click(self._apply_uts_settings)
+        self.uts_processing_status = w.HTML()
+        self.uts_processing_panel = w.Accordion(children=[w.VBox([
+            w.HTML('<b>Calc UTS and Considère · all analyses</b><p>The moving polynomial fits engineering stress. '
+                   'The window is its full width in engineering strain percentage points. '
+                   'Use Calculation inspector → Calc UTS to compare the fitted and raw curves.</p>'),
+            control_row(w, [self.uts_window, self.uts_order]), self.uts_apply, self.uts_processing_status,
+            w.HTML('<b>Standalone work hardening · this analysis</b>'),
+            self.controls['poly_order'],
+            w.HTML('Derivative order applies only when the work-hardening local-polynomial filter is enabled.')])],
+            selected_index=None)
+        self.uts_processing_panel.set_title(0, 'Data processing')
+        self.workspace_panels = {'processing': self.uts_processing_panel, 'order': self.display_order_panel, 'colours': self.labels_panel,
                                  'variables': self.custom_variables_panel, 'gauge': self.gauge_panel}
         self._workspace_panel_open = None
         self.workspace_popup = SettingsPopup(w, on_close=self._close_workspace_settings)
@@ -1552,7 +1579,8 @@ class TensileWorkbench:
             ('order', 'Group order', 'Set the sample-group order used by this analysis’s tables and plots.'),
             ('colours', 'Labels and colours', 'Set group labels, palette and custom colours for this analysis’s data and plots.'),
             ('variables', 'Custom variables', 'Edit group and specimen variables, shared by all analyses.'),
-            ('gauge', 'Gauge reconstruction', 'Set target gauge lengths and enable reconstruction per sample group.')):
+            ('gauge', 'Gauge reconstruction', 'Set target gauge lengths and enable reconstruction per sample group.'),
+            ('processing', 'Data processing', 'Set Calc UTS smoothing and polynomial derivative order.')):
             button = w.Button(description=label, tooltip=tooltip, layout=w.Layout(width='auto', flex='0 1 auto'))
             button.on_click(lambda _, key=key: self._open_workspace_settings(key))
             self.workspace_tool_buttons[key] = button
@@ -1645,7 +1673,8 @@ class TensileWorkbench:
                 local += [self.controls[k] for k in ("wh_points", "modulus_gpa", "respect_modulus_overrides", "min_plastic_strain")]
                 filters = w.Accordion(children=[w.VBox([
                     w.HTML("Filter windows are full widths in plastic-strain percentage points. These settings apply to work-hardening plots, not Considère."),
-                    *[self.controls[k] for k in ("despike", "despike_window", "despike_sigma", "median", "median_window", "smooth", "smooth_window", "poly_order")]
+                    *[self.controls[k] for k in ("despike", "despike_window", "despike_sigma", "median", "median_window", "smooth", "smooth_window")],
+                    w.HTML('Set the polynomial derivative order in <b>Data processing</b> above Specimen properties.')
                 ])], selected_index=None)
                 filters.set_title(0, "WH filters")
                 modulus = w.Accordion(children=[w.VBox([self.override_group, self.override_e_enabled, self.override_e, self.override_button])], selected_index=None)
@@ -1980,6 +2009,12 @@ class TensileWorkbench:
         self.workspace_popup.close()
         if key == 'colours':
             self._sync_group_appearance()
+        if key == 'processing':
+            from tensile_settings import uts_processing
+            settings = uts_processing(self.store.data)
+            self.uts_window.value = settings['window_pct']
+            self.uts_order.value = settings['poly_order']
+            self.uts_processing_status.value = ''
         panel = self.workspace_panels[key]
         self._workspace_panel_open = key
         panel.selected_index = 0
@@ -2867,7 +2902,7 @@ class TensileWorkbench:
         graph = deepcopy(self._current())
         for key in VIEW_ONLY_SETTINGS:
             graph['settings'].pop(key, None)
-        return json.dumps([graph, fit_policy(self.store.data), self.store.data.get('specimen_exclusions', {}),
+        return json.dumps([graph, self.session.fit_signature(), self.store.data.get('specimen_exclusions', {}),
                            self.store.data.get('specimen_data_modes', {}), self.store.data.get('group_variables', {}),
                            self.store.data.get('specimen_variables', {})], sort_keys=True)
 
@@ -2891,6 +2926,22 @@ class TensileWorkbench:
         self._update_fit_warning()
         self._show_saved()
         self.status.value = message
+
+    @busy('Recalculating specimen properties…')
+    def _apply_uts_settings(self, _=None):
+        from tensile_settings import uts_processing
+        try:
+            if not self.save_current():
+                raise ValueError('The analysis could not be saved.')
+            project = deepcopy(self.store.data)
+            project['uts_processing'] = {'window_pct': self.uts_window.value, 'poly_order': self.uts_order.value}
+            uts_processing(project)
+            if project != self.store.data:
+                self.store.save(project)
+                self._fit_settings_saved()
+            self.uts_processing_status.value = 'Saved. Tables are updated; use Update plots to regenerate charts.'
+        except (ValueError, OSError, RuntimeError) as error:
+            self.uts_processing_status.value = '<b>Not saved:</b> ' + escape(str(error))
 
     def _change_fit_threshold(self, value):
         threshold = validate_threshold(value)

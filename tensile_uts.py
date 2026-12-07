@@ -2,12 +2,13 @@
 import numpy as np
 
 UTS_METHOD = 'Considère crossing of smoothed engineering stress (v1)'
-UTS_SMOOTH_SPAN_PCT = .75
+from tensile_settings import UTS_DEFAULTS, uts_processing
 UTS_GRID_STEP_PCT = .01
 MAX_STRAIN_RECOIL_PCT = .10
 
 
-def fit_uts(strain_pct, stress_mpa, *, last_row=None, include_curve=False):
+def fit_uts(strain_pct, stress_mpa, *, last_row=None, include_curve=False,
+            window_pct=UTS_DEFAULTS['window_pct'], poly_order=UTS_DEFAULTS['poly_order']):
     """Smooth the measured curve, then find its strongest descending crossing.
 
     For engineering stress S(e), with e dimensionless:
@@ -15,10 +16,11 @@ def fit_uts(strain_pct, stress_mpa, *, last_row=None, include_curve=False):
     Find the interior maximum of the same fitted engineering curve, rather
     than differentiating a different (or already truncated) curve.
     """
+    settings = uts_processing({'uts_processing': {'window_pct': window_pct, 'poly_order': poly_order}})
     x, y = np.asarray(strain_pct, float), np.asarray(stress_mpa, float)
     result = {'strain_pct': np.nan, 'stress_mpa': np.nan, 'raw_row': None,
               'raw_strain_pct': np.nan, 'raw_stress_mpa': np.nan, 'reason': '',
-              'fit_rows': (), 'bracket': None}
+              'fit_rows': (), 'bracket': None, 'settings': settings}
     candidates = np.flatnonzero(np.isfinite(y) & (y > 0))
     if x.shape != y.shape or not len(candidates):
         return {**result, 'reason': 'No recorded positive engineering stress'}
@@ -58,9 +60,9 @@ def fit_uts(strain_pct, stress_mpa, *, last_row=None, include_curve=False):
     step = (grid[-1] - grid[0]) / (size - 1)
     if step <= 0:
         return {**result, 'reason': 'No advancing strain in the tensile segment'}
-    half = min((size - 1) // 2, max(2, round(UTS_SMOOTH_SPAN_PCT / (2 * step))))
+    half = min((size - 1) // 2, max(2, (poly_order + 2)//2, round(window_pct / (2 * step))))
     offsets = np.arange(-half, half + 1) / half
-    design = np.polynomial.polynomial.polyvander(offsets, 2)
+    design = np.polynomial.polynomial.polyvander(offsets, poly_order)
     projection = np.linalg.pinv(design)
     weights = projection[0]
     sampled = np.interp(grid, knots, sample)

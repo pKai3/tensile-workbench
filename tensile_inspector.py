@@ -6,7 +6,8 @@ from tensile_help import help_html, help_widget, control_row
 from pathlib import Path
 
 import numpy as np
-from tensile_properties import specimen_calculation, elongation_report
+from tensile_properties import specimen_calculation, elongation_report, specimen_uts, uts_measurements
+from tensile_uts import evaluate_uts_fit
 from tensile_fit import fit_display_places
 from tensile_fracture import (endpoint_available, automatic_fracture_endpoint, failure_measurements,
                               failure_row_for_strain, manual_failure_endpoint, fracture_curve,
@@ -716,6 +717,39 @@ def inspection_summary(payload):
     return ''.join(result)
 
 
+def uts_inspection_figure(record, fit):
+    """Inspect the raw and fitted true stress and the analytic Considère crossing."""
+    import plotly.graph_objects as go
+    fig = go.Figure()
+    x, y = uts_measurements(record)
+    centre = fit['strain_pct'] if 'curve' in fit else fit['raw_strain_pct']
+    if not np.isfinite(centre):
+        return fig
+    half_width = max(1., 2*fit['settings']['window_pct'])
+    visible = np.isfinite(x) & np.isfinite(y) & (x >= max(0., centre-half_width)) & (x <= centre+half_width)
+    raw_x, raw_y = x[visible]/100, y[visible]
+    fig.add_scatter(x=100*np.log1p(raw_x), y=(1+raw_x)*raw_y, mode='markers', name='Raw true stress',
+                    marker={'color': '#94a3b8', 'size': 4, 'opacity': .55})
+    if 'curve' in fit:
+        knots = fit['curve'][0]
+        lo, hi = max(knots[0], centre-half_width), min(knots[-1], centre+half_width)
+        # Show nearby measured support on both sides here, unlike publication plots.
+        fitted_x = np.unique(np.r_[np.linspace(lo, hi, 400), fit['peak_polynomial'][:2], centre])
+        fitted_y, slope = evaluate_uts_fit(fit, fitted_x)
+        factor = 1 + fitted_x/100
+        true_x, true_y = 100*np.log1p(fitted_x/100), factor*fitted_y
+        fig.add_scatter(x=true_x, y=true_y, mode='lines', name='Fitted true stress',
+                        line={'color': '#2563eb'})
+        fig.add_scatter(x=true_x, y=true_y+100*factor**2*slope, mode='lines', name='Fitted derivative',
+                        line={'color': '#d97706', 'dash': 'dash'})
+        fig.add_scatter(x=[100*np.log1p(centre/100)], y=[fit['stress_mpa']*(1+centre/100)],
+                        mode='markers', name='Calc UTS crossing', marker={'symbol': 'triangle-up', 'size': 11, 'color': '#be185d'})
+    fig.update_layout(xaxis_title='Total true strain (%)', yaxis_title='Stress and hardening rate (MPa)',
+                      height=400, margin={'l': 75, 'r': 20, 't': 25, 'b': 55},
+                      legend={'orientation': 'h', 'y': 1.02}, hovermode='closest')
+    return fig
+
+
 class SpecimenInspector:
     """Create one disposable interactive figure only when a specimen is selected."""
     def __init__(self, widgets, loader=None, on_apply=None, on_failure_apply=None, on_review=None):
@@ -842,12 +876,22 @@ class SpecimenInspector:
         self.group_badge = w.HTML()
         self._presentation_rows = {}
         self.status.layout.width = 'auto'
-        self.ui = w.VBox([selector_style, control_row(w, [self.choice, self.previous, self.next, self.status]),
-                          w.HBox([self.view, self.reset, self.gauge_overlay],
+        self.uts_chart, self._uts_payload = None, None
+        self.uts_summary = w.HTML('Choose a specimen to inspect its Calc UTS fit.')
+        self.uts_chart_box = w.VBox(layout=w.Layout(width='100%', min_width='0'))
+        self.uts_chart_box.add_class('tw-plot-theme-host')
+        overview = w.VBox([w.HBox([self.view, self.reset, self.gauge_overlay],
                                  layout=w.Layout(flex_flow='row wrap', align_items='center', grid_gap='10px', margin='4px 0 10px')),
                           self.group_badge, self.gauge_status, self.checks, self.review_actions, self.editor, self.failure_editor,
                           self.chart_box, self.layers_panel,
                           self.details_panel], layout=w.Layout(width='100%', min_width='0'))
+        self.detail_tabs = w.Tab(children=[overview, w.VBox([self.uts_summary, self.uts_chart_box])],
+                                 layout=w.Layout(width='100%', min_width='0'))
+        self.detail_tabs.set_title(0, 'Curve and properties')
+        self.detail_tabs.set_title(1, 'Calc UTS')
+        self.detail_tabs.observe(lambda _: self._paint_uts(), names='selected_index')
+        self.ui = w.VBox([selector_style, control_row(w, [self.choice, self.previous, self.next, self.status]),
+                          self.detail_tabs], layout=w.Layout(width='100%', min_width='0'))
         self.choice.observe(self._selected, names='value')
         self.view.observe(self._view_changed, names='value')
         self.reset.on_click(lambda _: self._reset_zoom())
@@ -874,6 +918,11 @@ class SpecimenInspector:
         self._navigation()
 
     def _dispose(self):
+        self.uts_chart_box.children = ()
+        if self.uts_chart is not None:
+            self.uts_chart.close()
+        self.uts_chart, self._uts_payload = None, None
+        self.uts_summary.value = 'Choose a specimen to inspect its Calc UTS fit.'
         self.chart_box.children = ()
         self._clear_layers()
         if self.chart is not None:
@@ -1318,6 +1367,34 @@ class SpecimenInspector:
                 self._painting = False
         self._paint(self._payload, edit=self._draft if self.mode.value != 'inspect' else None)
 
+    def _paint_uts(self):
+        if self.detail_tabs.selected_index != 1 or self._payload is None or self._uts_payload is self._payload:
+            return
+        import plotly.graph_objects as go
+        record = self._payload['record']
+        fit = specimen_uts(record, include_curve=True)
+        settings = fit['settings']
+        methodology = (f"Moving polynomial order {settings['poly_order']} · "
+                       f"{settings['window_pct']:.2f} engineering strain percentage-point window.")
+        if 'curve' in fit:
+            result = (f"<b>Calc UTS: {fit['stress_mpa']:.2f} MPa</b> at "
+                      f"{fit['strain_pct']:.3f}% engineering strain. "
+                      f"Recorded peak: {fit['raw_stress_mpa']:.2f} MPa.")
+        else:
+            result = '<b>Calc UTS unavailable:</b> ' + escape(fit['reason']) + '.'
+        self.uts_summary.value = (f'<p>{result}</p><p>{methodology} '
+            'The derivative is of the fitted true-stress curve, per unit total true strain. '
+            'Post-crossing readings are shown only to inspect the fit, not as a post-necking material curve. '
+            'Change the fit under <b>Data processing</b>.</p>')
+        self.uts_chart_box.children = ()
+        if self.uts_chart is not None:
+            self.uts_chart.close()
+        self.uts_chart = go.FigureWidget(uts_inspection_figure(record, fit))
+        if self._probe is not None:
+            apply_plot_theme(self.uts_chart, self._probe.theme)
+        self.uts_chart_box.children = (self.uts_chart,)
+        self._uts_payload = self._payload
+
     def _apply_theme(self, theme):
         # Shape colour updates must not be interpreted as manual-fit dragging.
         painting = self._painting
@@ -1325,6 +1402,8 @@ class SpecimenInspector:
         try:
             if self.chart is not None:
                 apply_plot_theme(self.chart, theme)
+            if self.uts_chart is not None:
+                apply_plot_theme(self.uts_chart, theme)
         finally:
             self._painting = painting
 
@@ -1355,6 +1434,7 @@ class SpecimenInspector:
                     self.chart.update_yaxes(range=fig.layout.yaxis.range, autorange=False)
                 limit_zoom(self.chart, full_ranges)
             self._payload = payload
+            self._paint_uts()
             for trace in self.chart.data:
                 if (trace.meta or {}).get('inspector_layer') in ('measured', 'fit_points'):
                     trace.on_click(self._pick_curve_point)
