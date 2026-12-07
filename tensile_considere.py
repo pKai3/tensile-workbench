@@ -16,7 +16,8 @@ OVERLAY_FAMILY = 'work_hardening_considere_overlay'
 SPECIMEN_LABEL = 'Specimens by group'
 OVERLAY_LABEL = 'All specimens overlaid'
 FAMILIES = (FAMILY, SPECIMEN_FAMILY, REPRESENTATIVE_FAMILY, OVERLAY_FAMILY)
-LAYOUTS = (('Full range', 'full'), ('Necking region only', 'necking'), ('Full range with necking inset', 'inset'))
+LAYOUTS = (('Full range', 'full'), ('Necking region only', 'necking'), ('Full range with necking inset', 'inset'),
+           ('Full range + near UTS (side by side)', 'side_by_side'))
 LAYOUT_LABELS = {key: label for label, key in LAYOUTS}
 NECKING_DEFAULTS = {
     'considere_necking_auto': True, 'considere_necking_min': 4.0, 'considere_necking_max': 8.0,
@@ -47,39 +48,16 @@ def first_necking_crossing(x, residual):
     return None
 
 
-def matched_fit_result(fits, end, peak, modulus, *, loading, points=800, min_plastic=0.):
-    """Use the same fit for stress and rate wherever the fit has support.
-
-    Group fits are translated horizontally so their individual peaks align
-    to the group Calc uniform strain. Translation and a constant stress scale
-    preserve each zero engineering slope. Do not extrapolate any constituent.
-    Before the fit starts, show the measured or landmark loading curve only.
-    """
-    if not fits:
-        return None
-    start = max(float(f['curve'][0][0]) + end - f['strain_pct'] for f in fits)
-    start = max(0., start)
+def matched_fit_result(fit, end, modulus, *, loading, points=800, min_plastic=0.):
+    """Use the specimen's preprocessing fit for both traces without shifting it."""
+    start = max(0., float(fit['curve'][0][0]))
     if not start < end:
         return None
     eng = np.linspace(start, end, max(int(points), 2))
-    # Include a sample inside the common local peak segment.
-    # The display grid may otherwise jump from a noise ripple directly
-    # to the peak, hiding the resolved approach to the intersection.
-    left_support = max(f['peak_polynomial'][0] + end - f['strain_pct'] for f in fits)
-    before = (max(start, left_support) + end) / 2
+    # Include a sample inside the local peak segment so the display resolves the crossing.
+    before = (max(start, fit['peak_polynomial'][0]) + end) / 2
     eng = np.unique(np.append(eng, before))
-    values, slopes = [], []
-    for fit in fits:
-        query = eng - end + fit['strain_pct']
-        # The common left bound can round outside source support by one ulp.
-        query = np.maximum(query, fit['curve'][0][0])
-        query[-1] = fit['strain_pct']
-        value, slope = evaluate_uts_fit(fit, query)
-        values.append(value)
-        slopes.append(slope)
-    scale = peak / np.mean([f['stress_mpa'] for f in fits])
-    engineering = scale * np.mean(values, axis=0)
-    slope = scale * np.mean(slopes, axis=0)
+    engineering, slope = evaluate_uts_fit(fit, eng)
     factor = 1 + eng / 100
     strain = np.log1p(eng / 100)
     stress = factor * engineering
@@ -123,8 +101,8 @@ def compute_considere(engine, landmark, *, youngs_modulus_mpa, **settings):
         raise ValueError('The work-hardening elastic modulus must be positive and finite.')
     if not np.isfinite(end) or not np.isfinite(peak) or end <= -100:
         return None
-    if 'uts_fits' in landmark:
-        return matched_fit_result(landmark['uts_fits'], end, peak, E, loading=(landmark['x'], landmark['y']),
+    if 'uts_fit' in landmark:
+        return matched_fit_result(landmark['uts_fit'], end, E, loading=(landmark['x'], landmark['y']),
             points=settings.get('num_points', 800), min_plastic=settings.get('min_plastic_strain_percent', 0.))
     eng, stress_eng = np.asarray(landmark['x']), np.asarray(landmark['y'])
     valid = np.isfinite(eng) & np.isfinite(stress_eng) & (eng > -100) & (eng < end)
@@ -204,7 +182,7 @@ def prepeak_specimen_curve(engine, record, *, include_fit=False):
         result = {'x': x, 'y': y, 'knots': (None, None, x[i]), 'mean_uts': y[i],
                   'calc_uts_endpoint': True}
         if include_fit:
-            result['uts_fits'] = [specimen_uts(record, include_curve=True)]
+            result['uts_fit'] = specimen_uts(record, include_curve=True)
             return result
         acquisition = record.get('_measured_record', record).get('_acquisition', {})
         if record_mode(record) != 'after_uts' and 'strain' in acquisition and 'stress' in acquisition:
@@ -395,7 +373,12 @@ def render_considere(engine, models, *, title, region, color_map, name_overrides
                      youngs_modulus_mpa, youngs_modulus_overrides=None, min_plastic_strain_percent,
                      num_points, wh_filter_settings, specimen_overlay=None, show_specimens=False,
                      show_specimen_stress=False, log_y=False, uts_error_bars=False):
-    fig, ax = engine.plt.subplots(figsize=engine.PLOT_FIGSIZE)
+    side_by_side = region == 'side_by_side'
+    if side_by_side:
+        fig, (ax, detail) = engine.plt.subplots(ncols=2, figsize=(12, 6.8),
+            gridspec_kw={'width_ratios': (1.55, 1)})
+    else:
+        fig, ax = engine.plt.subplots(figsize=engine.PLOT_FIGSIZE)
     rows, data, faint, samples_by_group = [], {}, {}, {}
     if log_y:
         ax.set_yscale('log', nonpositive='mask')
@@ -476,6 +459,10 @@ def render_considere(engine, models, *, title, region, color_map, name_overrides
     draw_curves(ax)
     fig._considere_auto_base = (ax.get_xlim(), ax.get_ylim())
     detail_window = (necking_window if necking_window is not None else automatic_necking_window(axis_data)) if region != 'full' else None
+    if side_by_side and necking_window is None:
+        peaks = [curve['uts_strain'] for curve in axis_data.values()]
+        detail_window = (max(min(c['strain'][0] for c in axis_data.values()),
+                             min(peaks) - max(.4, .062 * float(np.median(peaks)))), max(peaks) + .1)
     window = detail_window if region == 'necking' else None
     if region != 'necking':
         left, right = ax.get_xlim()
@@ -501,7 +488,12 @@ def render_considere(engine, models, *, title, region, color_map, name_overrides
         axis.set_ylim(limits)
     apply_y_limits(ax, necking_ylim if region == 'necking' else overview_ylim)
     ax.set(xlabel='Total true strain (%)', ylabel='Stress and hardening rate (MPa)')
-    ax.set_title(title, pad=32 if (faint or any(len(points) >= 2 for points in samples_by_group.values())) else 22)
+    if side_by_side:
+        fig._tensile_plot_title = title
+        fig.suptitle(title, y=.975)
+        ax.set_title('A   Full strain range', pad=10)
+    else:
+        ax.set_title(title, pad=32 if (faint or any(len(points) >= 2 for points in samples_by_group.values())) else 22)
     caption = 'Solid: true stress   ·   Dashed: hardening   ·   ▲: Calc UTS'
     extra_caption = []
     if faint:
@@ -510,9 +502,18 @@ def render_considere(engine, models, *, title, region, color_map, name_overrides
         extra_caption.append('UTS bars: ±1 specimen SD')
     if extra_caption:
         caption += '\n' + '   ·   '.join(extra_caption)
-    ax.text(0, 1.015, caption, transform=ax.transAxes, fontsize=9, va='bottom')
+    if side_by_side:
+        fig.text(.085, .90, caption.replace('\n', '   ·   '), fontsize=9, va='bottom')
+        if not is_specimen and not any(m.get('representative') for m in models.values()):
+            fig.text(.085, .865, 'Stage-aligned group curves · group intersections are not forced to Calc UTS',
+                     fontsize=9, va='bottom')
+    else:
+        ax.text(0, 1.015, caption, transform=ax.transAxes, fontsize=9, va='bottom')
     handles, labels = ax.get_legend_handles_labels()
-    if specimen_group is None:
+    if side_by_side:
+        fig.legend(handles, [' '.join(label.splitlines()) for label in labels],
+                   loc='lower center', bbox_to_anchor=(.5, .02), ncol=2, frameon=False)
+    elif specimen_group is None:
         from matplotlib import rcParams
         from matplotlib.font_manager import FontProperties
         from matplotlib.textpath import TextPath
@@ -535,7 +536,19 @@ def render_considere(engine, models, *, title, region, color_map, name_overrides
                   loc='upper center', bbox_to_anchor=(.5, -.15),
                   ncol=min(2, len(labels)))
     ax.grid(True, linestyle='--', alpha=.4)
-    fig.tight_layout()
+    if side_by_side:
+        if log_y:
+            detail.set_yscale('log', nonpositive='mask')
+        draw_curves(detail)
+        fit_window(detail, axis_data, detail_window)
+        apply_y_limits(detail, necking_ylim)
+        detail.set(xlabel='Total true strain (%)')
+        detail.set_title('B   Near UTS', pad=10)
+        detail.grid(True, linestyle='--', alpha=.4)
+        fig.subplots_adjust(left=.085, right=.98, bottom=.19, top=.80, wspace=.24)
+        fig._considere_side_by_side = True
+    else:
+        fig.tight_layout()
     if region == 'inset':
         box = ax.get_position()
         aspect = box.width * fig.get_figwidth() / (box.height * fig.get_figheight())

@@ -1034,16 +1034,6 @@ class PreviewSession:
                     else:
                         selected_models = {group: models.get(group, {'landmark_diagnostic': 'No included usable specimens'})
                                            for group in self.visible_groups(state['groups'])}
-                        from tensile_properties import specimen_uts
-                        for group, model in list(selected_models.items()):
-                            landmark = model.get('landmark')
-                            if not landmark:
-                                continue
-                            cohort = set(landmark['shape_specimens'])
-                            fits = [specimen_uts(r, include_curve=True) for r in shape_records.get(group, [])
-                                    if specimen_id(r) in cohort]
-                            selected_models[group] = {**model, 'landmark': {
-                                **landmark, 'uts_fits': [f for f in fits if 'curve' in f]}}
                     context_mode = state.get('considere_specimen_context', 'off') if family == CONSIDERE else 'off'
                     context = {}
                     uts_bars = family == CONSIDERE and state.get('considere_uts_bars', False)
@@ -1718,14 +1708,19 @@ class TensileWorkbench:
             if wh:
                 local += [self.controls[k] for k in ("wh_points", "modulus_gpa", "respect_modulus_overrides", "min_plastic_strain")]
                 filters = w.Accordion(children=[w.VBox([
-                    w.HTML("Filter windows are full widths in plastic-strain percentage points. These settings apply to work-hardening plots, not Considère."),
+                    w.HTML("Filter windows are full widths in plastic-strain percentage points. These settings apply to work-hardening and group landmark Considère plots."),
                     *[self.controls[k] for k in ("despike", "despike_window", "despike_sigma", "median", "median_window", "smooth", "smooth_window")],
                     w.HTML('Polynomial order is shared with Calc UTS. Set it in <b>Group UTS fits</b>.')
                 ])], selected_index=None)
                 filters.set_title(0, "WH filters")
                 modulus = w.Accordion(children=[w.VBox([self.override_group, self.override_e_enabled, self.override_e, self.override_button])], selected_index=None)
                 modulus.set_title(0, "Per-group WH modulus")
-                if family in CONSIDERE_FAMILIES:
+                if family == CONSIDERE:
+                    local += [w.HTML("Group stress is averaged after stage alignment. The dashed line is derived "
+                                     "from that group curve. The Calc UTS marker reports the group landmark, "
+                                     "not necessarily a crossing. Faint specimen traces keep their original strains."),
+                              filters, modulus]
+                elif family in CONSIDERE_FAMILIES:
                     local += [w.HTML("The solid line includes the elastic loading curve before the fit starts. "
                                      "Where the fit has support, stress and slope use the Calc UTS fit. "
                                      "The modulus and minimum plastic strain only control where the dashed line starts."), modulus]

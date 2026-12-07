@@ -52,7 +52,10 @@ class UtsProcessingControlsTests(unittest.TestCase):
             self.assertTrue((after['specimen_diagnostics']['Calc UTS polynomial order'] == 4).all())
             plot = app.session.render({**state, 'family': FAMILY, 'graph_index': app._index()})
             row = plot['figure']._considere_rows[0]
-            self.assertEqual(row['uts_rate'], row['uts_stress'])
+            self.assertNotEqual(row['status'], 'Calc UTS crossing')
+            self.assertAlmostEqual(row['uts_residual'], row['uts_rate'] - row['uts_stress'])
+            self.assertAlmostEqual(row['uts_strain'],
+                100*np.log1p(after['tensile_samples']['Uniform Elongation (%)'].mean()/100))
             self.assertEqual(plot['specimen_fit_policy']['uts_processing']['poly_order'], 4)
             button = view.grid.children[0].children[-1]
             self.assertEqual(button.description, 'Inspect / adjust')

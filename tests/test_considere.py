@@ -63,7 +63,7 @@ class ConsidereNumerics(unittest.TestCase):
         record = {'strain_pct': eng*100, 'stress_mpa': stress,
                   '_acquisition': {'strain': eng*100, 'stress': stress}}
         model = prepeak_specimen_curve(tensile_core, record, include_fit=True)
-        fitted = model['uts_fits'][0]
+        fitted = model['uts_fit']
         self.assertGreater(fitted['curve'][0][0], .2)
         result = compute_considere(tensile_core, model, youngs_modulus_mpa=115000, num_points=400)
         elastic = eng < .003
@@ -198,6 +198,44 @@ class ConsidereIntegration(unittest.TestCase):
             self.assertEqual(len(ax3.containers), 1)
             self.assertFalse(any(line.get_alpha() == .20 for line in ax3.lines))
 
+    def test_side_by_side_restores_stage_aligned_group_and_shares_legend(self):
+        with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):
+            root = Path(directory)
+            make_fixture(root)
+            app = TensileWorkbench(root)
+            app.family_boxes[FAMILY].value = True
+            app.controls['considere_layouts'].value = ('side_by_side',)
+            app.controls['considere_specimen_context'].value = 'rate'
+            app.update(save=False)
+            view, = app._results
+            fig = view['figure']
+            ax, detail = fig.axes
+            self.assertLess(ax.get_position().x1, detail.get_position().x0)
+            self.assertEqual(detail.get_xlim(), fig._considere_window)
+            self.assertTrue(fig._considere_specimen_context)
+            self.assertTrue(all(c['uts_residual'] == 0 for c in fig._considere_specimen_context.values()))
+            state = view['state']
+            session = app.session
+            spec = session.graphs[state['graph_index']]
+            engine = session.engine
+            records = session.analysis_records(state, spec, measured=True)
+            models, *_ = engine.prepare_average_curves(spec, records, prepeak_only=True,
+                landmark_points_per_stage=state['landmark_points'])
+            wh = session._wh_settings(state, spec)
+            for group, curve in fig._considere_data.items():
+                expected = compute_considere(engine, models[group]['landmark'],
+                    youngs_modulus_mpa=wh['youngs_modulus_mpa'], num_points=wh['num_points'],
+                    min_plastic_strain_percent=wh['min_plastic_strain_percent'], **wh['wh_filter_settings'])
+                self.assertNotEqual(curve['status'], 'Calc UTS crossing')
+                np.testing.assert_array_equal(curve['rate'], expected['rate'])
+                np.testing.assert_array_equal(curve['stress'], expected['stress'])
+            chart = figure_to_plotly(fig, width=1000)
+            self.assertLess(chart.layout.xaxis.domain[1], chart.layout.xaxis2.domain[0])
+            self.assertEqual(tuple(chart.layout.xaxis2.range), detail.get_xlim())
+            self.assertFalse(any(t.showlegend for t in chart.data if t.xaxis == 'x2'))
+            self.assertEqual({t.legendgroup for t in chart.data if t.xaxis == 'x2'},
+                             {t.legendgroup for t in chart.data if t.xaxis != 'x2'})
+
     def test_plot_settings_apply_once_on_close_with_or_without_live_preview(self):
         from unittest.mock import patch
         for live in (False, True):
@@ -281,9 +319,10 @@ class ConsidereIntegration(unittest.TestCase):
                 self.assertLess(curve['strain'][0], .1)
                 self.assertLess(curve['stress'][0], 20)
                 self.assertTrue(np.isnan(curve['rate'][0]))
-                self.assertEqual(curve['strain'][-1], curve['intersection'])
-                self.assertEqual(curve['stress'][-1], curve['rate'][-1])
-                self.assertGreater(curve['rate'][-2], curve['stress'][-2])
+                self.assertEqual(curve['strain'][-1], curve['uts_strain'])
+                self.assertEqual(curve['stress'][-1], curve['uts_stress'])
+                if curve['uts_rate'] is not None:
+                    self.assertAlmostEqual(curve['uts_residual'], curve['uts_rate'] - curve['uts_stress'])
             for column in ('strain', 'stress', 'rate'):
                 np.testing.assert_array_equal(cropped['figure']._considere_data[group][column],
                                               full['figure']._considere_data[group][column])

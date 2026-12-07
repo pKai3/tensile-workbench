@@ -262,7 +262,8 @@ def resize_chart(chart, width, *, focused=False, viewport_height=None):
     """Reserve actual pixel space for the axes and every wrapped legend row."""
     width = max(200, int(width))
     right_axis = 'yaxis2' in chart.layout and chart.layout.yaxis2.overlaying == 'y'
-    left, right, top = 85, (85 if right_axis else 25), 20
+    side_by_side = (chart.layout.meta or {}).get('considere_side_by_side', False)
+    left, right, top = 85, (85 if right_axis else 25), (42 if side_by_side else 20)
     plot_height = 500 if focused else max(260, int(width * 2 / 3) - 85)
     legend_columns = 2 if width - left - right >= 240 else 1
     label_columns = max(4, int(((width - left - right) / legend_columns - 55) / 6.5))
@@ -408,6 +409,24 @@ def figure_to_plotly(figure, *, width=640):
     Conversion is intentionally one-way: view zoom, legend clicks and resizing
     never modify the canonical figure, analysis settings or exported data.
     """
+    if getattr(figure, '_considere_side_by_side', False):
+        result = _axis_to_plotly(figure.axes[0], width=width)
+        detail = _axis_to_plotly(figure.axes[1], width=width)
+        for trace in detail.data:
+            trace.update(xaxis='x2', yaxis='y2', showlegend=False)
+            result.add_trace(trace)
+        result.update_layout(
+            xaxis=dict(domain=[0, .55], anchor='y'),
+            xaxis2={**detail.layout.xaxis.to_plotly_json(), 'domain': [.66, 1], 'anchor': 'y2'},
+            yaxis2={**detail.layout.yaxis.to_plotly_json(), 'anchor': 'x2'},
+            annotations=[
+                dict(x=x, y=1.025, xref='paper', yref='paper', text=label, showarrow=False, yanchor='bottom')
+                for x, label in ((.275, 'A   Full strain range'), (.83, 'B   Near UTS'))
+            ],
+            meta={**(result.layout.meta or {}), 'considere_group_legend': True, 'considere_side_by_side': True},
+        )
+        resize_chart(result, width)
+        return result
     if len(figure.axes) == 1:
         result = _axis_to_plotly(figure.axes[0], width=width)
         if hasattr(figure, '_considere_data') and (not figure._considere_is_specimen or
@@ -800,8 +819,8 @@ class PlotlyView:
             probe = width_probe(lambda width: self._resize(key, width),
                                 on_theme=lambda theme: apply_plot_theme(chart, theme),
                                 on_viewport=self._set_viewport_height, charts=(chart,))
-            title = text_block(self.w, figure.axes[0].get_title(), title=True)
-            notes = '\n'.join(text.get_text() for text in figure.texts if text.get_text())
+            title = text_block(self.w, getattr(figure, '_tensile_plot_title', figure.axes[0].get_title()), title=True)
+            notes = '\n'.join(text.get_text() for text in figure.texts if text.get_text() and text.get_text() != getattr(figure, '_tensile_plot_title', None))
             caption = text_block(self.w, notes)
             caption.layout.display = '' if notes else 'none'
             frame.children = (probe, title, chart, caption)
@@ -887,8 +906,8 @@ class PlotlyView:
                 if source_axis.minallowed is not None and source_axis.maxallowed is not None:
                     target_axis.minallowed = source_axis.minallowed
                     target_axis.maxallowed = source_axis.maxallowed
-        title = text_block(self.w, figure.axes[0].get_title(), title=True)
-        notes = '\n'.join(text.get_text() for text in figure.texts if text.get_text())
+        title = text_block(self.w, getattr(figure, '_tensile_plot_title', figure.axes[0].get_title()), title=True)
+        notes = '\n'.join(text.get_text() for text in figure.texts if text.get_text() and text.get_text() != getattr(figure, '_tensile_plot_title', None))
         caption = text_block(self.w, notes)
         caption.layout.display = '' if notes else 'none'
         frame = self.w.VBox([probe, title, chart, caption],
