@@ -25,6 +25,8 @@ class SpecimenTable(anywidget.AnyWidget):
     column_groups = traitlets.List(traitlets.Dict()).tag(sync=True)
     rows = traitlets.List(traitlets.Dict()).tag(sync=True)
     context = traitlets.Unicode('').tag(sync=True)
+    highlight_enabled = traitlets.Bool(False).tag(sync=True)
+    highlighted_id = traitlets.Unicode('').tag(sync=True)
     modes = traitlets.Dict(DATA_MODES).tag(sync=True)
     mode_effects = traitlets.Dict(data_mode_effects()).tag(sync=True)
     mode_help = traitlets.Unicode(data_use_help()).tag(sync=True)
@@ -41,6 +43,9 @@ class SpecimenTable(anywidget.AnyWidget):
     .tw-specimens tr:nth-child(even) td {background:var(--tw-table-stripe-bg, #f6f8fa);}
     .tw-specimens tr.excluded td {background:var(--tw-surface-alt, #eef0f3); color:var(--tw-muted, #737b86);}
     .tw-specimens tr.fit-warning td:first-child {border-left:4px solid var(--tw-warning-border, #d97706);}
+    .tw-specimens tr.tw-curve-row {cursor:pointer;}
+    .tw-specimens tr.tw-curve-highlighted td {background:var(--tw-selected-bg, #e8f0f8);}
+    .tw-specimens tr.tw-curve-highlighted .inspect {font-weight:700;}
     .tw-specimens .fit-override {color:var(--tw-link, #175ca5);font-weight:bold;}
     .tw-specimens thead tr:first-child th:first-child,.tw-specimens tbody td:first-child {position:sticky; left:0; min-width:210px; text-align:left; z-index:1;}
     .tw-specimens .property-excluded {text-decoration:line-through;color:var(--tw-muted, #88929e);}
@@ -76,10 +81,32 @@ class SpecimenTable(anywidget.AnyWidget):
       container.setAttribute('aria-label','Specimen inclusion and properties; scroll horizontally for additional columns');
       el.append(container);
       let headerObserver;
+      const rowIndex = new Map();
+      function highlight(reveal=false) {
+        const id = model.get('highlighted_id');
+        const enabled = model.get('highlight_enabled');
+        for (const [key, {tr, inspect}] of rowIndex) {
+          const selected = enabled && key === id;
+          tr.classList.toggle('tw-curve-highlighted', selected);
+          if (enabled) inspect.setAttribute('aria-pressed', String(selected));
+        }
+        if (!enabled || !reveal || !rowIndex.has(id)) return;
+        const row = rowIndex.get(id).tr.getBoundingClientRect();
+        const bounds = container.getBoundingClientRect();
+        const headerHeight = container.querySelector('thead')?.getBoundingClientRect().height || 0;
+        // Scroll only the table, never the page or a focused input.
+        const top = bounds.top + headerHeight;
+        if (bounds.bottom <= top) return;
+        if (row.top < top) container.scrollTop += row.top - top;
+        else if (row.bottom > bounds.bottom) container.scrollTop += row.bottom - bounds.bottom;
+      }
+      const revealHighlight = () => highlight(true);
       function render() {
         headerObserver?.disconnect();
+        rowIndex.clear();
         const left = container.scrollLeft, top = container.scrollTop;
         const context = model.get('context');
+        const canHighlight = model.get('highlight_enabled');
         const columns = model.get('columns');
         const groups = model.get('column_groups');
         const table = document.createElement('table');
@@ -139,9 +166,19 @@ class SpecimenTable(anywidget.AnyWidget):
           if(row.group_label && row.group_label!==row.group){const id=document.createElement('small');
             id.className='group-id';id.textContent=row.group;groupCell.append(id);}
           const inspect = document.createElement('button'); inspect.type='button'; inspect.className='inspect';
-          inspect.textContent=(row.check_warning || row.fit_warning ? '⚠ ' : '') + row.sample; inspect.title='Inspect this specimen’s property calculations';
-          inspect.setAttribute('aria-label','Inspect ' + row.group + ' / ' + row.sample);
-          inspect.addEventListener('click', () => model.send({type:'inspect', context, id:row.id}));
+          inspect.textContent=(row.check_warning || row.fit_warning ? '⚠ ' : '') + row.sample;
+          inspect.title=canHighlight ? 'Highlight this specimen curve' : 'Inspect this specimen’s property calculations';
+          inspect.setAttribute('aria-label',(canHighlight ? 'Highlight ' : 'Inspect ') + row.group + ' / ' + row.sample);
+          const choose = () => model.send({type:'inspect', context, id:row.id});
+          inspect.addEventListener('click', choose);
+          rowIndex.set(row.id, {tr, inspect});
+          if (canHighlight) {
+            tr.classList.add('tw-curve-row');
+            tr.addEventListener('click', event => {
+              if (event.target.closest('button, select, input, textarea, a, details, label')) return;
+              choose();
+            });
+          }
           const specimenCell=tr.insertCell(); specimenCell.append(inspect);
           if (row.csv_filename) {
             const details=document.createElement('details'); details.className='source-file';
@@ -209,9 +246,17 @@ class SpecimenTable(anywidget.AnyWidget):
           const note=document.createElement('p'); note.textContent='No matching specimens.'; container.append(note);
         }
         container.scrollLeft=left; container.scrollTop=top;
+        highlight();
       }
-      model.on('change:rows change:columns change:column_groups change:context', render); render();
-      return () => {headerObserver?.disconnect(); model.off('change:rows change:columns change:column_groups change:context', render);};
+      const renderEvents = 'change:rows change:columns change:column_groups change:context change:highlight_enabled';
+      model.on(renderEvents, render);
+      model.on('change:highlighted_id', revealHighlight);
+      render();
+      return () => {
+        headerObserver?.disconnect();
+        model.off(renderEvents, render);
+        model.off('change:highlighted_id', revealHighlight);
+      };
     }};
     """
 

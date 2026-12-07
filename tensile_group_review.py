@@ -118,7 +118,7 @@ class GroupCurveReview:
         self.plot = widgets.VBox(layout=widgets.Layout(width='100%', min_width='0'))
         self.legend = widgets.GridBox(layout=widgets.Layout(width='100%', min_width='0', grid_gap='3px 14px',
             grid_template_columns='repeat(auto-fit, minmax(min(100%, 260px), 1fr))'))
-        self.table = SpecimenTable(on_selection=on_selection, on_inspect=self.select,
+        self.table = SpecimenTable(on_selection=on_selection, on_inspect=self.select, highlight_enabled=True,
                                    layout=widgets.Layout(width='100%'))
         from tensile_plot_picker import review_selector_css
         review_help = help_widget(widgets, 'Curve review and markers', '<p>Click a curve or specimen name to highlight it, not exclude it. '
@@ -169,6 +169,7 @@ class GroupCurveReview:
         self.generation = None  # invalidate callbacks from the old figure immediately
         self.table.context = uuid.uuid4().hex
         self.table.rows = []
+        self.table.highlighted_id = ''
         self.inspect.disabled = True
         if self.active:
             self.render()
@@ -209,6 +210,7 @@ class GroupCurveReview:
         self.table.rows = []
         self.table.context = uuid.uuid4().hex
         self.selected = None
+        self.table.highlighted_id = ''
         self.inspect.disabled = True
         self.notice.value = ''
 
@@ -227,6 +229,7 @@ class GroupCurveReview:
         if ident not in {r['id'] for r in self.rows if r['group'] == self.group.value}:
             return
         self.selected = ident
+        self.table.highlighted_id = ident
         self.inspect.disabled = False
         row = next(r for r in self.rows if r['id'] == ident)
         mode = row.get('mode', 'all' if row['included'] else 'exclude')

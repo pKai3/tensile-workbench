@@ -142,6 +142,37 @@ class LandmarkReviewTests(unittest.TestCase):
         self.assertEqual(sum(t.meta['kind'] == 'curve' for t in view.figure.data), 3)
         self.assertEqual(self.session.project, project)
 
+    def test_specimen_table_and_plot_share_highlight_without_an_analysis_edit(self):
+        view, _ = self.review()
+        view.set_active(True)
+        initial = deepcopy(self.session.project)
+        first = 'Alloy A/coupon_1.csv'
+        second = 'Alloy A/coupon_2.csv'
+        self.assertTrue(view.table.highlight_enabled)
+        self.assertEqual(view.table.highlighted_id, first)
+        view.figure.update_layout(xaxis_range=[1., 12.])
+        for mode in ('measured', 'aligned'):
+            view.view.value = mode
+            curves = {trace.meta['id']: trace for trace in view.figure.data if trace.meta['kind'] == 'curve'}
+            figure, rows = view.figure, view.table.rows
+            figure.update_layout(xaxis_range=[1., 12.])
+            view.table._receive(None, {'type': 'inspect', 'context': view.table.context, 'id': second}, None)
+            self.assertEqual(view.table.highlighted_id, second)
+            self.assertEqual(curves[second].line.width, 3.5)
+            self.assertEqual(curves[first].line.width, 1.3)
+            from plotly.callbacks import Points
+            curves[first]._dispatch_on_click(Points(point_inds=[0]), None)
+            self.assertEqual(view.table.highlighted_id, first)
+            self.assertEqual(curves[first].line.width, 3.5)
+            self.assertEqual(curves[second].line.width, 1.3)
+            self.assertIn('tw-review-highlighted', view._legend_buttons[first]._dom_classes)
+            self.assertIs(view.figure, figure)
+            self.assertIs(view.table.rows, rows)
+            self.assertEqual(tuple(view.figure.layout.xaxis.range), (1., 12.))
+        self.assertEqual(self.session.project, initial)
+        view.clear()
+        self.assertEqual(view.table.highlighted_id, '')
+
     def test_unresolved_shape_reported_without_silently_dropping_specimens(self):
         view, _ = self.review()
         view.set_active(True)
