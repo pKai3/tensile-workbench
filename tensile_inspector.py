@@ -260,7 +260,7 @@ def inspection_figure(payload, mode='yield', edit=None, show_gauge=False):
     uts = calculation['uts']
     if np.isfinite(uts['strain_pct']):
         points('Calc UTS / uniform EL', [uts['strain_pct']], [uts['stress_mpa']],
-               '#2563eb', 'circle', 11, layer='uts')
+               FIT_REVIEW_COLORS['criterion'], 'triangle-up', 11, layer='uts')
     if len(full_x):
         points('Max retained strain', [full_x[-1]], [full_y[-1]], '#94a3b8', 'circle-open', 8, layer='csv_end')
     if raw_peak_valid:

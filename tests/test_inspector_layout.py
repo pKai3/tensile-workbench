@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 from selection_fixture import make_fixture
 from tensile_inspector import inspection_checks, inspection_summary
+from tensile_plot_theme import apply_plot_theme
 from tensile_tables import specimen_check_failures
 from tensile_workbench import TensileWorkbench
 
@@ -53,6 +54,21 @@ class InspectorLayoutTests(unittest.TestCase):
         self.addCleanup(self.inspector.clear)
         self.inspector.select('Alloy A/coupon_1.csv')
         self.payload = deepcopy(self.inspector._payload)
+
+    def test_calc_uts_is_the_same_orange_triangle_in_both_inspector_views(self):
+        overview = self.inspector.chart
+        calc = next(trace for trace in overview.data if trace.name == 'Calc UTS / uniform EL')
+        self.inspector.view.value = 'uts'
+        detail = self.inspector.uts_chart
+        crossing = next(trace for trace in detail.data if trace.name == 'Calc UTS crossing')
+        for theme in ('light', 'dark', 'light'):
+            apply_plot_theme(overview, theme)
+            apply_plot_theme(detail, theme)
+            self.assertEqual(calc.marker.symbol, 'triangle-up')
+            self.assertEqual(crossing.marker.symbol, calc.marker.symbol)
+            self.assertEqual(crossing.marker.color, calc.marker.color)
+            if theme == 'light':
+                self.assertEqual(calc.marker.color, '#d97706')
 
     def test_space_between_specimen_picker_and_view_switch(self):
         _, specimen_controls, detail_controls, *_ = self.inspector.ui.children
