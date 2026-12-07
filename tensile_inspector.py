@@ -22,6 +22,8 @@ FIT_REVIEW_COLORS = {
     'measured': '#334155', 'fit': '#16a085', 'criterion': '#d97706', 'instron': '#be185d',
 }
 
+INSTRON_UTS_COLOR = '#dc2626'
+
 # Stable display-layer IDs: visibility never changes measurements/calculations.
 INSPECTOR_LAYERS = {
     'measured': ('Curves', True),
@@ -757,8 +759,8 @@ def uts_inspection_figure(record, fit, *, reported_uts=np.nan):
         engineering = raw_peak_strain / 100
         fig.add_scatter(x=[100*np.log1p(engineering)], y=[reported_uts*(1+engineering)],
                         mode='markers', name='Instron UTS', customdata=[[float(reported_uts), float(raw_peak_strain)]],
-                        marker={'symbol': 'diamond-open', 'size': 13, 'color': FIT_REVIEW_COLORS['instron'],
-                                'line': {'width': 2}},
+                        zorder=1, marker={'symbol': 'triangle-up-open', 'size': 19,
+                                          'color': INSTRON_UTS_COLOR, 'line': {'width': 2.4}},
                         hovertemplate='Instron UTS (engineering): %{customdata[0]:.2f} MPa'
                                       '<br>CSV peak engineering strain: %{customdata[1]:.3f}%'
                                       '<br>Converted true stress: %{y:.2f} MPa'

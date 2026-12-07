@@ -10,7 +10,7 @@
 
 - In **Group curve review**, selecting a curve highlights its specimen row, and selecting a row highlights the curve. The **Calculation inspector** view buttons have more space below the specimen picker.
 
-- **Group UTS fits** shares the yield-review colours and shows matched Instron UTS with a hollow diamond.
+- **Group UTS fits** shares the yield-review colours and shows matched Instron UTS with a hollow red triangle around the solid orange Calc marker when they coincide.
 
 Use **Check for updates → Install update and restart** in the desktop app.
 Saved analyses, specimen overrides, data and output folders are preserved.

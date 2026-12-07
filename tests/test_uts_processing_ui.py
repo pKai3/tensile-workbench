@@ -9,6 +9,7 @@ import numpy as np
 
 from selection_fixture import make_fixture
 from tensile_considere import FAMILY
+from tensile_inspector import uts_inspection_figure
 from tensile_workbench import TensileWorkbench
 from workbench_project import validate_project
 
@@ -44,8 +45,11 @@ class UtsProcessingControlsTests(unittest.TestCase):
             self.assertEqual(traces['Fitted derivative'].line.color, '#d97706')
             self.assertEqual(traces['Calc UTS crossing'].marker.color, '#d97706')
             marker = traces['Instron UTS']
-            self.assertEqual(marker.marker.symbol, 'diamond-open')
-            self.assertEqual(marker.marker.color, '#be185d')
+            self.assertEqual(marker.marker.symbol, 'triangle-up-open')
+            self.assertEqual(marker.marker.color, '#dc2626')
+            self.assertGreater(marker.marker.size, traces['Calc UTS crossing'].marker.size)
+            self.assertGreater(marker.zorder, traces['Calc UTS crossing'].zorder or 0)
+            self.assertEqual(traces['Calc UTS crossing'].marker.symbol, 'triangle-up')
             strain = fit['raw_strain_pct'] / 100
             self.assertAlmostEqual(marker.x[0], 100 * np.log1p(strain))
             self.assertAlmostEqual(marker.y[0], 772.25 * (1 + strain))
@@ -53,7 +57,16 @@ class UtsProcessingControlsTests(unittest.TestCase):
             self.assertIn('CSV peak engineering strain', marker.hovertemplate)
             self.assertIn('Instron UTS 772.25 MPa (engineering)', view.grid.children[0].children[0].value)
             self.assertNotIn('Instron UTS', [trace.name for trace in missing['figure'].data])
-            self.assertNotIn('Instron UTS', view.grid.children[1].children[0].value)
+            self.assertIn('Instron UTS unavailable', view.grid.children[1].children[0].value)
+            record = matched(view.group.value)[0]
+            overlap = uts_inspection_figure(record, {**fit, 'raw_strain_pct': fit['strain_pct']},
+                                            reported_uts=fit['stress_mpa'])
+            calc, instron = overlap.data[-2:]
+            np.testing.assert_allclose(calc.x, instron.x)
+            np.testing.assert_allclose(calc.y, instron.y)
+            self.assertGreater(instron.zorder, calc.zorder or 0)
+            no_strain = uts_inspection_figure(record, {**fit, 'raw_strain_pct': np.nan}, reported_uts=772.25)
+            self.assertNotIn('Instron UTS', [trace.name for trace in no_strain.data])
             for shared in (False, True):
                 view.shared_axes.value = shared
                 self.assertLessEqual(first['figure'].layout.xaxis.range[0], marker.x[0])

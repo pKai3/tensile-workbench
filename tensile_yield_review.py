@@ -8,7 +8,7 @@ import uuid
 import numpy as np
 
 from tensile_activity import busy
-from tensile_inspector import (FIT_REVIEW_COLORS, inspection_figure, inspection_ranges,
+from tensile_inspector import (FIT_REVIEW_COLORS, INSTRON_UTS_COLOR, inspection_figure, inspection_ranges,
                                layer_swatch, uts_inspection_figure)
 from tensile_properties import DEFAULT_FIT_FRACTIONS, specimen_calculation, specimen_uts
 from tensile_settings import UTS_DEFAULTS, uts_processing
@@ -94,14 +94,15 @@ class GroupYieldReview:
                    'Use <b>Inspect / adjust</b> to open the specimen inspector. '
                    'Exclusions remain visible for review and are labelled on each card.</p>')
         if self.uts:
-            legend = ' &nbsp; '.join(layer_swatch(colors[role], symbol, dash) + ' ' + label for label, role, symbol, dash in [
+            uts_colors = {**colors, 'instron': INSTRON_UTS_COLOR}
+            legend = ' &nbsp; '.join(layer_swatch(uts_colors[role], symbol, dash) + ' ' + label for label, role, symbol, dash in [
                 ('Raw true stress', 'measured', 'circle', None), ('Fitted true stress', 'fit', None, None),
                 ('Fitted derivative', 'criterion', None, 'dash'), ('Calc UTS', 'criterion', 'triangle-up', None),
-                ('Instron UTS', 'instron', 'diamond-open', None)])
+                ('Instron UTS', 'instron', 'triangle-up-open', None)])
             review_help = help_widget(w, 'Reviewing UTS fits',
                 'Compare specimens on the same axes. Preview applies the settings only to this grid; '
                 'Apply saves them for Calc UTS, uniform elongation and Considère across all analyses. '
-                'A hollow diamond shows matched Instron engineering UTS converted to true stress at the measured CSV peak strain. '
+                'A hollow red triangle shows matched Instron engineering UTS converted to true stress at the measured CSV peak strain. '
                 'The strain comes from the CSV, not the Instron report.')
         self.ui = w.VBox([
             control_row(w, [self.group, self.show_excluded, review_help]),
@@ -345,9 +346,13 @@ class GroupYieldReview:
                     info += ('<br>' + escape(fit['reason']) if fit['reason'] else
                              '<br>Calc UTS ' + number(fit['stress_mpa']) + ' MPa · uniform EL '
                              + number(fit['strain_pct']) + '%')
+                    figure = calculation.pop('figure')
                     if np.isfinite(calculation['instron_uts']) and calculation['instron_uts'] > 0:
                         info += '<br>Instron UTS ' + number(calculation['instron_uts']) + ' MPa (engineering)'
-                    figure = calculation.pop('figure')
+                        if not any(trace.name == 'Instron UTS' for trace in figure.data):
+                            info += ' · no CSV peak strain for marker'
+                    else:
+                        info += '<br>Instron UTS unavailable'
                     figure.update_layout(height=300, showlegend=False, autosize=False,
                                          margin={'l': 60, 'r': 12, 't': 25, 'b': 52}, font={'size': 11})
                 else:
