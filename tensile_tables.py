@@ -679,6 +679,7 @@ class PropertyTablesView:
         from tensile_inspector import SpecimenInspector
         from tensile_comparison import ComparisonView
         from tensile_group_review import GroupCurveReview
+        from tensile_group_significance import GroupSignificanceView
         from tensile_yield_review import GroupYieldReview
         from tensile_popup import SettingsPopup
         w = widgets
@@ -775,15 +776,25 @@ class PropertyTablesView:
             get_uts_settings=get_uts_settings or (lambda group=None: uts_processing({}) if group is None else None), apply_uts_settings=apply_uts_settings)
         summary_panel = w.VBox([w.HBox([self.summary_data_button]), self.panels[0], self.comparison.ui],
                                layout=w.Layout(width='100%', min_width='0'))
+        significance_sources = {'Calc': 'Calculated (CSV fracture endpoint)',
+                                'Reconstruct': 'Reconstructed (standard gauge)'}
+        self.significance = GroupSignificanceView(w, {
+            label: (unit, [(significance_sources.get(source, source), source)
+                           for source, _ in property_table_sources(label)])
+            for label, unit, _, _ in METRICS})
         self.tabs = w.Tab(children=[summary_panel, specimen_panel, self.group_review.ui,
-                                   self.yield_review.ui, self.uts_review.ui, self.inspector.ui],
+                                   self.yield_review.ui, self.uts_review.ui, self.inspector.ui,
+                                   self.significance.ui],
                           layout=w.Layout(width='100%', min_width='0', margin='0'))
         for i, name in enumerate(['Summary', 'Specimens', 'Group curve review',
-                                  'Group yield fits', 'Group UTS fits', 'Calculation inspector']):
+                                  'Group yield fits', 'Group UTS fits', 'Calculation inspector',
+                                  'Group significance']):
             self.tabs.set_title(i, name)
         self.tabs.observe(lambda change: self.group_review.set_active(change['new'] == 2), names='selected_index')
         self.tabs.observe(lambda change: self.yield_review.set_active(change['new'] == 3), names='selected_index')
         self.tabs.observe(lambda change: self.uts_review.set_active(change['new'] == 4), names='selected_index')
+        self.tabs.observe(lambda change: self.significance.set_active(
+            change['new'] == self.tabs.children.index(self.significance.ui)), names='selected_index')
         self.status = w.HTML('Select sample groups to load property tables.')
         self.source_status = notice_widget(w)
         table_help = help_widget(w, 'Tables and filters', 'Tables are independent of plot selection. Group statistics use sample SD and valid n. '
@@ -821,6 +832,8 @@ class PropertyTablesView:
         self.color_map = dict(color_map or {})
         self.group_labels = dict(group_labels or {})
         self.group_order = list(group_order or [])
+        self.significance.set_summary(frames['tensile_summary_details'], self.group_order,
+                                      self.group_labels, self.color_map)
         _, _, rows = specimen_table_data(frames['tensile_samples'], frames['instron_comparison'])
         self._present_rows(rows)
         self.group_review.set_rows(rows)
@@ -885,6 +898,7 @@ class PropertyTablesView:
         self.group_review.clear()
         self.yield_review.clear()
         self.uts_review.clear()
+        self.significance.set_summary(None)
 
     def _filtered(self, frame):
         if frame.empty:
