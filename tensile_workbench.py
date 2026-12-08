@@ -104,6 +104,10 @@ def upgrade_legacy_demo_graph(project, data_dir, sample_data_dir):
     return project
 
 
+def _export_run_id():
+    return datetime.now().strftime('%Y%m%d_%H%M%S_%f') + '_' + uuid.uuid4().hex[:6]
+
+
 def graph_menu_options(graphs):
     """Keep saved order, distinguish unnamed drafts, and put creation last."""
     named, drafts = [], []
@@ -636,9 +640,11 @@ class PreviewSession:
         if frames['tensile_samples'].empty and frames['import_diagnostics'].empty:
             raise ValueError('No specimen data to export.')
         base = self.output_root(state['groups'])
-        destination = base / self.engine.safe_filename(spec['name']) / (datetime.now().strftime('%Y%m%d_%H%M%S_%f') + '_tables')
+        graph = self.engine.safe_filename(spec['name'])
+        run_id = _export_run_id()
+        destination = base / graph / f'{run_id}_tables'
         destination.mkdir(parents=True, exist_ok=False)
-        export_results(frames, destination / (self.engine.safe_filename(spec['name']) + '_results.xlsx'),
+        export_results(frames, destination / f'{graph}_{run_id}_results.xlsx',
                        {'analysis': spec, 'settings': state, 'fit_policy': self.fit_provenance(state),
                         'group_variables': self.variable_provenance(state),
                         'specimen_variables': self.variable_provenance(state, scope='specimen'),
@@ -1155,7 +1161,7 @@ class PreviewSession:
             raise ValueError('Custom variables changed. Update plots before exporting.')
         result = results[0]
         graph = self.engine.safe_filename(result["graph_spec"]["name"])
-        stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f") + "_" + uuid.uuid4().hex[:6]
+        stamp = _export_run_id()
         destination = self.output_root(self._export_groups(results)) / graph / stamp
         destination.mkdir(parents=True, exist_ok=False)
         state = {**result['state'], 'groups': self._export_groups(results)}
@@ -1234,24 +1240,25 @@ class PreviewSession:
             (destination / "calculation_log.txt").write_text("\n\n".join(
                 [r["log"] for r in results] + metric_sections), encoding="utf-8")
             if include_tables:
-                self._export_tables(destination, results, significance_alpha=significance_alpha)
+                self._export_tables(destination, results, significance_alpha=significance_alpha, run_id=stamp)
         except Exception as error:
             raise RuntimeError(f"Export incomplete in {destination}: {error}") from error
         return destination
 
-    def _export_tables(self, destination, results, *, significance_alpha=None):
+    def _export_tables(self, destination, results, *, significance_alpha=None, run_id=None):
         """Consolidated properties plus only the datasets in exported views."""
         result = results[0]
         state, spec = {**result['state'], 'groups': self._export_groups(results)}, result['graph_spec']
         graph = self.engine.safe_filename(spec['name'])
-        export_results(self.property_tables(state, spec), destination / f'{graph}_results.xlsx',
+        basename = f'{graph}_{run_id or _export_run_id()}'
+        export_results(self.property_tables(state, spec), destination / f'{basename}_results.xlsx',
                        {'analysis': spec, 'views': [r['state'] for r in results],
                         'group_variables': self.variable_provenance(state),
                         'specimen_variables': self.variable_provenance(state, scope='specimen'),
                         'specimen_selection': self.selection_provenance(state, spec),
                         'fit_policy': self.fit_provenance(state), 'engine_sha256': self.engine_sha256},
                        significance_alpha=significance_alpha, group_order=state.get('group_order', ()))
-        export_curves(results, self.engine, destination / f'{graph}_curves.xlsx')
+        export_curves(results, self.engine, destination / f'{basename}_curves.xlsx')
 
     @staticmethod
     def _export_groups(results):

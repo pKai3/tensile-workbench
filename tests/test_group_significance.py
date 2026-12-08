@@ -273,6 +273,9 @@ class GroupSignificanceTests(unittest.TestCase):
             state['group_order'] = ['Alloy B', 'Alloy A']
             spec = session.graphs[0]
             folders = [session.export_properties(state, spec, significance_alpha=.10)]
+            run_id = folders[0].name.removesuffix('_tables')
+            self.assertRegex(run_id, r'^\d{8}_\d{6}_\d{6}_[0-9a-f]{6}$')
+            self.assertEqual(len(list(folders[0].glob(f'*_{run_id}_results.xlsx'))), 1)
             plot_folder = root / 'synthetic-plot-export'
             plot_folder.mkdir()
             with patch('tensile_workbench.export_curves'):

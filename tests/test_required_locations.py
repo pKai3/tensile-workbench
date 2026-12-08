@@ -203,7 +203,9 @@ class RequiredLocationTests(unittest.TestCase):
         self.session.engine.PLOT_DPI = 30
         destination = self.session.export(app._results, include_tables=True)
         self.assertEqual(len(list(destination.glob('*.png'))), 3)
-        workbook = load_workbook(next(destination.glob('*_results.xlsx')), read_only=True, data_only=True)
+        self.assertRegex(destination.name, r'^\d{8}_\d{6}_\d{6}_[0-9a-f]{6}$')
+        results_path, = destination.glob(f'*_{destination.name}_results.xlsx')
+        workbook = load_workbook(results_path, read_only=True, data_only=True)
         rows = list(workbook['Group variables'].values)
         self.assertEqual({row[0] for row in rows[1:]}, {'Alloy A', 'Alloy Z', 'Heat treated'})
         for sheet_name, ident in (('Group variables', SPECIMEN_COUNT), ('Specimen variables', LOCATION)):
