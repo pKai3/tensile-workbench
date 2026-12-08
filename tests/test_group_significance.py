@@ -161,6 +161,29 @@ class GroupSignificanceTests(unittest.TestCase):
         self.assertIn('color:#3344aa', matrix.layout.xaxis.ticktext[1])
         self.assertEqual(matrix.layout.xaxis.ticktext, matrix.layout.yaxis.ticktext)
 
+    def test_mean_differences_aligns_both_swatch_columns(self):
+        import re
+        groups = ['AB', 'SR', 'ST', 'STA']
+        rows = compare_groups(detail([(g, 4, 500 + i * 10, 5) for i, g in enumerate(groups)]),
+                              'UTS', 'Calculated', groups)
+        figure = significance_figure(rows, 'difference', .05, 'MPa', str,
+                                     {g: '#067a60' for g in groups})
+        positions = []
+        for tick in figure.layout.yaxis.ticktext:
+            text = re.sub('<[^>]*>', '', tick)
+            positions.append(([i for i, char in enumerate(text) if char == '■'], len(text)))
+        self.assertEqual(len(set((tuple(swatches), length) for swatches, length in positions)), 1)
+        self.assertIn('monospace', figure.layout.yaxis.tickfont.family)
+        self.assertGreater(figure.layout.legend.y, 1)
+        self.assertEqual(figure.layout.legend.yanchor, 'bottom')
+        self.assertFalse(figure.layout.yaxis.showgrid)
+        for trace in figure.data:
+            self.assertTrue(trace.error_x.symmetric)
+            for center, half_width, position in zip(trace.x, trace.error_x.array, trace.y):
+                row = rows[position]
+                self.assertEqual(center, row.difference)
+                self.assertAlmostEqual(half_width, _confidence_half_width(row))
+
     def test_matrix_keeps_the_last_long_group_label_on_both_axes(self):
         labels = {'AB': 'AB: G9 As Built', 'SR': 'SR: G9 Stress Relieved (500 °C, 2 h, AC)',
                   'ST': 'ST: G9 Solution Treated (870 °C, 30 min, WQ)',

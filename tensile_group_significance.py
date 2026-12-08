@@ -202,7 +202,18 @@ def significance_figure(comparisons, kind, alpha, unit, group_label, group_color
         if not estimates:
             return None
         pair = lambda r: f'{escape(group_label(r.group_a))} vs {escape(group_label(r.group_b))}'
-        pair_order = [f'{axis_label(r.group_a)} vs {axis_label(r.group_b)}' for r, _ in estimates]
+        left_width = max(len(group_label(r.group_a)) for r, _ in estimates)
+        right_width = max(len(group_label(r.group_b)) for r, _ in estimates)
+
+        def label_column(group, width):
+            # Nonbreaking padding keeps both swatch columns aligned in the SVG.
+            # Reserve the same swatch slot if a group has no assigned colour.
+            lead = '' if (group_colors or {}).get(group) else '\u00a0' * 2
+            return lead + axis_label(group) + '\u00a0' * (width - len(group_label(group)))
+
+        pair_order = [
+            label_column(r.group_a, left_width) + '\u00a0 vs \u00a0'
+            + label_column(r.group_b, right_width) + '\u2060' for r, _ in estimates]
         positions = {(r.group_a, r.group_b): i for i, (r, _) in enumerate(estimates)}
         for state in ('significant', 'not-significant'):
             subset = [(r, ci) for r, ci in estimates if significance_status(r, alpha) == state]
@@ -211,7 +222,8 @@ def significance_figure(comparisons, kind, alpha, unit, group_label, group_color
             label, _ = RESULTS[state]
             color, outline = ('#14a66e', '#056146') if state == 'significant' else ('#9ba7b5', '#536075')
             fig.add_scatter(x=[r.difference for r, _ in subset], y=[positions[r.group_a, r.group_b] for r, _ in subset],
-                            error_x={'type': 'data', 'array': [ci for _, ci in subset], 'visible': True, 'color': color},
+                            error_x={'type': 'data', 'array': [ci for _, ci in subset],
+                                     'symmetric': True, 'visible': True, 'color': color},
                             customdata=[[r.n_a, r.n_b, r.p_adjusted, pair(r), _p_scientific(r.p_adjusted)] for r, _ in subset],
                             name=label, mode='markers', marker={'size': 12, 'color': color,
                                                               'line': {'width': 1.2, 'color': outline}},
@@ -221,8 +233,11 @@ def significance_figure(comparisons, kind, alpha, unit, group_label, group_color
         fig.add_vline(x=0, line={'dash': 'dot', 'color': '#64748b'})
         fig.update_xaxes(title=f'Mean difference, A − B ({unit})', automargin=True)
         fig.update_yaxes(tickmode='array', tickvals=list(range(len(pair_order))), ticktext=pair_order,
-                         autorange='reversed', automargin=True)
-        height = min(780, max(225, 88 + len(pair_order) * 23))
+                         tickfont={'family': 'SFMono-Regular, Menlo, Consolas, monospace'},
+                         autorange='reversed', automargin=True, showgrid=False)
+        # Keep the legend outside the data area so it cannot cover the first CI.
+        margin['t'] = 44
+        height = min(800, max(245, 112 + len(pair_order) * 23))
     else:
         groups = list(dict.fromkeys(g for r in comparisons for g in (r.group_a, r.group_b)))
         indexes = {g: i for i, g in enumerate(groups)}
@@ -260,7 +275,7 @@ def significance_figure(comparisons, kind, alpha, unit, group_label, group_color
         margin['b'] = max(38, 12 + 15 * longest)
         height = margin['t'] + margin['b'] + len(groups) * cell_size
     fig.update_layout(height=height, margin=margin,
-                      legend={'orientation': 'h', 'y': 1.07}, template='plotly_white')
+                      legend={'orientation': 'h', 'x': 0, 'y': 1.02, 'yanchor': 'bottom'}, template='plotly_white')
     return fig
 
 
