@@ -81,6 +81,13 @@ def write_workbook(path, sheets, *, specimen_exclusions=None):
                 integer = (lower.endswith(' n') or lower in ('n', 'included n', 'available n', 'pairs with checks')
                            or 'row (1-based)' in lower)
                 number_format = '0' if integer else '0.' + '0' * fit_display_places(lower)
+                if name == 'Group significance':
+                    if header in ('Raw p', 'Holm p'):
+                        number_format = '0.0E+00'
+                    elif header == 'Confidence level':
+                        number_format = '0.##%'
+                    elif header == 'Threshold (α)':
+                        number_format = '0.######'
                 numeric_styles.append(style(sheet, number_format))
                 if exclusions is not None:
                     excluded_styles.append(style(sheet, number_format, 'excluded'))
@@ -172,7 +179,7 @@ def flatten_info(metadata):
     return pd.DataFrame(rows)
 
 
-def export_results(frames, path, metadata):
+def export_results(frames, path, metadata, *, significance_alpha=None, group_order=()):
     from tensile_tables import specimen_export_frame, summary_wide, SPECIMEN_DETAIL_FIELDS
     from tensile_properties import EL_SOURCE_FIELDS
     samples = frames['tensile_samples']
@@ -260,7 +267,16 @@ def export_results(frames, path, metadata):
         'SD change is unavailable for n<2 or zero Instron SD. Lower scatter is not proof of greater accuracy. '
         'Missing comparisons remain absent; n=1 has no SD. Checks are retained, not automatic exclusions. '
         'UTS is retained here for audit, but omitted from the comparison plots; discrepancies stay in specimen Checks.')
-    sheets = {'Summary': summary, 'Specimens': specimens}
+    from tensile_group_significance import DEFAULT_ALPHA, significance_export_frame
+    alpha = DEFAULT_ALPHA if significance_alpha is None else significance_alpha
+    significance = significance_export_frame(frames['tensile_summary_details'], alpha=alpha, group_order=group_order)
+    metadata['definitions']['group_significance'] = (
+        'Two-sided Welch tests on eligible specimen values. Holm adjusts the testable pairs separately for each '
+        'property and source; significant means Holm p < Threshold (α). Welch confidence bounds are pointwise '
+        'and unadjusted, with confidence level 1 − α, so they need not agree with the Holm result. '
+        'No substitute values are pooled across measured, reported or reconstructed sources. '
+        'Not tested comparisons retain counts and available means with a reason and blank p-values.')
+    sheets = {'Summary': summary, 'Specimens': specimens, 'Group significance': significance}
     for key, title in (('import_summary', 'Import counts'), ('import_diagnostics', 'Import issues')):
         if key in frames and not frames[key].empty:
             sheets[title] = frames[key]

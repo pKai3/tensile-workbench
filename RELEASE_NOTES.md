@@ -7,6 +7,9 @@
 - Change the significance threshold to see the corresponding confidence level.
   Mean-difference whiskers show unadjusted Welch intervals at that level;
   significance still uses Holm-adjusted p-values.
+- Both Excel export paths include a **Group significance** sheet with all
+  property/source comparisons, numeric p-values, Welch confidence bounds,
+  and the selected significance threshold.
 - **Labels and colours** adds optional short group names for workspace views
   without changing publication labels. Closing the panel saves pending edits;
   **Discard edits** restores the last saved values.

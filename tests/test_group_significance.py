@@ -268,6 +268,47 @@ class GroupSignificanceTests(unittest.TestCase):
             view.clear()
             self.assertIn('Select at least two sample groups', view.significance.panel.value)
 
+            # Excel includes all sources, not only the selected property/source or filtered rows.
+            from openpyxl import load_workbook
+            state['group_order'] = ['Alloy B', 'Alloy A']
+            spec = session.graphs[0]
+            folders = [session.export_properties(state, spec, significance_alpha=.10)]
+            plot_folder = root / 'synthetic-plot-export'
+            plot_folder.mkdir()
+            with patch('tensile_workbench.export_curves'):
+                session._export_tables(plot_folder, [{'state': state, 'graph_spec': spec}], significance_alpha=.10)
+            folders.append(plot_folder)
+            for exported in folders:
+                book = load_workbook(next(exported.glob('*_results.xlsx')))
+                try:
+                    sheet = book['Group significance']
+                    header, *rows = sheet.iter_rows()
+                    columns = {cell.value: i for i, cell in enumerate(header)}
+                    def find(property_name, source):
+                        return next(row for row in rows if row[columns['Property']].value == property_name
+                                    and row[columns['Source']].value == source)
+
+                    calc = find('UTS', 'Calculated')
+                    self.assertEqual(calc[columns['Group A']].value, 'Alloy B')
+                    self.assertEqual(calc[columns['A n']].value, 3)
+                    self.assertEqual(calc[columns['B n']].value, 2)
+                    self.assertAlmostEqual(calc[columns['Holm p']].value, uts.p_adjusted)
+                    self.assertEqual(calc[columns['Holm p']].data_type, 'n')
+                    self.assertEqual(calc[columns['Holm p']].number_format, '0.0E+00')
+                    self.assertEqual(calc[columns['Threshold (α)']].value, .10)
+                    self.assertEqual(calc[columns['Confidence level']].value, .90)
+                    offset = calc[columns['Mean difference (A − B)']].value
+                    self.assertAlmostEqual(calc[columns['Welch CI lower']].value,
+                                           offset - _confidence_half_width(uts, .10))
+                    instron = find('UTS', 'Instron')
+                    self.assertEqual(instron[columns['Result']].value, 'Not tested')
+                    self.assertIsNone(instron[columns['Holm p']].value)
+                    self.assertTrue(instron[columns['Not tested reason']].value)
+                    self.assertEqual(find('Failure elongation', 'Reconstruct')[columns['Difference unit']].value,
+                                     'percentage points')
+                finally:
+                    book.close()
+
 
 if __name__ == '__main__':
     unittest.main()

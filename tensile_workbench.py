@@ -630,7 +630,7 @@ class PreviewSession:
                             print(f"[GAUGE NOTE] {g}/{r['sample']}: {r['_gauge']['Gauge model note']}")
         return result
 
-    def export_properties(self, state, spec):
+    def export_properties(self, state, spec, *, significance_alpha=None):
         """Explicit table-only export; does not calculate average curves."""
         frames = self.property_tables(state, spec)
         if frames['tensile_samples'].empty and frames['import_diagnostics'].empty:
@@ -643,14 +643,16 @@ class PreviewSession:
                         'group_variables': self.variable_provenance(state),
                         'specimen_variables': self.variable_provenance(state, scope='specimen'),
                         'specimen_selection': self.selection_provenance(state, spec),
-                        'engine_sha256': self.engine_sha256})
+                        'engine_sha256': self.engine_sha256}, significance_alpha=significance_alpha,
+                       group_order=state.get('group_order', ()))
         (destination / 'settings.json').write_text(json.dumps({'graph_definition': spec, 'settings': state,
             'group_variables': self.variable_provenance(state),
             'specimen_variables': self.variable_provenance(state, scope='specimen'),
             'specimen_fit_policy': self.fit_provenance(state),
             'specimen_selection': self.selection_provenance(state, spec),
             'engine_sha256_at_load': self.engine_sha256,
-            'note': 'Individual specimen properties only. Instron comparisons prefer CSV summaries, with PDF fallback; see Audit for source files, format, PDF pages and hashes.'}, indent=2))
+            'group_significance_alpha': .05 if significance_alpha is None else significance_alpha,
+            'note': 'Specimen properties, group summaries and pairwise significance. Instron comparisons prefer CSV summaries, with PDF fallback; see Audit for source files, format, PDF pages and hashes.'}, indent=2))
         return destination
 
     def variables_for(self, state):
@@ -1141,7 +1143,7 @@ class PreviewSession:
         first._export_wh = getattr(first, '_export_wh', []) + getattr(second, '_export_wh', [])
         return first
 
-    def export(self, results, include_tables=False):
+    def export(self, results, include_tables=False, *, significance_alpha=None):
         """Explicit multi-plot snapshot; no original batch directories touched."""
         if not results:
             raise ValueError("There are no valid previews to export.")
@@ -1232,12 +1234,12 @@ class PreviewSession:
             (destination / "calculation_log.txt").write_text("\n\n".join(
                 [r["log"] for r in results] + metric_sections), encoding="utf-8")
             if include_tables:
-                self._export_tables(destination, results)
+                self._export_tables(destination, results, significance_alpha=significance_alpha)
         except Exception as error:
             raise RuntimeError(f"Export incomplete in {destination}: {error}") from error
         return destination
 
-    def _export_tables(self, destination, results):
+    def _export_tables(self, destination, results, *, significance_alpha=None):
         """Consolidated properties plus only the datasets in exported views."""
         result = results[0]
         state, spec = {**result['state'], 'groups': self._export_groups(results)}, result['graph_spec']
@@ -1247,7 +1249,8 @@ class PreviewSession:
                         'group_variables': self.variable_provenance(state),
                         'specimen_variables': self.variable_provenance(state, scope='specimen'),
                         'specimen_selection': self.selection_provenance(state, spec),
-                        'fit_policy': self.fit_provenance(state), 'engine_sha256': self.engine_sha256})
+                        'fit_policy': self.fit_provenance(state), 'engine_sha256': self.engine_sha256},
+                       significance_alpha=significance_alpha, group_order=state.get('group_order', ()))
         export_curves(results, self.engine, destination / f'{graph}_curves.xlsx')
 
     @staticmethod
@@ -3243,7 +3246,8 @@ class TensileWorkbench:
             return
         self.table_export_button.disabled = True
         try:
-            destination = self.session.export_properties(self.state(), self._current()['definition'])
+            destination = self.session.export_properties(self.state(), self._current()['definition'],
+                                                         significance_alpha=self.tables.significance.alpha)
             self.tables.status.value = 'Tables exported to <code>' + escape(str(destination)) + '</code>. No plots generated.'
         except Exception as error:
             self.tables.status.value = '<b>Table export failed:</b> ' + escape(str(error))
@@ -3434,7 +3438,8 @@ class TensileWorkbench:
             return
         self.export_button.disabled = True
         try:
-            destination = self.session.export(self._results, include_tables=self.controls["export_tables"].value)
+            destination = self.session.export(self._results, include_tables=self.controls["export_tables"].value,
+                                              significance_alpha=self.tables.significance.alpha)
             self.status.value = "Exported the ready plots and settings to <code>" + escape(str(destination)) + "</code>"
         except Exception as error:
             self.status.value = "<b>Export failed:</b> " + escape(str(error))

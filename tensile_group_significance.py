@@ -141,6 +141,30 @@ DEFAULT_ALPHA = .05
 DEFAULT_CELL_CAP = 72
 
 
+def significance_export_frame(details, *, alpha=DEFAULT_ALPHA, group_order=()):
+    """Numeric results for every property/source, independent of UI filters."""
+    import pandas as pd
+
+    columns = ('Property', 'Source', 'Unit', 'Group A', 'Group B', 'A n', 'B n',
+               'Mean A', 'Mean B', 'Mean difference (A − B)', 'Difference unit',
+               'Raw p', 'Holm p', 'Threshold (α)', 'Result', 'Not tested reason',
+               'Confidence level', 'Welch CI lower', 'Welch CI upper')
+    rows = []
+    if not details.empty:
+        families = details[['Property', 'Source', 'Unit']].drop_duplicates()
+        for family in families.itertuples(index=False):
+            for pair in compare_groups(details, family.Property, family.Source, group_order):
+                width = _confidence_half_width(pair, alpha)
+                rows.append((family.Property, family.Source, family.Unit, pair.group_a, pair.group_b,
+                             pair.n_a, pair.n_b, pair.mean_a, pair.mean_b, pair.difference,
+                             'percentage points' if family.Unit == '%' else family.Unit,
+                             pair.p, pair.p_adjusted, alpha, RESULTS[significance_status(pair, alpha)][0],
+                             pair.unavailable, 1 - alpha,
+                             pair.difference - width if width is not None else None,
+                             pair.difference + width if width is not None else None))
+    return pd.DataFrame(rows, columns=columns)
+
+
 def _matrix_wrap(cap):
     return min(12, max(3, (cap - 12) // 8))
 
