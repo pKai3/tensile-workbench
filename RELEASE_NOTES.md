@@ -1,4 +1,4 @@
-# Tensile Workbench
+# Tensile Workbench 1.0.27
 
 - **Group significance** now shows the Holm p-value matrix and mean-difference
   plot below the results table. They sit side by side when there is room
