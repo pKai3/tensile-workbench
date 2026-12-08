@@ -742,8 +742,11 @@ def instron_uts_summary(fit, values):
     return text + ' · uniform EL not reported'
 
 
+ENGINEERING_STRESS_COLOR = '#8b5cf6'
+
+
 def uts_inspection_figure(record, fit, *, reported_uts=np.nan, reported_uniform=np.nan,
-                          full_curve=False, log_y=False):
+                          full_curve=False, log_y=False, show_engineering=False):
     """Inspect the raw and fitted true stress and the analytic Considère crossing."""
     import plotly.graph_objects as go
     fig = go.Figure()
@@ -766,6 +769,17 @@ def uts_inspection_figure(record, fit, *, reported_uts=np.nan, reported_uniform=
         raw_x, raw_y = x[visible]/100, y[visible]
         fig.add_scatter(x=100*np.log1p(raw_x), y=(1+raw_x)*raw_y, mode='markers', name='Raw true stress',
                         marker={'color': FIT_REVIEW_COLORS['measured'], 'size': 4, 'opacity': .55})
+    if show_engineering:
+        # A second stress ordinate, not a second strain coordinate: both
+        # traces use the same recorded samples at the same true strain.
+        fig.add_scatter(x=100*np.log1p(raw_x), y=raw_y, customdata=100*raw_x,
+                        mode='lines' if full_curve else 'markers', name='Engineering stress',
+                        line={'color': ENGINEERING_STRESS_COLOR, 'width': 1.7, 'dash': 'dot'},
+                        marker={'color': ENGINEERING_STRESS_COLOR, 'size': 4, 'opacity': .65},
+                        connectgaps=False,
+                        hovertemplate='Engineering stress: %{y:.2f} MPa'
+                                      '<br>Engineering strain: %{customdata:.3f}%'
+                                      '<br>Total true strain: %{x:.3f}%<extra></extra>')
     if 'curve' in fit:
         knots = fit['curve'][0]
         lo, hi = max(knots[0], centre-half_width), min(knots[-1], centre+half_width)

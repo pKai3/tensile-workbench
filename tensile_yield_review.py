@@ -8,7 +8,8 @@ import uuid
 import numpy as np
 
 from tensile_activity import busy
-from tensile_inspector import (FIT_REVIEW_COLORS, INSTRON_UTS_COLOR, inspection_figure, inspection_ranges,
+from tensile_inspector import (ENGINEERING_STRESS_COLOR, FIT_REVIEW_COLORS, INSTRON_UTS_COLOR,
+                               inspection_figure, inspection_ranges,
                                layer_swatch, uts_inspection_figure, instron_uts_summary)
 from tensile_properties import DEFAULT_FIT_FRACTIONS, specimen_calculation, specimen_uts
 from tensile_settings import UTS_DEFAULTS, uts_processing
@@ -95,49 +96,78 @@ class GroupYieldReview:
                    'Use <b>Inspect / adjust</b> to open the specimen inspector. '
                    'Exclusions remain visible for review and are labelled on each card.</p>')
         extent_controls = []
+        view_controls = []
         chart_toolbar = [self.shared_axes, self.columns, self.reset]
         if self.uts:
-            self.uts_extent = w.ToggleButtons(options=[('UTS zoom', 'zoom'), ('Full curve', 'full')],
-                                              value='zoom', style={'button_width': '94px'},
-                                              layout=w.Layout(width='auto', flex='0 0 auto'), tooltips=['Zoom in around UTS and the crossing',
-                                                                       'Show the whole recorded curve in true coordinates'])
+            self.uts_extent = w.ToggleButtons(
+                options=[('UTS zoom', 'zoom'), ('Stress focus', 'focus'), ('Full curve', 'full')],
+                value='zoom', style={'button_width': '98px'},
+                layout=w.Layout(width='auto', max_width='100%'),
+                tooltips=['Zoom in around UTS and the crossing',
+                          'Keep the full strain range and focus the stress scale around UTS',
+                          'Show the whole recorded curve in true coordinates'])
             self.uts_extent.observe(self._extent_changed, names='value')
             self.uts_log_y = w.Checkbox(description='Log Y', value=False, indent=False,
                                         layout=w.Layout(width='74px', flex='0 0 74px', margin='0'),
                                         tooltip='Use a logarithmic Y-axis. Zero and negative values are not shown.')
             self.uts_log_y.observe(self._extent_changed, names='value')
+            self.uts_engineering = w.Checkbox(
+                description='Engineering stress', indent=False, value=False,
+                layout=w.Layout(width='auto'),
+                tooltip='Compare measured engineering and true stress on the same true-strain axis.')
+            self.uts_engineering.observe(self._engineering_changed, names='value')
             self.uts_full_note = w.HTML('<small>After necking, the converted trace is nominal true stress, '
                                         'not the local stress in the neck. Stress is shown over the full recording; '
                                         'the derivative ends shortly after UTS in both fit methods.</small>',
                                         layout=w.Layout(display='none'))
             self._uts_manual_axes = {}
             limits_panel = self._build_uts_axis_controls()
-            view_and_scale = w.HBox([self.uts_extent, self.uts_log_y],
-                layout=w.Layout(width='auto', flex='0 0 auto', align_items='center', grid_gap='8px'))
-            chart_toolbar = [view_and_scale, self.shared_axes, self.columns, self.uts_limits_button, self.reset]
+            view_controls = [control_row(w, [self.uts_extent, self.uts_engineering, self.uts_log_y])]
+            chart_toolbar = [self.shared_axes, self.columns, self.uts_limits_button, self.reset]
             extent_controls = [limits_panel, self.uts_full_note]
-            uts_colors = {**colors, 'instron': INSTRON_UTS_COLOR}
-            legend = ' &nbsp; '.join(layer_swatch(uts_colors[role], symbol, dash) + ' ' + label for label, role, symbol, dash in [
-                ('Raw true stress', 'measured', 'circle', None), ('Fitted true stress', 'fit', None, None),
-                ('Fitted derivative', 'criterion', None, 'dash'), ('Calc UTS', 'criterion', 'triangle-up', None),
-                ('Instron UTS', 'instron', 'triangle-up-open', None)])
+            legend = self._uts_legend()
+            self.uts_preprocessing = w.Accordion(
+                children=[self._build_uts_controls()], selected_index=None,
+                layout=w.Layout(width='100%', min_width='0', margin='4px 0'))
+            self.uts_preprocessing.set_title(0, 'Preprocessing settings')
             review_help = help_widget(w, 'Reviewing UTS fits',
                 'Compare specimens on the same axes. Preview applies the settings only to this grid; '
                 'Apply saves the shared default or an override for the selected sample group. '
                 'The hollow red triangle uses Instron’s reported strain at maximum force when available. '
                 'Otherwise the CSV peak strain is used for placement and explicitly labelled as a proxy.')
+        self.legend = w.HTML(self._legend_markup(legend))
         self.ui = w.VBox([
             control_row(w, [self.group, self.show_excluded, review_help]),
-            self.group_badge, *([self._build_uts_controls()] if self.uts else []),
-            control_row(w, chart_toolbar), *extent_controls,
-            w.HTML('<div class="tw-plot-key-surface" style="padding:4px 6px;border-radius:3px">'
-                   + legend + '</div>'), self.status, self.plot,
-        ], layout=w.Layout(width='100%', min_width='0'))
+            self.group_badge, *view_controls, control_row(w, chart_toolbar), *extent_controls,
+            *([self.uts_preprocessing] if self.uts else []), self.legend, self.status, self.plot,
+        ], layout=w.Layout(width='100%', min_width='0', grid_gap='5px'))
         self.group.observe(self._changed, names='value')
         self.show_excluded.observe(self._changed, names='value')
         self.shared_axes.observe(lambda _: self._update_axes(), names='value')
         self.columns.observe(lambda _: self._resize(self._width), names='value')
         self.reset.on_click(lambda _: self._update_axes())
+
+    @staticmethod
+    def _legend_markup(legend):
+        return ('<div class="tw-plot-key-surface" style="padding:4px 6px;border-radius:3px">'
+                + legend + '</div>')
+
+    def _uts_legend(self):
+        colors = {**FIT_REVIEW_COLORS, 'instron': INSTRON_UTS_COLOR,
+                  'engineering': ENGINEERING_STRESS_COLOR}
+        layers = [('Raw true stress', 'measured', 'circle', None),
+                  ('Fitted true stress', 'fit', None, None),
+                  ('Fitted derivative', 'criterion', None, 'dash'),
+                  ('Calc UTS', 'criterion', 'triangle-up', None),
+                  ('Instron UTS', 'instron', 'triangle-up-open', None)]
+        if self.uts_engineering.value:
+            layers.insert(2, ('Engineering stress', 'engineering', None, 'dot'))
+        return ' &nbsp; '.join(layer_swatch(colors[role], symbol, dash) + ' ' + label
+                                for label, role, symbol, dash in layers)
+
+    def _engineering_changed(self, change):
+        self.legend.value = self._legend_markup(self._uts_legend())
+        self._changed(change)
 
     def _build_uts_axis_controls(self):
         w = self.w
@@ -148,7 +178,7 @@ class GroupYieldReview:
         for index, name in enumerate(('X · True strain (%)', 'Y · Stress / rate (MPa)')):
             fields[index] = tuple(w.Text(description=end, placeholder='Auto', continuous_update=False,
                                         style={'description_width': 'initial'},
-                                        layout=w.Layout(width='96px'))
+                                        layout=w.Layout(width='116px'))
                                   for end in ('Min', 'Max'))
             for control, end in zip(fields[index], ('minimum', 'maximum')):
                 control.tooltip = f'{name}: {end}. Leave both limits blank for auto.'
@@ -224,7 +254,12 @@ class GroupYieldReview:
         self._uts_manual_axes.pop((extent, None, 0), None)
         self._uts_manual_axes.pop((extent, log, 1), None)
         self._read_uts_axis_fields()
-        self._update_axes()
+        # A Plotly pan may exist only in the browser. Remounting the grid
+        # resets that viewport even when the Python ranges were already auto.
+        if self.active and self.entries:
+            self.render()
+        else:
+            self._update_axes()
 
     def _apply_display_bounds(self, ranges):
         if not self.uts:
@@ -284,8 +319,10 @@ class GroupYieldReview:
                 'Window widths are in strain percentage points. '
                 'For standalone work hardening and landmark derivatives the strain basis remains true plastic strain.')]),
             control_row(w, [c['smooth'], c['window_pct'], c['poly_order'], c['modulus_gpa']]),
-            control_row(w, [c['despike'], c['despike_window'], c['despike_sigma'], c['median'], c['median_window']]),
-            control_row(w, [self.uts_preview, self.uts_apply, self.uts_reset, self.uts_clear]), self.uts_status])
+            control_row(w, [c['despike'], c['despike_window'], c['despike_sigma']]),
+            control_row(w, [c['median'], c['median_window']]),
+            control_row(w, [self.uts_preview, self.uts_apply, self.uts_reset, self.uts_clear]), self.uts_status],
+            layout=w.Layout(width='100%', padding='8px 10px', grid_gap='5px'))
 
     def _sync_uts_controls(self, _=None):
         c = self.uts_controls
@@ -387,7 +424,7 @@ class GroupYieldReview:
         self.group_badge.value = group_badge(row['group'], row.get('group_color'), row.get('group_label')) if row else ''
 
     def _extent_changed(self, change):
-        self.uts_full_note.layout.display = '' if self.uts_extent.value == 'full' else 'none'
+        self.uts_full_note.layout.display = '' if self.uts_extent.value != 'zoom' else 'none'
         self._read_uts_axis_fields()
         self._changed(change)
 
@@ -434,12 +471,26 @@ class GroupYieldReview:
         self._update_uts_auto_placeholders()
 
     @staticmethod
-    def _uts_ranges(figure):
+    def _uts_ranges(figure, *, stress_focus=False):
         result = []
         for field, fallback in (('x', [0., 10.]), ('y', [0., 1000.])):
             values = [np.asarray(getattr(trace, field), float) for trace in figure.data]
             values = np.concatenate(values) if values else np.array([])
             values = values[np.isfinite(values)]
+            if field == 'y' and stress_focus:
+                # Keep full strain, but don't let the large early hardening
+                # rate flatten the part of the stress curve around necking.
+                anchors = [float(v) for trace in figure.data
+                           if trace.name in ('Calc UTS crossing', 'Instron UTS')
+                           for v in trace.y if np.isfinite(v) and v > 0]
+                if not anchors:
+                    stress = [float(v) for trace in figure.data if trace.name == 'Raw true stress'
+                              for v in trace.y if np.isfinite(v) and v > 0]
+                    anchors = [max(stress)] if stress else []
+                if anchors:
+                    bounds = [.75*min(anchors), 1.27*max(anchors)]
+                    result.append(np.log10(bounds).tolist() if figure.layout.yaxis.type == 'log' else bounds)
+                    continue
             if field == 'y' and figure.layout.yaxis.type == 'log':
                 values = np.log10(values[values > 0])
                 fallback = [0., 3.]
@@ -478,9 +529,10 @@ class GroupYieldReview:
                     values = record.get('_review_reference', {}).get('values', {})
                     figure = uts_inspection_figure(record, fit, reported_uts=values.get('uts', np.nan),
                                                    reported_uniform=values.get('uniform', np.nan),
-                                                   full_curve=self.uts_extent.value == 'full',
-                                                   log_y=self.uts_log_y.value)
-                    ranges = self._uts_ranges(figure)
+                                                   full_curve=self.uts_extent.value != 'zoom',
+                                                   log_y=self.uts_log_y.value,
+                                                   show_engineering=self.uts_engineering.value)
+                    ranges = self._uts_ranges(figure, stress_focus=self.uts_extent.value == 'focus')
                     calculation = {'fit': fit, 'figure': figure, 'instron_summary': instron_uts_summary(fit, values),
                                    'properties': {'Fit review required': bool(fit['reason'])}}
                 else:

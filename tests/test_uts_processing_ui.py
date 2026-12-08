@@ -142,6 +142,76 @@ class UtsProcessingControlsTests(unittest.TestCase):
                     np.testing.assert_allclose(trace.y, original)
             self.assertEqual(app.store.data, saved)
 
+    def test_stress_focus_keeps_full_strain_and_aligns_engineering_by_sample(self):
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            root = Path(tmp)
+            make_fixture(root)
+            app = TensileWorkbench(root)
+            self.addCleanup(app.tables.clear)
+            app.tables.show_group_uts()
+            view = app.tables.uts_review
+            saved = deepcopy(app.store.data)
+            self.assertIsNone(view.uts_preprocessing.selected_index)
+            self.assertEqual(view.uts_preprocessing.get_title(0), 'Preprocessing settings')
+            self.assertFalse(view.uts_engineering.value)
+            view.uts_extent.value = 'full'
+            full = view.entries[0]['figure']
+            full_x, full_y = full.layout.xaxis.range, full.layout.yaxis.range
+            view.uts_extent.value = 'focus'
+            focus = view.entries[0]['figure']
+            self.assertEqual(view.uts_full_note.layout.display, '')
+            self.assertEqual(focus.layout.xaxis.range, full_x)
+            self.assertLess(np.ptp(focus.layout.yaxis.range), np.ptp(full_y))
+            marker = next(t for t in focus.data if t.name == 'Calc UTS crossing')
+            self.assertLess(focus.layout.yaxis.range[0], marker.y[0])
+            self.assertGreater(focus.layout.yaxis.range[1], marker.y[0])
+            for name in ('Raw true stress', 'Fitted true stress', 'Fitted derivative', 'Calc UTS crossing'):
+                a = next(t for t in full.data if t.name == name)
+                b = next(t for t in focus.data if t.name == name)
+                np.testing.assert_allclose(a.x, b.x)
+                np.testing.assert_allclose(a.y, b.y)
+            view.uts_engineering.value = True
+            overlaid = {t.name: t for t in view.entries[0]['figure'].data}
+            true, engineering = overlaid['Raw true stress'], overlaid['Engineering stress']
+            np.testing.assert_allclose(engineering.x, true.x)
+            np.testing.assert_allclose(engineering.y * np.exp(np.asarray(true.x)/100), true.y)
+            np.testing.assert_allclose(100*np.log1p(np.asarray(engineering.customdata)/100), true.x)
+            self.assertIn('Engineering strain', engineering.hovertemplate)
+            self.assertFalse(engineering.connectgaps)
+            self.assertIn('Engineering stress', view.legend.value)
+            lin = view.entries[0]['figure'].layout.yaxis.range
+            view.uts_log_y.value = True
+            np.testing.assert_allclose(10**np.asarray(view.entries[0]['figure'].layout.yaxis.range), lin)
+            view.uts_engineering.value = False
+            self.assertNotIn('Engineering stress', [t.name for t in view.entries[0]['figure'].data])
+            self.assertNotIn('Engineering stress', view.legend.value)
+            self.assertEqual(app.store.data, saved)
+
+    def test_reset_auto_clears_manual_limits_and_resets_zoom_without_apply(self):
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            root = Path(tmp)
+            make_fixture(root)
+            app = TensileWorkbench(root)
+            self.addCleanup(app.tables.clear)
+            app.tables.show_group_uts()
+            view = app.tables.uts_review
+            view.uts_extent.value = 'focus'
+            view.uts_limits_button.value = True
+            original = [(e['figure'].layout.xaxis.range, e['figure'].layout.yaxis.range)
+                        for e in view.entries]
+            first = view.entries[0]['figure']
+            fields = [f for pair in view.uts_axis_fields.values() for f in pair]
+            for field, value in zip(fields, ('4', '10', '500', '900')):
+                field.value = value
+            view.uts_limits_apply.click()
+            first.update_xaxes(range=[5., 7.])
+            first.update_yaxes(range=[700., 800.])
+            view.uts_limits_reset.click()
+            self.assertTrue(all(not f.value for f in fields))
+            self.assertIsNot(first, view.entries[0]['figure'])
+            self.assertEqual([(e['figure'].layout.xaxis.range, e['figure'].layout.yaxis.range)
+                              for e in view.entries], original)
+
     def test_display_axis_limits_apply_reset_and_validate_log_units(self):
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
             root = Path(tmp)
