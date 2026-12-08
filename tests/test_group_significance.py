@@ -84,7 +84,10 @@ class GroupSignificanceTests(unittest.TestCase):
         view.set_summary(details)
         view.set_active(True)
         self.addCleanup(view._clear_chart)
+        self.assertEqual(view.plot_choice.value, 'matrix')
+        self.assertEqual(view.figure.data[0].type, 'heatmap')
         self.assertEqual(view.alpha, .05)
+        self.assertIn('95% confidence level', view.confidence.value)
         self.assertIn('is-not-significant">Not significant', view.panel.value)
         self.assertIn('is-unavailable">Not tested', view.panel.value)
         view.alpha_input.value = '.5'
@@ -94,13 +97,21 @@ class GroupSignificanceTests(unittest.TestCase):
         view.alpha_input.value = 'nan'
         self.assertIn('Still using 0.5', view.alpha_error.value)
         self.assertEqual(view.alpha, .5)
+        self.assertIn('50% confidence level', view.confidence.value)
         view.alpha_input.value = '.01'
         self.assertEqual(view.alpha_error.value, '')
         view.plot_choice.value = 'difference'
         forest = view.figure
         self.assertIsNotNone(forest)
         self.assertEqual(forest.data[0].name, 'Not significant')
-        self.assertAlmostEqual(forest.data[0].error_x.array[0], 4.3026527297, places=8)
+        self.assertAlmostEqual(forest.data[0].error_x.array[0], 9.9248432009, places=8)
+        self.assertIn('99% confidence level', view.confidence.value)
+        self.assertIn('99% Welch confidence intervals', view.plot_note.value)
+        view.alpha_input.value = '.10'
+        self.assertIn('90% confidence level', view.confidence.value)
+        self.assertIn('90% Welch confidence intervals', view.plot_note.value)
+        self.assertAlmostEqual(view.figure.data[0].error_x.array[0], 2.9199855804, places=8)
+        self.assertEqual(view.figure.data[0].customdata[0][2], first.p_adjusted)
         self.assertIn('without multiplicity correction', view.plot_note.value)
         view.plot_choice.value = 'matrix'
         self.assertIsNot(view.figure, forest)

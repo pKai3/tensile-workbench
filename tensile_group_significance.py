@@ -144,20 +144,27 @@ def significance_status(comparison, alpha):
     return 'significant' if comparison.p_adjusted < alpha else 'not-significant'
 
 
-def _confidence_half_width(comparison):
-    """Pointwise 95% Welch CI, not a simultaneous or Holm-adjusted interval."""
+def _confidence_level(alpha):
+    return f'{100 * (1 - alpha):.10g}%'
+
+
+def _confidence_half_width(comparison, alpha=DEFAULT_ALPHA):
+    """Pointwise Welch CI, not a simultaneous or Holm-adjusted interval."""
     if comparison.df is None or comparison.se is None or not math.isfinite(comparison.se):
         return None
     left, right = 0., 2.
-    while _student_t_two_sided(right, comparison.df) > .05:
+    while _student_t_two_sided(right, comparison.df) > alpha:
         right *= 2
+        if not math.isfinite(right):
+            return None
     for _ in range(45):
-        middle = (left + right) / 2
-        if _student_t_two_sided(middle, comparison.df) > .05:
+        middle = left + (right - left) / 2
+        if _student_t_two_sided(middle, comparison.df) > alpha:
             left = middle
         else:
             right = middle
-    return right * comparison.se
+    width = right * comparison.se
+    return width if math.isfinite(width) else None
 
 
 def significance_figure(comparisons, kind, alpha, unit, group_label, group_colors=None):
@@ -176,7 +183,7 @@ def significance_figure(comparisons, kind, alpha, unit, group_label, group_color
     if kind == 'difference':
         # Calculate each interval only for its own comparison and never
         # reinterpret the CI as Holm significance.
-        estimates = [(r, _confidence_half_width(r)) for r in comparisons if r.p_adjusted is not None]
+        estimates = [(r, _confidence_half_width(r, alpha)) for r in comparisons if r.p_adjusted is not None]
         if not estimates:
             return None
         pair = lambda r: f'{escape(group_label(r.group_a))} vs {escape(group_label(r.group_b))}'
@@ -258,16 +265,18 @@ class GroupSignificanceView:
         self.alpha_input = w.Text(value=str(DEFAULT_ALPHA), description='Threshold (α):',
                                   continuous_update=False, style=style, layout=w.Layout(width='165px'),
                                   tooltip='Significant when Holm p is below this threshold. Enter a decimal between 0 and 1.')
+        self.confidence = w.HTML(layout=w.Layout(width='auto'))
+        self._update_confidence()
         self.alpha_error = w.HTML()
         self.plot_choice = w.Dropdown(description='Plot:', options=[('Table only', 'none'),
                                      ('Mean differences', 'difference'), ('Holm p-value matrix', 'matrix')],
-                                     value='none', layout=layout, style=style)
+                                     value='matrix', layout=layout, style=style)
         self.chart = w.VBox(layout=w.Layout(width='100%', min_width='0', overflow='auto'))
         self.chart.add_class('tw-plot-theme-host')
         self.panel = w.HTML(layout=w.Layout(width='100%', min_width='0', max_width='100%'))
         self.panel.add_class('tw18-table-panel')
         self.ui = w.VBox([
-            control_row(w, [self.property, self.source, self.alpha_input, self.plot_choice,
+            control_row(w, [self.property, self.source, self.alpha_input, self.confidence, self.plot_choice,
                             help_widget(w, 'Interpreting significance',
                 'Two-sided Welch tests compare specimen means without assuming equal group variances. '
                 'They assume independent specimens and are sensitive to non-normal data and outliers, '
@@ -281,6 +290,11 @@ class GroupSignificanceView:
         self.alpha_input.observe(self._alpha_changed, names='value')
         self._property_changed()
 
+    def _update_confidence(self):
+        self.confidence.value = (
+            f'<span role="status" title="Confidence level for the unadjusted Welch intervals">'
+            f'{_confidence_level(self.alpha)} confidence level</span>')
+
     def _alpha_changed(self, change):
         try:
             alpha = float(change['new'])
@@ -292,6 +306,7 @@ class GroupSignificanceView:
             return
         self.alpha_error.value = ''
         self.alpha = alpha
+        self._update_confidence()
         self.render()
 
     def _property_changed(self, _=None):
@@ -359,7 +374,7 @@ class GroupSignificanceView:
                                  if width > 100 else None,
                                  on_theme=lambda theme: apply_plot_theme(figure, theme), charts=(figure,))
         if kind == 'difference':
-            text = ('Whiskers show pointwise 95% Welch confidence intervals, without multiplicity correction. '
+            text = (f'Whiskers show pointwise {_confidence_level(self.alpha)} Welch confidence intervals, without multiplicity correction. '
                     'The marker color follows the Holm-adjusted p-value.')
         else:
             text = ' '.join(f'{_result_badge(state)}' for state in RESULTS)
