@@ -96,7 +96,11 @@ class GroupSignificanceTests(unittest.TestCase):
         compact = view.figures['matrix'].layout
         self.assertLessEqual(compact.height - compact.margin.t - compact.margin.b, 3 * 40)
         self.assertEqual(compact.yaxis.scaleratio, 1)
+        self.assertEqual(view.chart.layout.flex_flow, 'row wrap')
         matrix_box, difference_box = view.chart.children
+        for box in (matrix_box, difference_box):
+            self.assertEqual(box.layout.flex, '0 0 auto')
+            self.assertEqual(box.layout.width, f'min(100%, {box.layout.max_width})')
         self.assertIn('Holm p-value matrix', matrix_box.children[0].value)
         self.assertIn('Mean differences', difference_box.children[0].value)
         self.assertEqual(difference_box.layout.max_width, f"{view.figures['difference'].layout.width}px")

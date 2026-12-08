@@ -298,7 +298,8 @@ class GroupSignificanceView:
         self.max_cell_size = w.IntSlider(value=DEFAULT_CELL_CAP, min=40, max=144, step=4,
             description='Max cell size (px):', continuous_update=False, style=style,
             layout=w.Layout(width='230px'), readout=True)
-        self.chart = w.VBox(layout=w.Layout(width='100%', min_width='0', grid_gap='8px'))
+        self.chart = w.HBox(layout=w.Layout(width='100%', min_width='0', flex_flow='row wrap',
+                                             align_items='flex-start', grid_gap='10px 20px'))
         self.panel = w.HTML(layout=w.Layout(width='100%', min_width='0', max_width='100%'))
         self.panel.add_class('tw18-table-panel')
         self.ui = w.VBox([
@@ -393,7 +394,8 @@ class GroupSignificanceView:
         w = self.w
         title = 'Holm p-value matrix' if kind == 'matrix' else 'Mean differences'
         heading = w.HTML(f'<h4 style="margin:4px 0 0">{title}</h4>')
-        host = w.VBox([heading], layout=w.Layout(width='100%', min_width='0', overflow='auto'))
+        host = w.VBox([heading], layout=w.Layout(width='min(100%, 650px)', min_width='0',
+                                                 flex='0 0 auto', overflow='auto'))
         host.add_class('tw-plot-theme-host')
         self._chart_widgets.extend((heading, host))
         cap = self.max_cell_size.value
@@ -411,6 +413,7 @@ class GroupSignificanceView:
         matrix_width = 65 + (len(groups) + 1) * cap
         difference_width = min(850, max(650, round(figure.layout.height * 2.2)))
         chart_width = matrix_width if kind == 'matrix' else difference_width
+        host.layout.width = f'min(100%, {chart_width}px)'
         host.layout.max_width = f'{chart_width}px'
         figure.update_layout(width=chart_width)
 
