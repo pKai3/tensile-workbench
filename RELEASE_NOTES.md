@@ -1,4 +1,4 @@
-# Tensile Workbench
+# Tensile Workbench 1.0.26
 
 - **Group UTS fits** adds a **Stress focus** view: the full recorded strain
   range with the stress scale focused around UTS. Optionally overlay
