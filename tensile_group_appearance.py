@@ -49,7 +49,7 @@ class GroupAppearanceEditor:
     def _new_row(self, group):
         w = self.w
         name = w.HTML()
-        label = w.Text(description='Label for ' + group, continuous_update=False,
+        label = w.Text(description='Label for ' + group, continuous_update=True,
             tooltip='Leave blank to restore the default label.', layout=w.Layout(width='100%', min_width='0'))
         label.add_class('tw-appearance-label')
         nickname = w.Text(description='Short name for ' + group, placeholder='Optional',
@@ -105,14 +105,15 @@ class GroupAppearanceEditor:
         finally:
             self._syncing = False
 
-    def _paint(self, group, *, preserve_nickname=False):
+    def _paint(self, group, *, preserve_field=None):
         row = self.rows[group]
         values = dict(self._saved[group])
         values.update({field: edit['after'] for field, edit in self._drafts.get(self.analysis, {}).get(group, {}).items()})
         color = values['color'] or self._automatic[group]
         row['name'].value = group_badge(group, color)
-        row['label'].value = values['label'] or self._defaults[group]
-        if not preserve_nickname:
+        if preserve_field != 'label':
+            row['label'].value = values['label'] or self._defaults[group]
+        if preserve_field != 'nickname':
             row['nickname'].value = values['nickname'] or ''
         row['color'].value = color
         row['reset'].disabled = values['color'] is None
@@ -135,7 +136,7 @@ class GroupAppearanceEditor:
             self._drafts[analysis].pop(group, None)
         self._syncing = True
         try:
-            self._paint(group, preserve_nickname=(field == 'nickname'))
+            self._paint(group, preserve_field=field)
         finally:
             self._syncing = False
         self._status()

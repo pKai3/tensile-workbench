@@ -1571,7 +1571,7 @@ class TensileWorkbench:
         self.properties_panel.set_title(0, 'Specimen properties · tables and calculation inspector')
         self.labels_editor = GroupAppearanceEditor(w, self._apply_group_appearance)
         self.labels_panel = w.Accordion(children=[w.VBox([
-                             w.HTML('Edit your groups together, then <b>Apply changes</b>. '
+                             w.HTML('<b>Apply changes</b> saves your group edits and closes this window. '
                                     'Palette changes save immediately. Use ↶ beside a colour to return to the palette.'),
                              self.controls['color_palette'], self.palette_swatches,
                              self.labels_editor.ui], layout=w.Layout(width='100%', min_width='0'))], selected_index=None)
@@ -2055,6 +2055,10 @@ class TensileWorkbench:
         self.workspace_popup.close()
         if key == 'colours':
             self._sync_group_appearance()
+        dismiss = self.workspace_popup.done
+        dismiss.description = '×' if key == 'colours' else 'Done'
+        dismiss.icon = '' if key == 'colours' else 'check'
+        dismiss.tooltip = ('Close without applying group edits.' if key == 'colours' else 'Close this window.')
         panel = self.workspace_panels[key]
         self._workspace_panel_open = key
         panel.selected_index = 0
@@ -2686,6 +2690,8 @@ class TensileWorkbench:
             self._refresh_gallery_short_names(spec.get('nickname_overrides', {}))
         if any(field != 'nickname' for fields in edits.values() for field in fields):
             self._changed()
+        if self._workspace_panel_open == 'colours':
+            self.workspace_popup.close()
 
     def _refresh_gallery_short_names(self, nicknames):
         items = []

@@ -165,12 +165,14 @@ class PaletteWorkbenchTests(unittest.TestCase):
         editor = app.labels_editor
         app.workspace_tool_buttons['colours'].click()
         self.assertEqual(app.workspace_popup.body.children, app.labels_panel.children)
+        self.assertEqual(app.workspace_popup.done.description, '×')
         self.assertEqual(list(editor.rows), ['Alloy A', 'Alloy M', 'Alloy Z'])
         editor.rows['Alloy A']['label'].value = 'Annealed <A>'
         editor.rows['Alloy A']['color'].value = '#009e73'
         editor.rows['Alloy Z']['label'].value = 'Heat treated Z'
         self.assertNotIn('Alloy A', app._current()['definition'].get('color_overrides', {}))
         app.workspace_popup.done.click()
+        self.assertNotIn('Alloy A', app._current()['definition'].get('name_overrides', {}))
         app.plot_labels_button.click()
         self.assertEqual(editor.rows['Alloy A']['label'].value, 'Annealed <A>')
         self.assertEqual(editor.rows['Alloy Z']['label'].value, 'Heat treated Z')
@@ -181,6 +183,8 @@ class PaletteWorkbenchTests(unittest.TestCase):
         with (patch.object(app.session.engine, 'specimen_properties', side_effect=AssertionError('Recalculated')),
               patch.object(app.session, 'render', side_effect=AssertionError('Rendered'))):
             editor.apply.click()
+            self.assertEqual(app.workspace_popup.overlay.layout.display, 'none')
+            app.plot_labels_button.click()
             editor.rows['Alloy A']['label'].value = 'Renamed <A>'
             editor.apply.click()
         self.assertTrue(editor.apply.disabled)
@@ -263,10 +267,12 @@ class PaletteWorkbenchTests(unittest.TestCase):
         self.assertEqual(editor.rows['Alloy Z']['label'].value, 'Pending Z')
         self.assertEqual(editor.rows['Alloy A']['color'].value, '#112233')
         before = deepcopy(app._current()['definition'])
+        app.workspace_tool_buttons['colours'].click()
         with patch.object(app.store, 'save', side_effect=RuntimeError('Synthetic save failure')):
             editor.apply.click()
         self.assertEqual(app._current()['definition'], before)
         self.assertIn('Not applied', editor.status.value)
+        self.assertEqual(app.workspace_popup.overlay.layout.display, 'flex')
         self.assertFalse(editor.apply.disabled)
         editor.discard.click()
         self.assertEqual(editor.rows['Alloy Z']['label'].value, 'Alloy Z')
