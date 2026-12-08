@@ -400,7 +400,7 @@ class PartialDataTests(unittest.TestCase):
                 self.mode(2, mode)
                 with redirect_stdout(io.StringIO()):
                     path = self.session.export_properties(self.state, self.session.graphs[0])
-                book = load_workbook(path / 'Selection_test_results.xlsx')
+                book = load_workbook(next(path.glob('*_results.xlsx')))
                 self.addCleanup(book.close)
                 self.assertNotIn('Raw specimen values', book.sheetnames)
                 sheet = book['Specimens']
@@ -415,7 +415,7 @@ class PartialDataTests(unittest.TestCase):
         self.mode(2, 'after_uts')
         with redirect_stdout(io.StringIO()):
             path = self.session.export_properties(self.state, self.session.graphs[0])
-        book = load_workbook(path / 'Selection_test_results.xlsx')
+        book = load_workbook(next(path.glob('*_results.xlsx')))
         self.addCleanup(book.close)
         self.assertNotIn('Raw specimen values', book.sheetnames)
         sheet = book['Specimens']
