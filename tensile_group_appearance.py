@@ -53,7 +53,7 @@ class GroupAppearanceEditor:
             tooltip='Leave blank to restore the default label.', layout=w.Layout(width='100%', min_width='0'))
         label.add_class('tw-appearance-label')
         nickname = w.Text(description='Short name for ' + group, placeholder='Optional',
-            continuous_update=False, tooltip='Leave blank to use the usual workspace label.',
+            continuous_update=True, tooltip='Leave blank to use the usual workspace label.',
             layout=w.Layout(width='100%', min_width='0'))
         nickname.add_class('tw-appearance-label')
         nickname_cell = w.Box([nickname], layout=w.Layout(min_width='0', align_items='center'))
@@ -105,14 +105,15 @@ class GroupAppearanceEditor:
         finally:
             self._syncing = False
 
-    def _paint(self, group):
+    def _paint(self, group, *, preserve_nickname=False):
         row = self.rows[group]
         values = dict(self._saved[group])
         values.update({field: edit['after'] for field, edit in self._drafts.get(self.analysis, {}).get(group, {}).items()})
         color = values['color'] or self._automatic[group]
         row['name'].value = group_badge(group, color)
         row['label'].value = values['label'] or self._defaults[group]
-        row['nickname'].value = values['nickname'] or ''
+        if not preserve_nickname:
+            row['nickname'].value = values['nickname'] or ''
         row['color'].value = color
         row['reset'].disabled = values['color'] is None
         row['mode'].value = '<small style="color:var(--tw-muted,#526170)">' + ('Custom colour' if values['color'] else 'Palette colour') + '</small>'
@@ -134,7 +135,7 @@ class GroupAppearanceEditor:
             self._drafts[analysis].pop(group, None)
         self._syncing = True
         try:
-            self._paint(group)
+            self._paint(group, preserve_nickname=(field == 'nickname'))
         finally:
             self._syncing = False
         self._status()

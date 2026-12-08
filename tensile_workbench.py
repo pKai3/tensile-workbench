@@ -2679,7 +2679,24 @@ class TensileWorkbench:
             color = spec.get('color_overrides', {}).get(group)
             self.override_color_enabled.value = color is not None
             self.override_color.value = color or self.session.color_map(self.state(), {})[group]
-        self._changed()
+        if any('nickname' in fields for fields in edits.values()):
+            if self.group_search.value.strip():
+                self._filter_groups()
+            self._refresh_properties()
+            self._refresh_gallery_short_names(spec.get('nickname_overrides', {}))
+        if any(field != 'nickname' for fields in edits.values() for field in fields):
+            self._changed()
+
+    def _refresh_gallery_short_names(self, nicknames):
+        items = []
+        for item in self.viewer.items:
+            if 'group_caption' in item:
+                group, full_label, prefix, suffix = item['group_caption']
+                label = prefix + (nicknames.get(group) or full_label) + suffix
+                item = item if label == item['label'] else {**item, 'label': label}
+            items.append(item)
+        if any(old is not new for old, new in zip(self.viewer.items, items)):
+            self.viewer.set_items(items)
 
     @busy('Loading sample-group settings…')
     def _load_overrides(self, _=None):
@@ -2943,6 +2960,7 @@ class TensileWorkbench:
 
     def _current_signature(self):
         graph = deepcopy(self._current())
+        graph['definition'].pop('nickname_overrides', None)
         for key in VIEW_ONLY_SETTINGS:
             graph['settings'].pop(key, None)
         return json.dumps([graph, self.session.fit_signature(), self.store.data.get('specimen_exclusions', {}),
@@ -3332,8 +3350,10 @@ class TensileWorkbench:
                         chart_state['property_chart_name'] = chart['name']
                     if group is not None:
                         chart_state = {**chart_state, 'groups': [group]}
-                        label += ' · ' + (nicknames.get(group) or
-                                          self.session.engine.get_display_name(group, definition.get('name_overrides', {})))
+                        prefix = label + ' · '
+                        full_label = self.session.engine.get_display_name(group, definition.get('name_overrides', {}))
+                        group_label = nicknames.get(group) or full_label
+                        label = prefix + group_label
                         chart_key += '_' + hashlib.sha256(group.encode()).hexdigest()[:12]
                     subtitle = 'individual specimens' if individual_chart else ("with individuals" if individuals else "without individuals")
                     item = {"key": family + chart_key + ("_with" if individuals else "_without"), "label": label + " · " + subtitle}
@@ -3346,6 +3366,8 @@ class TensileWorkbench:
                     item['gallery'] = location
                     if group is not None:
                         item['group_color'] = colors.get(group)
+                        item['group_caption'] = (group, full_label, prefix,
+                                                 item['label'][len(prefix) + len(group_label):])
                     if self.viewer.is_folded(location):
                         items.append({**item, 'pending': True})
                         deferred += 1
