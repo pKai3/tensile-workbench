@@ -16,5 +16,10 @@
 - The failure-elongation source is labelled **Calculated (selected fracture
   endpoint)**, since it need not be the last row of the CSV.
 
+- **Exclusion impact** compares before/after means, sample standard deviations
+  and specimen counts by group, with a chart of the percentage changes.
+- Excel filenames now include the export date, time and short run ID.
+  Results and curves from the same run use the same ID.
+
 Use **Check for updates → Install update and restart** in the desktop app.
 Saved analyses, specimen overrides, data and output folders are preserved.
