@@ -153,6 +153,9 @@ class UtsProcessingControlsTests(unittest.TestCase):
             saved = deepcopy(app.store.data)
             self.assertIsNone(view.uts_preprocessing.selected_index)
             self.assertEqual(view.uts_preprocessing.get_title(0), 'Preprocessing settings')
+            toolbar_index = next(i for i, row in enumerate(view.ui.children)
+                                 if view.uts_extent in getattr(row, 'children', ()))
+            self.assertLess(view.ui.children.index(view.uts_preprocessing), toolbar_index)
             self.assertFalse(view.uts_engineering.value)
             view.uts_extent.value = 'full'
             full = view.entries[0]['figure']

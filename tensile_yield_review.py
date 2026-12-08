@@ -13,7 +13,7 @@ from tensile_inspector import (ENGINEERING_STRESS_COLOR, FIT_REVIEW_COLORS, INST
                                layer_swatch, uts_inspection_figure, instron_uts_summary)
 from tensile_properties import DEFAULT_FIT_FRACTIONS, specimen_calculation, specimen_uts
 from tensile_settings import UTS_DEFAULTS, uts_processing
-from tensile_selection import DATA_MODES, specimen_id
+from tensile_selection import DATA_MODES, property_allowed, specimen_id
 from tensile_plot_theme import apply_plot_theme
 
 
@@ -56,6 +56,22 @@ def yield_fit_figure(record, calculation, *, crop_range=None, reviewed=False):
                          xaxis_title={'text': 'Engineering strain (%)', 'standoff': 8},
                          yaxis_title={'text': 'Stress (MPa)', 'standoff': 6})
     return figure
+
+
+def fit_review_exclusion_label(row, *, uts):
+    """Distinguish a full exclusion from a property or shape restriction."""
+    mode = row.get('mode', 'all' if row['included'] else 'exclude')
+    if row.get('withheld'):
+        return 'Withheld · duplicate', 'Duplicate review · results withheld'
+    if not row['included'] or mode == 'exclude':
+        return 'Excluded', DATA_MODES['exclude']
+    if not property_allowed(mode, 'uts' if uts else 'ys', calculated=True):
+        return ('Calc UTS excluded' if uts else 'YS excluded'), DATA_MODES[mode]
+    if mode == 'exclude_shape':
+        return 'Shape excluded', DATA_MODES[mode] + ' · eligible properties retained'
+    if mode != 'all':
+        return 'Partial data', DATA_MODES[mode]
+    return '', ''
 
 
 class GroupYieldReview:
@@ -138,8 +154,9 @@ class GroupYieldReview:
         self.legend = w.HTML(self._legend_markup(legend))
         self.ui = w.VBox([
             control_row(w, [self.group, self.show_excluded, review_help]),
-            self.group_badge, *view_controls, control_row(w, chart_toolbar), *extent_controls,
-            *([self.uts_preprocessing] if self.uts else []), self.legend, self.status, self.plot,
+            self.group_badge, *([self.uts_preprocessing] if self.uts else []),
+            *view_controls, control_row(w, chart_toolbar), *extent_controls,
+            self.legend, self.status, self.plot,
         ], layout=w.Layout(width='100%', min_width='0', grid_gap='5px'))
         self.group.observe(self._changed, names='value')
         self.show_excluded.observe(self._changed, names='value')
@@ -555,12 +572,15 @@ class GroupYieldReview:
         import plotly.graph_objects as go
         from tensile_plotly import width_probe
         for row in rows:
-            mode = row.get('mode', 'all' if row['included'] else 'exclude')
             info = '<b>' + escape(row['sample']) + '</b>'
-            if mode != 'all':
-                info += '<br><span style="color:var(--tw-muted,#64748b)">' + escape(DATA_MODES[mode]) + '</span>'
-            if row.get('withheld'):
-                info += '<br><span style="color:var(--tw-warning-text,#a65b00)">Duplicate review · results withheld</span>'
+            label, explanation = fit_review_exclusion_label(row, uts=self.uts)
+            if label:
+                reason = row.get('reason')
+                title = explanation + (f' · {reason}' if isinstance(reason, str) and reason.strip() else '')
+                info += (' <span style="display:inline-block;white-space:nowrap;margin-left:4px;'
+                         'padding:0 6px;border-radius:9px;font-size:.85em;font-weight:600;'
+                         'background:var(--tw-warning-bg,#fff4dc);color:var(--tw-warning-text,#944900)"'
+                         ' title="' + escape(title, quote=True) + '">' + escape(label) + '</span>')
             content = []
             if row['id'] in by_id:
                 _, record, calculation, ranges = by_id[row['id']]

@@ -15,7 +15,7 @@ from test_specimen_inspector import bilinear_record
 from tensile_inspector import inspection_figure
 from tensile_properties import specimen_calculation
 from tensile_workbench import TensileWorkbench
-from tensile_yield_review import FIT_LAYERS, GroupYieldReview, yield_fit_figure
+from tensile_yield_review import FIT_LAYERS, GroupYieldReview, fit_review_exclusion_label, yield_fit_figure
 
 
 class YieldFigureTests(unittest.TestCase):
@@ -85,6 +85,22 @@ class YieldFigureTests(unittest.TestCase):
 
 
 class YieldReviewTests(unittest.TestCase):
+    def test_fit_badges_distinguish_partial_and_property_exclusions(self):
+        cases = {
+            ('exclude', False, False): ('Excluded', 'Excluded'),
+            ('all', False, True): ('Withheld · duplicate', 'Withheld · duplicate'),
+            ('exclude_shape', True, False): ('Shape excluded', 'Shape excluded'),
+            ('after_uts', True, False): ('Partial data', 'Partial data'),
+            ('after_yield', True, False): ('Partial data', 'Calc UTS excluded'),
+            ('no_strain', True, False): ('YS excluded', 'Calc UTS excluded'),
+            ('all', True, False): ('', ''),
+        }
+        for (mode, included, withheld), expected in cases.items():
+            row = dict(mode=mode, included=included, withheld=withheld)
+            with self.subTest(mode=mode, included=included, withheld=withheld):
+                self.assertEqual(tuple(fit_review_exclusion_label(row, uts=uts)[0]
+                                       for uts in (False, True)), expected)
+
     def test_lazy_natural_order_exclusions_axes_and_disposal(self):
         records, rows = [], []
         for index in (10, 2, 1):
@@ -105,6 +121,8 @@ class YieldReviewTests(unittest.TestCase):
         self.assertEqual(loader.call_count, 1)
         self.assertEqual([e['id'] for e in review.entries], ['Group/coupon_1.csv', 'Group/coupon_2.csv', 'Group/coupon_10.csv'])
         self.assertIn('Exclude specimen entirely', review.grid.children[1].children[0].value)
+        self.assertIn('>Excluded</span>', review.grid.children[1].children[0].value)
+        self.assertNotIn('>Excluded</span>', review.grid.children[0].children[0].value)
         self.assertTrue(all(e['calculation']['fit_fractions'] == (.15, .4) for e in review.entries))
         charts = [e['figure'] for e in review.entries]
         self.assertEqual(charts[0].layout.yaxis.range, charts[1].layout.yaxis.range)
