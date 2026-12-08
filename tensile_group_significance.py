@@ -122,15 +122,29 @@ def compare_groups(details, property_name, source, group_order=()):
     return results
 
 
+def _p_scientific(value):
+    if value is None:
+        return '—'
+    mantissa, exponent = f'{value:.1e}'.split('e')
+    power = str(int(exponent)).translate(str.maketrans('-0123456789', '⁻⁰¹²³⁴⁵⁶⁷⁸⁹'))
+    return f'{mantissa} × 10{power}'
+
+
 def _p_text(value):
     if value is None:
         return '—'
-    if value == 0:
-        return '&lt;1e−300'
-    return f'<span title="{value:.15g}">{value:.4g}</span>'
+    title = f'{value:.15g}' if value else 'Underflow: below floating-point precision'
+    return f'<span title="{title}">{_p_scientific(value)}</span>'
 
 
 DEFAULT_ALPHA = .05
+DEFAULT_CELL_CAP = 72
+
+
+def _matrix_wrap(cap):
+    return min(12, max(3, (cap - 12) // 8))
+
+
 RESULTS = {
     'significant': ('Significant', '#08735b'),
     'not-significant': ('Not significant', '#64748b'),
@@ -167,19 +181,20 @@ def _confidence_half_width(comparison, alpha=DEFAULT_ALPHA):
     return width if math.isfinite(width) else None
 
 
-def significance_figure(comparisons, kind, alpha, unit, group_label, group_colors=None):
+def significance_figure(comparisons, kind, alpha, unit, group_label, group_colors=None, *, cell_cap=DEFAULT_CELL_CAP):
     import plotly.graph_objects as go
 
     from matplotlib.colors import to_hex
 
     def axis_label(group, *, multiline=False):
         name = group_label(group)
-        label = ('<br>'.join(escape(line) for line in wrap(name, width=20))
+        label = ('<br>'.join(escape(line) for line in wrap(name, width=_matrix_wrap(cell_cap)))
                  if multiline else escape(name))
         color = (group_colors or {}).get(group)
         return f'<span style="color:{to_hex(color)}">■</span> {label}' if color else label
 
     fig = go.Figure()
+    margin = {'l': 18, 'r': 16, 't': 18, 'b': 38}
     if kind == 'difference':
         # Calculate each interval only for its own comparison and never
         # reinterpret the CI as Holm significance.
@@ -193,19 +208,21 @@ def significance_figure(comparisons, kind, alpha, unit, group_label, group_color
             subset = [(r, ci) for r, ci in estimates if significance_status(r, alpha) == state]
             if not subset:
                 continue
-            label, color = RESULTS[state]
+            label, _ = RESULTS[state]
+            color, outline = ('#14a66e', '#056146') if state == 'significant' else ('#9ba7b5', '#536075')
             fig.add_scatter(x=[r.difference for r, _ in subset], y=[positions[r.group_a, r.group_b] for r, _ in subset],
-                            error_x={'type': 'data', 'array': [ci for _, ci in subset], 'visible': True},
-                            customdata=[[r.n_a, r.n_b, r.p_adjusted, pair(r)] for r, _ in subset],
-                            name=label, mode='markers', marker={'size': 9, 'color': color},
+                            error_x={'type': 'data', 'array': [ci for _, ci in subset], 'visible': True, 'color': color},
+                            customdata=[[r.n_a, r.n_b, r.p_adjusted, pair(r), _p_scientific(r.p_adjusted)] for r, _ in subset],
+                            name=label, mode='markers', marker={'size': 12, 'color': color,
+                                                              'line': {'width': 1.2, 'color': outline}},
                             hovertemplate='%{customdata[3]}<br>Mean difference (A − B): %{x:+.4g}'
                                           '<br>n: %{customdata[0]} / %{customdata[1]}'
-                                          '<br>Holm p: %{customdata[2]:.5g}<extra></extra>')
+                                          '<br>Holm p: %{customdata[4]}<extra></extra>')
         fig.add_vline(x=0, line={'dash': 'dot', 'color': '#64748b'})
         fig.update_xaxes(title=f'Mean difference, A − B ({unit})', automargin=True)
         fig.update_yaxes(tickmode='array', tickvals=list(range(len(pair_order))), ticktext=pair_order,
                          autorange='reversed', automargin=True)
-        height = min(860, max(300, 120 + len(pair_order) * 26))
+        height = min(780, max(225, 88 + len(pair_order) * 23))
     else:
         groups = list(dict.fromkeys(g for r in comparisons for g in (r.group_a, r.group_b)))
         indexes = {g: i for i, g in enumerate(groups)}
@@ -219,23 +236,30 @@ def significance_figure(comparisons, kind, alpha, unit, group_label, group_color
             i, j = indexes[r.group_a], indexes[r.group_b]
             state = significance_status(r, alpha)
             z[i][j] = z[j][i] = codes[state]
-            values[i][j] = values[j][i] = f'{r.p_adjusted:.3g}' if r.p_adjusted is not None else '—'
-            result = (f'Holm p: {r.p_adjusted:.6g}<br>{RESULTS[state][0]}'
+            values[i][j] = values[j][i] = _p_scientific(r.p_adjusted)
+            result = (f'Holm p: {_p_scientific(r.p_adjusted)}<br>{RESULTS[state][0]}'
                       if r.p_adjusted is not None else 'Not tested: ' + escape(r.unavailable))
             hover[i][j] = hover[j][i] = f'{labels[i]} vs {labels[j]}<br>{result}'
+        names = [group_label(g) for g in groups]
+        cell_size = cell_cap
         fig.add_heatmap(x=list(range(len(groups))), y=list(range(len(groups))), z=z,
                         text=values, customdata=hover, texttemplate='%{text}',
-                        textfont={'color': '#ffffff'}, zmin=-.5, zmax=2.5,
+                        textfont={'color': '#ffffff', 'size': .75 * min(13, max(8, cell_size // 5))}, zmin=-.5, zmax=2.5,
                         colorscale=[[edge / 3, c] for i, c in enumerate(colors) for edge in (i, i+1)],
                         showscale=False, hoverongaps=False, xgap=2, ygap=2,
                         hovertemplate='%{customdata}<extra></extra>')
         for update in (fig.update_xaxes, fig.update_yaxes):
             update(tickmode='array', tickvals=list(range(len(groups))), ticktext=[axis_label(g, multiline=True) for g in groups],
-                   tickangle=0, ticklabeloverflow='allow', automargin=True)
-        fig.update_yaxes(autorange='reversed')
-        height = min(880, max(330, 110 + len(groups) * 56
-                                 + 16 * max((len(wrap(group_label(g), 20)) for g in groups), default=1)))
-    fig.update_layout(height=height, margin={'l': 45, 'r': 24, 't': 25, 'b': 45},
+                   tickangle=0, ticklabeloverflow='allow', automargin=True, showgrid=False, zeroline=False)
+        # Fix pixels per group equally on both axes; shrink the plotting
+        # domain, not the displayed data range, to absorb extra width.
+        fig.update_xaxes(constrain='domain', constraintoward='left', range=[-.5, len(groups) - .5])
+        fig.update_yaxes(constrain='domain', scaleanchor='x', scaleratio=1,
+                         range=[len(groups) - .5, -.5])
+        longest = max((len(wrap(name, _matrix_wrap(cell_cap))) for name in names), default=1)
+        margin['b'] = max(38, 12 + 15 * longest)
+        height = margin['t'] + margin['b'] + len(groups) * cell_size
+    fig.update_layout(height=height, margin=margin,
                       legend={'orientation': 'h', 'y': 1.07}, template='plotly_white')
     return fig
 
@@ -257,7 +281,7 @@ class GroupSignificanceView:
         self.labels, self.colors = {}, {}
         self.syncing = False
         self.alpha = DEFAULT_ALPHA
-        self.figure = self.probe = self.plot_note = None
+        self.figures, self.plot_notes, self._chart_widgets = {}, {}, []
         layout = w.Layout(width='auto', max_width='100%')
         style = {'description_width': 'initial'}
         self.property = w.Dropdown(description='Property:', options=list(metrics), layout=layout, style=style)
@@ -268,25 +292,28 @@ class GroupSignificanceView:
         self.confidence = w.HTML(layout=w.Layout(width='auto'))
         self._update_confidence()
         self.alpha_error = w.HTML()
-        self.plot_choice = w.Dropdown(description='Plot:', options=[('Table only', 'none'),
-                                     ('Mean differences', 'difference'), ('Holm p-value matrix', 'matrix')],
-                                     value='matrix', layout=layout, style=style)
-        self.chart = w.VBox(layout=w.Layout(width='100%', min_width='0', overflow='auto'))
-        self.chart.add_class('tw-plot-theme-host')
+        self.plot_choice = w.Dropdown(description='Plots:', options=[('Both plots', 'both'),
+                                     ('Holm p-value matrix', 'matrix'), ('Mean differences', 'difference'),
+                                     ('Table only', 'none')], value='both', layout=layout, style=style)
+        self.max_cell_size = w.IntSlider(value=DEFAULT_CELL_CAP, min=40, max=144, step=4,
+            description='Max cell size (px):', continuous_update=False, style=style,
+            layout=w.Layout(width='230px'), readout=True)
+        self.chart = w.VBox(layout=w.Layout(width='100%', min_width='0', grid_gap='8px'))
         self.panel = w.HTML(layout=w.Layout(width='100%', min_width='0', max_width='100%'))
         self.panel.add_class('tw18-table-panel')
         self.ui = w.VBox([
-            control_row(w, [self.property, self.source, self.alpha_input, self.confidence, self.plot_choice,
+            control_row(w, [self.property, self.source, self.alpha_input, self.confidence, self.plot_choice, self.max_cell_size,
                             help_widget(w, 'Interpreting significance',
                 'Two-sided Welch tests compare specimen means without assuming equal group variances. '
                 'They assume independent specimens and are sensitive to non-normal data and outliers, '
                 'particularly at small n. P-values do not establish a meaningful effect or prove equivalence. '
                 'Holm correction is applied separately to the testable pairs for each property and source, '
                 'not across different properties or sources. Specimen search and review filters do not affect these tests.')]),
-            self.alpha_error, self.chart, self.panel], layout=w.Layout(width='100%', min_width='0', grid_gap='6px'))
+            self.alpha_error, self.panel, self.chart], layout=w.Layout(width='100%', min_width='0', grid_gap='4px'))
         self.property.observe(self._property_changed, names='value')
         self.source.observe(lambda _: self.render(), names='value')
         self.plot_choice.observe(lambda _: self.render(), names='value')
+        self.max_cell_size.observe(lambda _: self.render(), names='value')
         self.alpha_input.observe(self._alpha_changed, names='value')
         self._property_changed()
 
@@ -340,48 +367,71 @@ class GroupSignificanceView:
 
     def _clear_chart(self):
         self.chart.children = ()
-        for widget in (self.probe, self.figure, self.plot_note):
-            if widget is not None:
-                widget.close()
-        self.figure = self.probe = self.plot_note = None
+        for widget in reversed(self._chart_widgets):
+            widget.close()
+        self._chart_widgets.clear()
+        self.figures.clear()
+        self.plot_notes.clear()
 
     def _render_chart(self, comparisons, unit):
         self._clear_chart()
         if not comparisons or self.plot_choice.value == 'none':
             return
-        import plotly.graph_objects as go
-        from tensile_plot_theme import apply_plot_theme
-        from tensile_plotly import width_probe
-
         groups = tuple(dict.fromkeys(g for r in comparisons for g in (r.group_a, r.group_b)))
         candidates = {g: self.labels.get(g) or g.rsplit('/', 1)[-1] for g in groups}
         count = {label: tuple(candidates.values()).count(label) for label in candidates.values()}
         group_label = lambda g: candidates[g] if count[candidates[g]] == 1 else g
-        kind = self.plot_choice.value
-        source = significance_figure(comparisons, kind, self.alpha, unit, group_label, self.colors)
+        kinds = ('matrix', 'difference') if self.plot_choice.value == 'both' else (self.plot_choice.value,)
+        self.chart.children = tuple(self._build_chart(kind, comparisons, unit, groups, group_label)
+                                    for kind in kinds)
+
+    def _build_chart(self, kind, comparisons, unit, groups, group_label):
+        import plotly.graph_objects as go
+        from tensile_plot_theme import apply_plot_theme
+        from tensile_plotly import width_probe
+
+        w = self.w
+        title = 'Holm p-value matrix' if kind == 'matrix' else 'Mean differences'
+        heading = w.HTML(f'<h4 style="margin:4px 0 0">{title}</h4>')
+        host = w.VBox([heading], layout=w.Layout(width='100%', min_width='0', overflow='auto'))
+        host.add_class('tw-plot-theme-host')
+        self._chart_widgets.extend((heading, host))
+        cap = self.max_cell_size.value
+        source = significance_figure(comparisons, kind, self.alpha, unit, group_label, self.colors,
+                                     cell_cap=cap)
         if source is None:
-            self.plot_note = self.w.HTML('<p>No testable comparisons for this plot.</p>')
-            self.chart.children = (self.plot_note,)
-            return
-        self.figure = figure = go.FigureWidget(source)
+            note = w.HTML('<div class="tw-settings-hint">No testable comparisons.</div>')
+            self.plot_notes[kind] = note
+            self._chart_widgets.append(note)
+            host.children = (heading, note)
+            return host
+        self.figures[kind] = figure = go.FigureWidget(source)
         # Give each matrix column room for its wrapped label. On narrow pages
         # scroll the matrix rather than dropping the last x-axis label.
-        widest = max((len(line) for g in groups for line in wrap(group_label(g), 20)), default=1)
-        min_width = 65 + (len(groups) + 1) * max(54, widest * 8 + 20) if kind == 'matrix' else 0
-        if min_width:
-            figure.update_layout(width=min_width)
-        self.probe = width_probe(lambda width: figure.update_layout(width=max(width, min_width))
-                                 if width > 100 else None,
+        matrix_width = 65 + (len(groups) + 1) * cap
+        difference_width = min(850, max(650, round(figure.layout.height * 2.2)))
+        chart_width = matrix_width if kind == 'matrix' else difference_width
+        host.layout.max_width = f'{chart_width}px'
+        figure.update_layout(width=chart_width)
+
+        def resize(width):
+            if width > 100 and kind == 'difference':
+                figure.update_layout(width=min(width, difference_width))
+
+        probe = width_probe(resize,
                                  on_theme=lambda theme: apply_plot_theme(figure, theme), charts=(figure,))
         if kind == 'difference':
             text = (f'Whiskers show pointwise {_confidence_level(self.alpha)} Welch confidence intervals, without multiplicity correction. '
                     'The marker color follows the Holm-adjusted p-value.')
         else:
             text = ' '.join(f'{_result_badge(state)}' for state in RESULTS)
-        self.plot_note = self.w.HTML('<div class="tw-settings-hint">' + text + '</div>')
-        self.chart.children = (self.probe, self.figure, self.plot_note)
+        self.plot_notes[kind] = note = w.HTML('<div class="tw-settings-hint">' + text + '</div>')
+        self._chart_widgets.extend((probe, figure, note))
+        host.children = (heading, probe, figure, note)
+        return host
 
     def render(self):
+        self.max_cell_size.layout.display = '' if self.plot_choice.value in ('both', 'matrix') else 'none'
         if not self.active or self.syncing:
             return
         comparisons = ([] if self.details is None else
@@ -392,7 +442,6 @@ class GroupSignificanceView:
             return
         unit = self.metrics[self.property.value][0]
         delta_unit = 'pp' if unit == '%' else escape(unit)
-        self._render_chart(comparisons, delta_unit)
 
         def badge(group):
             return group_badge(group, self.colors.get(group), self.labels.get(group))
@@ -412,11 +461,11 @@ class GroupSignificanceView:
         headers = ['Group A', 'Group B', 'n A', 'n B', f'Mean A ({escape(unit)})',
                    f'Mean B ({escape(unit)})', f'Δ A − B ({delta_unit})', 'Raw p', 'Holm p', 'Result']
         self.panel.value = (
-            f'<p class="tw-settings-hint">Welch t-tests · Holm-adjusted p &lt; {self.alpha:.8g} · '
+            f'<p class="tw-settings-hint" style="margin:2px 0 5px">Welch t-tests · Holm-adjusted p &lt; {self.alpha:.8g} · '
             'Only eligible specimen values from the selected source.</p>'
-            '<style>.tw-significance{overflow:auto;max-height:510px;width:100%;box-sizing:border-box;'
+            '<style>.tw-significance{overflow:auto;max-height:370px;width:100%;box-sizing:border-box;'
             'border:1px solid var(--tw-border,#cbd5e1)}.tw-significance table{border-collapse:collapse;'
-            'width:100%;font-size:12px}.tw-significance th,.tw-significance td{padding:6px 9px;'
+            'width:100%;font-size:12px}.tw-significance th,.tw-significance td{padding:4px 7px;'
             'border-bottom:1px solid var(--tw-border,#cbd5e1);text-align:right;white-space:nowrap}'
             '.tw-significance th{position:sticky;top:0;z-index:1;background:var(--tw-table-head-bg,#e8eef4);'
             'color:var(--tw-table-head-text,#152c3f)}.tw-significance th:nth-child(-n+2),'
@@ -431,3 +480,4 @@ class GroupSignificanceView:
             '<div class="tw-significance"><table aria-label="Pairwise group significance"><thead><tr>'
             + ''.join(f'<th scope="col">{h}</th>' for h in headers)
             + '</tr></thead><tbody>' + ''.join(rows) + '</tbody></table></div>')
+        self._render_chart(comparisons, delta_unit)

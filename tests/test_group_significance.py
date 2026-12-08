@@ -12,7 +12,7 @@ import ipywidgets as w
 import pandas as pd
 
 from selection_fixture import make_fixture
-from tensile_group_significance import (GroupSignificanceView, _confidence_half_width,
+from tensile_group_significance import (GroupSignificanceView, _confidence_half_width, _p_scientific,
                                         _student_t_two_sided, compare_groups,
                                         significance_figure, significance_status)
 from tensile_tables import PropertyTablesView, _stats
@@ -84,8 +84,22 @@ class GroupSignificanceTests(unittest.TestCase):
         view.set_summary(details)
         view.set_active(True)
         self.addCleanup(view._clear_chart)
-        self.assertEqual(view.plot_choice.value, 'matrix')
-        self.assertEqual(view.figure.data[0].type, 'heatmap')
+        self.assertEqual(view.plot_choice.value, 'both')
+        self.assertLess(view.ui.children.index(view.panel), view.ui.children.index(view.chart))
+        self.assertEqual(list(view.figures), ['matrix', 'difference'])
+        self.assertEqual(view.figures['matrix'].data[0].type, 'heatmap')
+        self.assertEqual(view.figures['matrix'].data[0].textfont.size, 9.75)
+        self.assertEqual(view.figures['difference'].data[0].type, 'scatter')
+        self.assertEqual(view.max_cell_size.value, 72)
+        self.assertLessEqual(view.figures['difference'].layout.width, 850)
+        view.max_cell_size.value = 40
+        compact = view.figures['matrix'].layout
+        self.assertLessEqual(compact.height - compact.margin.t - compact.margin.b, 3 * 40)
+        self.assertEqual(compact.yaxis.scaleratio, 1)
+        matrix_box, difference_box = view.chart.children
+        self.assertIn('Holm p-value matrix', matrix_box.children[0].value)
+        self.assertIn('Mean differences', difference_box.children[0].value)
+        self.assertEqual(difference_box.layout.max_width, f"{view.figures['difference'].layout.width}px")
         self.assertEqual(view.alpha, .05)
         self.assertIn('95% confidence level', view.confidence.value)
         self.assertIn('is-not-significant">Not significant', view.panel.value)
@@ -93,7 +107,7 @@ class GroupSignificanceTests(unittest.TestCase):
         view.alpha_input.value = '.5'
         self.assertIn('Holm-adjusted p &lt; 0.5', view.panel.value)
         self.assertIn('is-significant">Significant', view.panel.value)
-        self.assertIn(f'{first.p_adjusted:.4g}', view.panel.value)
+        self.assertIn(_p_scientific(first.p_adjusted), view.panel.value)
         view.alpha_input.value = 'nan'
         self.assertIn('Still using 0.5', view.alpha_error.value)
         self.assertEqual(view.alpha, .5)
@@ -101,29 +115,32 @@ class GroupSignificanceTests(unittest.TestCase):
         view.alpha_input.value = '.01'
         self.assertEqual(view.alpha_error.value, '')
         view.plot_choice.value = 'difference'
-        forest = view.figure
+        self.assertEqual(view.max_cell_size.layout.display, 'none')
+        forest = view.figures['difference']
         self.assertIsNotNone(forest)
         self.assertEqual(forest.data[0].name, 'Not significant')
+        self.assertEqual(forest.data[0].marker.size, 12)
+        self.assertEqual(forest.data[0].marker.color, '#9ba7b5')
         self.assertAlmostEqual(forest.data[0].error_x.array[0], 9.9248432009, places=8)
         self.assertIn('99% confidence level', view.confidence.value)
-        self.assertIn('99% Welch confidence intervals', view.plot_note.value)
+        self.assertIn('99% Welch confidence intervals', view.plot_notes['difference'].value)
         view.alpha_input.value = '.10'
         self.assertIn('90% confidence level', view.confidence.value)
-        self.assertIn('90% Welch confidence intervals', view.plot_note.value)
-        self.assertAlmostEqual(view.figure.data[0].error_x.array[0], 2.9199855804, places=8)
-        self.assertEqual(view.figure.data[0].customdata[0][2], first.p_adjusted)
-        self.assertIn('without multiplicity correction', view.plot_note.value)
+        self.assertIn('90% Welch confidence intervals', view.plot_notes['difference'].value)
+        self.assertAlmostEqual(view.figures['difference'].data[0].error_x.array[0], 2.9199855804, places=8)
+        self.assertEqual(view.figures['difference'].data[0].customdata[0][2], first.p_adjusted)
+        self.assertIn('without multiplicity correction', view.plot_notes['difference'].value)
         view.plot_choice.value = 'matrix'
-        self.assertIsNot(view.figure, forest)
-        matrix = view.figure.data[0]
+        self.assertNotIn('difference', view.figures)
+        matrix = view.figures['matrix'].data[0]
         self.assertIsNone(matrix.z[0][0])
         self.assertEqual(matrix.z[0][1], matrix.z[1][0])
         self.assertEqual(matrix.z[0][2], 0)
         view.alpha_input.value = '.5'
-        self.assertEqual(view.figure.data[0].z[0][1], 2)
-        self.assertEqual(view.figure.data[0].text[0][1], matrix.text[0][1])
+        self.assertEqual(view.figures['matrix'].data[0].z[0][1], 2)
+        self.assertEqual(view.figures['matrix'].data[0].text[0][1], matrix.text[0][1])
         view.set_active(False)
-        self.assertIsNone(view.figure)
+        self.assertFalse(view.figures)
         self.assertEqual(view.chart.children, ())
 
     def test_plot_axis_labels_use_group_colours_separately_from_significance(self):
@@ -153,7 +170,20 @@ class GroupSignificanceTests(unittest.TestCase):
             self.assertIn('<br>', axis.ticktext[-1])
             self.assertEqual(axis.tickangle, 0)
             self.assertEqual(axis.ticklabeloverflow, 'allow')
+            self.assertFalse(axis.showgrid)
+            self.assertFalse(axis.zeroline)
+        self.assertEqual(fig.layout.yaxis.scaleanchor, 'x')
+        self.assertEqual(fig.layout.yaxis.scaleratio, 1)
+        self.assertEqual(fig.layout.xaxis.constrain, 'domain')
+        self.assertEqual(fig.layout.xaxis.range, (-.5, 3.5))
+        self.assertEqual(fig.layout.yaxis.range, (3.5, -.5))
         self.assertIn(labels['STA'], fig.data[0].customdata[0][3])
+
+    def test_p_value_formatting_is_always_scientific(self):
+        self.assertEqual(_p_scientific(.00123), '1.2 × 10⁻³')
+        self.assertEqual(_p_scientific(.09999), '1.0 × 10⁻¹')
+        self.assertEqual(_p_scientific(1), '1.0 × 10⁰')
+        self.assertEqual(_p_scientific(None), '—')
 
     def test_difference_plot_with_no_testable_pairs_stays_blank(self):
         results = compare_groups(detail([('A', 1, 10, float('nan')),
