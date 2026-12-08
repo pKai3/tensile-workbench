@@ -1,5 +1,6 @@
 """Shared category/card folding and responsive packing for the plot results."""
 from collections import OrderedDict
+from html import escape
 
 
 class GalleryGroups:
@@ -89,3 +90,14 @@ class GalleryGroups:
         self.board.children = tuple(sections)
         self.board.layout.max_width = 'none'
         self.board.layout.grid_template_columns = 'minmax(0, 1fr)'
+
+
+def plot_entry_heading(item):
+    from matplotlib.colors import to_hex
+
+    color = item.get('group_color')
+    swatch = (f'<span aria-hidden="true" style="display:inline-block;width:.75em;height:.75em;'
+              f'border-radius:2px;background:{to_hex(color)};'
+              'border:1px solid var(--tw-control-border,#94a3b8);margin-right:.45em"></span>'
+              if color else '')
+    return '<b>' + swatch + escape(item['label']) + '</b>'

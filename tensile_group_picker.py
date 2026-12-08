@@ -68,7 +68,8 @@ class GroupCheckboxes:
     def __init__(self, widgets, selection, display_names=None):
         self.w, self.selection = widgets, selection
         self.display_names = display_names or {}
-        self.color_map, self.group_labels = {}, {}
+        self.color_map, self.group_labels, self.nicknames = {}, {}, {}
+        self._leaf_labels = {}
         self.boxes, self.folder_boxes, self.folder_members = {}, {}, {}
         self._owned, self._expanded = [], set()
         self._syncing = False
@@ -99,14 +100,15 @@ class GroupCheckboxes:
             widget.close()
         self._owned = []
         self.boxes, self.folder_boxes, self.folder_members = {}, {}, {}
+        self._leaf_labels.clear()
         options = [item for item in self.selection.options
                    if self.visible(item[1] if isinstance(item, (tuple, list)) else item)]
         children, _ = self._branch(group_tree(options), ())
         self.grid.children = tuple(children)
         self._value_changed()
 
-    def set_presentation(self, colors, labels):
-        self.color_map, self.group_labels = dict(colors), dict(labels)
+    def set_presentation(self, colors, labels, nicknames=None):
+        self.color_map, self.group_labels, self.nicknames = dict(colors), dict(labels), dict(nicknames or {})
         self._value_changed()
 
     def _branch(self, node, path):
@@ -118,6 +120,7 @@ class GroupCheckboxes:
                 tooltip=group + '\n' + self.display_names.get(group, label), layout=w.Layout(width='auto'))
             box.observe(self._checked, names='value')
             self.boxes[group] = box
+            self._leaf_labels[group] = label
             self._owned.append(box)
             leaves.append(box)
             members.append(group)
@@ -175,6 +178,7 @@ class GroupCheckboxes:
             selected = set(self.selection.value)
             for group, box in self.boxes.items():
                 box.value = group in selected
+                box.description = self.nicknames.get(group, self._leaf_labels[group])
                 box.layout.border_left = '3px solid ' + self.color_map.get(group, 'transparent')
                 box.layout.padding = '2px 0 2px 5px'
                 box.tooltip = group + '\n' + self.group_labels.get(group, self.display_names.get(group, group))

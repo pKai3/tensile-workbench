@@ -215,6 +215,28 @@ class PaletteWorkbenchTests(unittest.TestCase):
         self.assertEqual(app.workspace_popup.body.children, ())
         self.assertFalse((self.root / 'output').exists())
 
+    def test_short_names_are_local_to_workspace_and_can_be_cleared(self):
+        app = self.app
+        app.controls['groups'].value = ('Alloy A', 'Alloy Z')
+        row = app.labels_editor.rows['Alloy A']
+        row['label'].value = 'Annealed material'
+        row['nickname'].value = '  AB  '
+        app.labels_editor.apply.click()
+        spec = app._current()['definition']
+        self.assertEqual(spec['nickname_overrides'], {'Alloy A': 'AB'})
+        self.assertEqual(app.session.engine.get_display_name('Alloy A', spec['name_overrides']),
+                         'Annealed material')
+        self.assertIn('AB', app.group_picker.summary.value)
+        self.assertEqual(app.group_picker.boxes['Alloy A'].description, 'AB')
+        self.assertIn(('AB', 'Alloy A'), app.tables.uts_review.group.options)
+        app._apply_graph(app._current()['id'])
+        self.assertEqual(app.labels_editor.rows['Alloy A']['nickname'].value, 'AB')
+        app.labels_editor.rows['Alloy A']['nickname'].value = ''
+        app.labels_editor.apply.click()
+        self.assertEqual(app._current()['definition']['nickname_overrides'], {})
+        self.assertEqual(app.group_picker.boxes['Alloy A'].description, 'Alloy A')
+        self.assertIn('Annealed material', app.group_picker.summary.value)
+
     def test_appearance_drafts_follow_analysis_and_order_and_fail_atomically(self):
         app = self.app
         app.controls['groups'].value = ('Alloy A', 'Alloy Z')
@@ -223,7 +245,7 @@ class PaletteWorkbenchTests(unittest.TestCase):
         editor.rows['Alloy A']['color'].value = '#112233'
         app.display_order_select.value = 'Alloy Z'
         app.display_order_up.click()
-        self.assertEqual(editor.grid.children[3:6], editor.rows['Alloy Z']['cells'])
+        self.assertEqual(editor.grid.children[4:8], editor.rows['Alloy Z']['cells'])
         app._apply_graph('1')
         self.assertTrue(editor.apply.disabled)
         self.assertEqual(editor.rows['Alloy A']['color'].value, palette_colors('classic')[0])

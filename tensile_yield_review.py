@@ -419,7 +419,10 @@ class GroupYieldReview:
         try:
             previous = self.group.value
             groups = list(dict.fromkeys(row['group'] for row in self.rows))
-            self.group.options = groups
+            nicknames = {row['group']: row.get('group_nickname') for row in self.rows}
+            labels = [nicknames.get(group) or group for group in groups]
+            self.group.options = [(f'{label} · {group}' if labels.count(label) > 1 else label, group)
+                                  for label, group in zip(labels, groups)]
             self.group.value = previous if previous in groups else groups[0] if groups else None
         finally:
             self.syncing = False

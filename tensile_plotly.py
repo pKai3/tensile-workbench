@@ -10,7 +10,7 @@ from tensile_display import preview_indices
 from tensile_plot_theme import apply_plot_theme, dark_color, DARK_BACKGROUND
 from tensile_considere import DETAIL_INK, detail_bounds, inset_geometry
 from tensile_popup import SettingsPopup
-from tensile_plot_gallery import GalleryGroups
+from tensile_plot_gallery import GalleryGroups, plot_entry_heading
 
 
 def limit_zoom(figure, ranges=None):
@@ -763,7 +763,7 @@ class PlotlyView:
         self._items = list(items)
         cards = []
         for item in items:
-            heading = self.w.HTML('<b>' + escape(item['label']) + '</b>')
+            heading = self.w.HTML(plot_entry_heading(item))
             self._owned.append(heading)
             if item.get('result') is not None:
                 frame = self.w.VBox(layout=self.w.Layout(width='100%', min_width='0'))

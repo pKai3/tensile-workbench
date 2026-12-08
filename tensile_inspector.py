@@ -1147,7 +1147,7 @@ class SpecimenInspector:
         self._presentation_rows = {row['id']: row for row in rows}
         selected = self.choice.value
         options = [('Choose a specimen…', '')]
-        names = [row['group'] + ' · ' + row['sample'] for row in rows]
+        names = [(row.get('group_nickname') or row['group']) + ' · ' + row['sample'] for row in rows]
         for row, name in zip(rows, names):
             # Match the specimen table, not the export-row filename. Keep the
             # stable relative ID as the value and only show it for duplicate names.

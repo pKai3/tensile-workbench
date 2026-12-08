@@ -3,6 +3,7 @@ from dataclasses import dataclass, replace
 from html import escape
 from itertools import combinations
 import math
+from textwrap import wrap
 
 from tensile_colors import group_badge
 from tensile_help import control_row, help_widget
@@ -159,8 +160,17 @@ def _confidence_half_width(comparison):
     return right * comparison.se
 
 
-def significance_figure(comparisons, kind, alpha, unit, group_label):
+def significance_figure(comparisons, kind, alpha, unit, group_label, group_colors=None):
     import plotly.graph_objects as go
+
+    from matplotlib.colors import to_hex
+
+    def axis_label(group, *, multiline=False):
+        name = group_label(group)
+        label = ('<br>'.join(escape(line) for line in wrap(name, width=20))
+                 if multiline else escape(name))
+        color = (group_colors or {}).get(group)
+        return f'<span style="color:{to_hex(color)}">■</span> {label}' if color else label
 
     fig = go.Figure()
     if kind == 'difference':
@@ -170,22 +180,23 @@ def significance_figure(comparisons, kind, alpha, unit, group_label):
         if not estimates:
             return None
         pair = lambda r: f'{escape(group_label(r.group_a))} vs {escape(group_label(r.group_b))}'
-        pair_order = [pair(r) for r, _ in estimates]
+        pair_order = [f'{axis_label(r.group_a)} vs {axis_label(r.group_b)}' for r, _ in estimates]
+        positions = {(r.group_a, r.group_b): i for i, (r, _) in enumerate(estimates)}
         for state in ('significant', 'not-significant'):
             subset = [(r, ci) for r, ci in estimates if significance_status(r, alpha) == state]
             if not subset:
                 continue
             label, color = RESULTS[state]
-            fig.add_scatter(x=[r.difference for r, _ in subset], y=[pair(r) for r, _ in subset],
+            fig.add_scatter(x=[r.difference for r, _ in subset], y=[positions[r.group_a, r.group_b] for r, _ in subset],
                             error_x={'type': 'data', 'array': [ci for _, ci in subset], 'visible': True},
-                            customdata=[[r.n_a, r.n_b, r.p_adjusted] for r, _ in subset],
+                            customdata=[[r.n_a, r.n_b, r.p_adjusted, pair(r)] for r, _ in subset],
                             name=label, mode='markers', marker={'size': 9, 'color': color},
-                            hovertemplate='%{y}<br>Mean difference (A − B): %{x:+.4g}'
+                            hovertemplate='%{customdata[3]}<br>Mean difference (A − B): %{x:+.4g}'
                                           '<br>n: %{customdata[0]} / %{customdata[1]}'
                                           '<br>Holm p: %{customdata[2]:.5g}<extra></extra>')
         fig.add_vline(x=0, line={'dash': 'dot', 'color': '#64748b'})
         fig.update_xaxes(title=f'Mean difference, A − B ({unit})', automargin=True)
-        fig.update_yaxes(categoryorder='array', categoryarray=pair_order,
+        fig.update_yaxes(tickmode='array', tickvals=list(range(len(pair_order))), ticktext=pair_order,
                          autorange='reversed', automargin=True)
         height = min(860, max(300, 120 + len(pair_order) * 26))
     else:
@@ -212,9 +223,11 @@ def significance_figure(comparisons, kind, alpha, unit, group_label):
                         showscale=False, hoverongaps=False, xgap=2, ygap=2,
                         hovertemplate='%{customdata}<extra></extra>')
         for update in (fig.update_xaxes, fig.update_yaxes):
-            update(tickmode='array', tickvals=list(range(len(groups))), ticktext=labels, automargin=True)
+            update(tickmode='array', tickvals=list(range(len(groups))), ticktext=[axis_label(g, multiline=True) for g in groups],
+                   tickangle=0, ticklabeloverflow='allow', automargin=True)
         fig.update_yaxes(autorange='reversed')
-        height = min(760, max(300, 125 + len(groups) * 48))
+        height = min(880, max(330, 110 + len(groups) * 56
+                                 + 16 * max((len(wrap(group_label(g), 20)) for g in groups), default=1)))
     fig.update_layout(height=height, margin={'l': 45, 'r': 24, 't': 25, 'b': 45},
                       legend={'orientation': 'h', 'y': 1.07}, template='plotly_white')
     return fig
@@ -249,7 +262,7 @@ class GroupSignificanceView:
         self.plot_choice = w.Dropdown(description='Plot:', options=[('Table only', 'none'),
                                      ('Mean differences', 'difference'), ('Holm p-value matrix', 'matrix')],
                                      value='none', layout=layout, style=style)
-        self.chart = w.VBox(layout=w.Layout(width='100%', min_width='0'))
+        self.chart = w.VBox(layout=w.Layout(width='100%', min_width='0', overflow='auto'))
         self.chart.add_class('tw-plot-theme-host')
         self.panel = w.HTML(layout=w.Layout(width='100%', min_width='0', max_width='100%'))
         self.panel.add_class('tw18-table-panel')
@@ -330,13 +343,20 @@ class GroupSignificanceView:
         count = {label: tuple(candidates.values()).count(label) for label in candidates.values()}
         group_label = lambda g: candidates[g] if count[candidates[g]] == 1 else g
         kind = self.plot_choice.value
-        source = significance_figure(comparisons, kind, self.alpha, unit, group_label)
+        source = significance_figure(comparisons, kind, self.alpha, unit, group_label, self.colors)
         if source is None:
             self.plot_note = self.w.HTML('<p>No testable comparisons for this plot.</p>')
             self.chart.children = (self.plot_note,)
             return
         self.figure = figure = go.FigureWidget(source)
-        self.probe = width_probe(lambda width: figure.update_layout(width=width) if width > 100 else None,
+        # Give each matrix column room for its wrapped label. On narrow pages
+        # scroll the matrix rather than dropping the last x-axis label.
+        widest = max((len(line) for g in groups for line in wrap(group_label(g), 20)), default=1)
+        min_width = 65 + (len(groups) + 1) * max(54, widest * 8 + 20) if kind == 'matrix' else 0
+        if min_width:
+            figure.update_layout(width=min_width)
+        self.probe = width_probe(lambda width: figure.update_layout(width=max(width, min_width))
+                                 if width > 100 else None,
                                  on_theme=lambda theme: apply_plot_theme(figure, theme), charts=(figure,))
         if kind == 'difference':
             text = ('Whiskers show pointwise 95% Welch confidence intervals, without multiplicity correction. '

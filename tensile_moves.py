@@ -15,7 +15,7 @@ from tensile_overrides import DISABLED
 from tensile_locations import SPECIMEN_COUNT
 from tensile_colors import COLOR_SLOTS
 
-GROUP_MAPS = ('name_overrides', 'color_overrides', 'youngs_modulus_overrides',
+GROUP_MAPS = ('name_overrides', 'nickname_overrides', 'color_overrides', 'youngs_modulus_overrides',
               'representative_overrides', 'gauge_reconstruction')
 SPECIMEN_MAPS = ('specimen_exclusions', 'specimen_data_modes',
                  'specimen_review_acknowledgements',

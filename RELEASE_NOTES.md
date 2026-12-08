@@ -13,5 +13,9 @@
   same eligible specimens as Summary and shows counts and signed differences
   alongside the results.
 
+- **Labels and colours** adds optional, per-analysis short group names for the
+  workspace without changing publication labels. Statistics charts show group
+  swatches, and p-value matrix labels wrap rather than clipping long names.
+
 Use **Check for updates → Install update and restart** in the desktop app.
 Saved analyses, specimen overrides, data and output folders are preserved.

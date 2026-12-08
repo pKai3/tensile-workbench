@@ -115,6 +115,35 @@ class GroupSignificanceTests(unittest.TestCase):
         self.assertIsNone(view.figure)
         self.assertEqual(view.chart.children, ())
 
+    def test_plot_axis_labels_use_group_colours_separately_from_significance(self):
+        results = compare_groups(detail([('A', 3, 10, 1), ('B', 3, 20, 2)]), 'UTS', 'Calculated')
+        colors = {'A': '#bb7711', 'B': '#3344aa'}
+        label = {'A': 'AB <short>', 'B': 'SR'}.__getitem__
+        forest = significance_figure(results, 'difference', .05, 'MPa', label, colors)
+        tick, = forest.layout.yaxis.ticktext
+        self.assertIn('color:#bb7711', tick)
+        self.assertIn('color:#3344aa', tick)
+        self.assertIn('AB &lt;short&gt;', tick)
+        self.assertNotIn(forest.data[0].marker.color, colors.values())
+        matrix = significance_figure(results, 'matrix', .05, 'MPa', label, colors)
+        self.assertIn('color:#3344aa', matrix.layout.xaxis.ticktext[1])
+        self.assertEqual(matrix.layout.xaxis.ticktext, matrix.layout.yaxis.ticktext)
+
+    def test_matrix_keeps_the_last_long_group_label_on_both_axes(self):
+        labels = {'AB': 'AB: G9 As Built', 'SR': 'SR: G9 Stress Relieved (500 °C, 2 h, AC)',
+                  'ST': 'ST: G9 Solution Treated (870 °C, 30 min, WQ)',
+                  'STA': 'STA: G9 Solution Treated + Aged (ST + 500 °C, 2 h, AC)'}
+        result = compare_groups(detail([(g, 3, 20 + i, 1) for i, g in enumerate(labels)]),
+                                'UTS', 'Calculated', list(labels))
+        fig = significance_figure(result, 'matrix', .05, 'MPa', labels.__getitem__)
+        for axis in (fig.layout.xaxis, fig.layout.yaxis):
+            self.assertEqual(tuple(axis.tickvals), (0, 1, 2, 3))
+            self.assertTrue(axis.ticktext[-1].startswith('STA:'))
+            self.assertIn('<br>', axis.ticktext[-1])
+            self.assertEqual(axis.tickangle, 0)
+            self.assertEqual(axis.ticklabeloverflow, 'allow')
+        self.assertIn(labels['STA'], fig.data[0].customdata[0][3])
+
     def test_difference_plot_with_no_testable_pairs_stays_blank(self):
         results = compare_groups(detail([('A', 1, 10, float('nan')),
                                          ('B', 3, 20, 2)]), 'UTS', 'Calculated')

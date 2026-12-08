@@ -11,7 +11,7 @@ import uuid
 from tensile_group_picker import GroupCheckboxes
 from tensile_activity import busy
 from tensile_popup import SettingsPopup
-from tensile_plot_gallery import GalleryGroups
+from tensile_plot_gallery import GalleryGroups, plot_entry_heading
 
 
 class PlotView:
@@ -76,7 +76,7 @@ class PlotView:
         self._dispose_cards()
         self._items = list(items)
         for index, item in enumerate(items):
-            heading = self.w.HTML('<b>' + escape(item['label']) + '</b>')
+            heading = self.w.HTML(plot_entry_heading(item))
             self._owned.append(heading)
             if item.get('result') is None:
                 message = ('Waiting to calculate.' if item.get('pending') else

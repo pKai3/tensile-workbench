@@ -160,7 +160,10 @@ class GroupCurveReview:
         try:
             old = self.group.value
             groups = list(dict.fromkeys(r['group'] for r in rows))
-            self.group.options = groups
+            nicknames = {row['group']: row.get('group_nickname') for row in rows}
+            labels = [nicknames.get(group) or group for group in groups]
+            self.group.options = [(f'{label} · {group}' if labels.count(label) > 1 else label, group)
+                                  for label, group in zip(labels, groups)]
             self.group.value = old if old in groups else groups[0] if groups else None
         finally:
             self.syncing = False

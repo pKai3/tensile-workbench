@@ -826,11 +826,12 @@ class PropertyTablesView:
             self.set_threshold(change['old'])
             self.threshold_status.value = '<b>Not saved:</b> ' + escape(str(error))
 
-    def set_frames(self, frames, color_map=None, group_labels=None, group_order=None):
+    def set_frames(self, frames, color_map=None, group_labels=None, group_order=None, *, group_nicknames=None):
         self.frames = frames
         self.summary_data_button.disabled = frames['tensile_summary_details'].empty
         self.color_map = dict(color_map or {})
         self.group_labels = dict(group_labels or {})
+        self.group_nicknames = dict(group_nicknames or {})
         self.group_order = list(group_order or [])
         self.significance.set_summary(frames['tensile_summary_details'], self.group_order,
                                       self.group_labels, self.color_map)
@@ -853,6 +854,7 @@ class PropertyTablesView:
         for row in rows:
             row['group_color'] = self.color_map.get(row['group'], '')
             row['group_label'] = self.group_labels.get(row['group'], row['group'])
+            row['group_nickname'] = self.group_nicknames.get(row['group'])
 
     def _summary_display_changed(self, _):
         if self.frames and self.summary_data_popup.overlay.layout.display != 'none':

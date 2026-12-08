@@ -101,6 +101,11 @@ def validate_project(project):
             raise ValueError('Each analysis needs calculation settings and a definition.')
         settings = graph['settings']
         validate_disabled(graph['definition'], graph=True)
+        nicknames = graph['definition'].get('nickname_overrides', {})
+        if not isinstance(nicknames, dict) or any(
+                not isinstance(group, str) or not group or not isinstance(label, str) or not label.strip()
+                for group, label in nicknames.items()):
+            raise ValueError('Short names must map sample groups to nonempty labels.')
         validate_palette(settings.get('color_palette', DEFAULT_PALETTE))
         validate_color_slots(settings.get(COLOR_SLOTS, {}))
         validate_group_display(settings)

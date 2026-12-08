@@ -85,7 +85,7 @@ def upgrade_legacy_demo_graph(project, data_dir, sample_data_dir):
                 settings['properties_by_group_labels'] = {rename.get(k, k): v for k, v in settings['properties_by_group_labels'].items()}
             if settings.get('properties_by_specimen_groups') is not None:
                 settings['properties_by_specimen_groups'] = [rename.get(g, g) for g in settings['properties_by_specimen_groups']]
-        for key in ('name_overrides', 'color_overrides', 'youngs_modulus_overrides', 'representative_overrides', 'gauge_reconstruction'):
+        for key in ('name_overrides', 'nickname_overrides', 'color_overrides', 'youngs_modulus_overrides', 'representative_overrides', 'gauge_reconstruction'):
             if key in graph['definition']:
                 graph['definition'][key] = {rename.get(k, k): v for k, v in graph['definition'][key].items()}
         exclusions = graph['definition'].get('specimen_exclusions')
@@ -2661,7 +2661,7 @@ class TensileWorkbench:
         spec = project['graphs'][self._index()]['definition']
         for group, fields in edits.items():
             for field, edit in fields.items():
-                key = {'label': 'name_overrides', 'color': 'color_overrides'}[field]
+                key = {'label': 'name_overrides', 'nickname': 'nickname_overrides', 'color': 'color_overrides'}[field]
                 values = spec.setdefault(key, {})
                 if values.get(group) not in (edit['before'], edit['after']):
                     raise ValueError(f'{group}: saved {field} changed while you were editing. Discard edits to reload it.')
@@ -2780,7 +2780,8 @@ class TensileWorkbench:
                     (group.startswith(prefix(source)) if prefix(source) else
                      not any(group.startswith(prefix(s)) for s in self.session.sources if prefix(s)))))
             return bool(belongs and (not query or query in group.casefold()
-                or query in self.store.data.get('display_names', {}).get(group, '').casefold()))
+                or query in self.store.data.get('display_names', {}).get(group, '').casefold()
+                or query in self._current()['definition'].get('nickname_overrides', {}).get(group, '').casefold()))
         self.group_picker.visible = visible
         self.group_picker._options_changed()
 
@@ -3169,9 +3170,11 @@ class TensileWorkbench:
         state, spec = self.state(), self._current()['definition']
         colors = self.session.color_map(state, spec)
         labels = dict(spec.get('name_overrides', {}))
-        self.group_picker.set_presentation(colors, labels)
+        nicknames = spec.get('nickname_overrides', {})
+        labels.update(nicknames)
+        self.group_picker.set_presentation(colors, labels, nicknames)
         table_key = self.session.property_table_key(state, spec)
-        signature = json.dumps([table_key, state.get('group_order', []), colors, labels,
+        signature = json.dumps([table_key, state.get('group_order', []), colors, labels, nicknames,
                                 state['landmark_points']], sort_keys=True)
         if (self.tables.frames and table_key in self.session._property_frames
                 and signature == getattr(self, '_table_view_signature', None)):
@@ -3187,7 +3190,7 @@ class TensileWorkbench:
             with redirect_stdout(io.StringIO()):
                 frames = self.session.property_tables(state, spec)
             self.tables.set_frames(frames, color_map=colors, group_labels=labels,
-                                   group_order=state.get('group_order', []))
+                                   group_order=state.get('group_order', []), group_nicknames=nicknames)
             self._table_view_signature = signature
             self._update_fit_warning(frames)
             self.table_export_button.disabled = frames['tensile_samples'].empty and frames['import_diagnostics'].empty
@@ -3291,6 +3294,9 @@ class TensileWorkbench:
         self.status.value = "Updating selected plots…"
         start, items, messages, failed, deferred = perf_counter(), [], [], 0, 0
         try:
+            definition = self._current()['definition']
+            nicknames = definition.get('nickname_overrides', {})
+            colors = self.session.color_map(state, definition)
             variants = [False, True] if state["show_both_versions"] else [state["show_individuals"]]
             charts = []
             for family in PLOT_OUTPUT_ORDER:
@@ -3326,7 +3332,8 @@ class TensileWorkbench:
                         chart_state['property_chart_name'] = chart['name']
                     if group is not None:
                         chart_state = {**chart_state, 'groups': [group]}
-                        label += ' · ' + self.session.engine.get_display_name(group, self._current()['definition'].get('name_overrides', {}))
+                        label += ' · ' + (nicknames.get(group) or
+                                          self.session.engine.get_display_name(group, definition.get('name_overrides', {})))
                         chart_key += '_' + hashlib.sha256(group.encode()).hexdigest()[:12]
                     subtitle = 'individual specimens' if individual_chart else ("with individuals" if individuals else "without individuals")
                     item = {"key": family + chart_key + ("_with" if individuals else "_without"), "label": label + " · " + subtitle}
@@ -3337,6 +3344,8 @@ class TensileWorkbench:
                         item = {"key": family + chart_key + '_' + region, "label": label}
                         chart_state = {**chart_state, 'considere_region': region}
                     item['gallery'] = location
+                    if group is not None:
+                        item['group_color'] = colors.get(group)
                     if self.viewer.is_folded(location):
                         items.append({**item, 'pending': True})
                         deferred += 1
