@@ -1569,9 +1569,10 @@ class TensileWorkbench:
         ], layout=w.Layout(width='100%', min_width='0', grid_gap='14px'))], selected_index=0,
             layout=w.Layout(width='100%', min_width='0'))
         self.properties_panel.set_title(0, 'Specimen properties · tables and calculation inspector')
-        self.labels_editor = GroupAppearanceEditor(w, self._apply_group_appearance)
+        self.labels_editor = GroupAppearanceEditor(w, self._apply_group_appearance,
+                                                   on_applied=self._close_applied_appearance)
         self.labels_panel = w.Accordion(children=[w.VBox([
-                             w.HTML('<b>Apply changes</b> saves your group edits and closes this window. '
+                             w.HTML('Group edits are saved when you close this window. Use <b>Discard edits</b> to undo pending changes. '
                                     'Palette changes save immediately. Use ↶ beside a colour to return to the palette.'),
                              self.controls['color_palette'], self.palette_swatches,
                              self.labels_editor.ui], layout=w.Layout(width='100%', min_width='0'))], selected_index=None)
@@ -1611,7 +1612,8 @@ class TensileWorkbench:
         self.workspace_panels = {'order': self.display_order_panel, 'colours': self.labels_panel,
                                  'variables': self.custom_variables_panel, 'gauge': self.gauge_panel}
         self._workspace_panel_open = None
-        self.workspace_popup = SettingsPopup(w, on_close=self._close_workspace_settings)
+        self.workspace_popup = SettingsPopup(w, on_close=self._close_workspace_settings,
+                                              before_close=self._save_workspace_settings_on_close)
         self.workspace_tool_buttons = {}
         for key, label, tooltip in (
             ('order', 'Group order', 'Set the sample-group order used by this analysis’s tables and plots.'),
@@ -2052,18 +2054,28 @@ class TensileWorkbench:
         self._changed()
 
     def _open_workspace_settings(self, key):
-        self.workspace_popup.close()
+        if self.workspace_popup.close() is False:
+            return
         if key == 'colours':
             self._sync_group_appearance()
         dismiss = self.workspace_popup.done
         dismiss.description = '×' if key == 'colours' else 'Done'
         dismiss.icon = '' if key == 'colours' else 'check'
-        dismiss.tooltip = ('Close without applying group edits.' if key == 'colours' else 'Close this window.')
+        dismiss.tooltip = ('Save group edits and close.' if key == 'colours' else 'Close this window.')
         panel = self.workspace_panels[key]
         self._workspace_panel_open = key
         panel.selected_index = 0
         self.workspace_popup.open(panel.get_title(0), panel.children,
                                   height='min(760px, 88vh)' if key == 'variables' else None)
+
+    def _save_workspace_settings_on_close(self):
+        if self._workspace_panel_open == 'colours':
+            return self.labels_editor.apply_pending()
+        return True
+
+    def _close_applied_appearance(self):
+        if self._workspace_panel_open == 'colours':
+            self.workspace_popup.close()
 
     def _close_workspace_settings(self):
         if self._workspace_panel_open is not None:
@@ -2690,8 +2702,6 @@ class TensileWorkbench:
             self._refresh_gallery_short_names(spec.get('nickname_overrides', {}))
         if any(field != 'nickname' for fields in edits.values() for field in fields):
             self._changed()
-        if self._workspace_panel_open == 'colours':
-            self.workspace_popup.close()
 
     def _refresh_gallery_short_names(self, nicknames):
         items = []

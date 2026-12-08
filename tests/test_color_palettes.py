@@ -172,7 +172,9 @@ class PaletteWorkbenchTests(unittest.TestCase):
         editor.rows['Alloy Z']['label'].value = 'Heat treated Z'
         self.assertNotIn('Alloy A', app._current()['definition'].get('color_overrides', {}))
         app.workspace_popup.done.click()
-        self.assertNotIn('Alloy A', app._current()['definition'].get('name_overrides', {}))
+        self.assertEqual(app.workspace_popup.overlay.layout.display, 'none')
+        self.assertEqual(app._current()['definition']['name_overrides']['Alloy A'], 'Annealed <A>')
+        self.assertEqual(app._current()['definition']['color_overrides']['Alloy A'], '#009e73')
         app.plot_labels_button.click()
         self.assertEqual(editor.rows['Alloy A']['label'].value, 'Annealed <A>')
         self.assertEqual(editor.rows['Alloy Z']['label'].value, 'Heat treated Z')
@@ -182,9 +184,6 @@ class PaletteWorkbenchTests(unittest.TestCase):
                          app.session.color_map(app.state(), {})['Alloy M'])
         with (patch.object(app.session.engine, 'specimen_properties', side_effect=AssertionError('Recalculated')),
               patch.object(app.session, 'render', side_effect=AssertionError('Rendered'))):
-            editor.apply.click()
-            self.assertEqual(app.workspace_popup.overlay.layout.display, 'none')
-            app.plot_labels_button.click()
             editor.rows['Alloy A']['label'].value = 'Renamed <A>'
             editor.apply.click()
         self.assertTrue(editor.apply.disabled)
@@ -269,7 +268,7 @@ class PaletteWorkbenchTests(unittest.TestCase):
         before = deepcopy(app._current()['definition'])
         app.workspace_tool_buttons['colours'].click()
         with patch.object(app.store, 'save', side_effect=RuntimeError('Synthetic save failure')):
-            editor.apply.click()
+            app.workspace_popup.done.click()
         self.assertEqual(app._current()['definition'], before)
         self.assertIn('Not applied', editor.status.value)
         self.assertEqual(app.workspace_popup.overlay.layout.display, 'flex')
@@ -281,6 +280,21 @@ class PaletteWorkbenchTests(unittest.TestCase):
         app.controls['renderer'].value = 'plotly'
         self.assertIn(app.plot_labels_button, app.viewer.plotly.toolbar.children)
         self.assertNotIn(app.plot_labels_button, app.analysis_ui.children)
+
+    def test_escape_saves_current_appearance_and_discard_does_not(self):
+        app = self.app
+        app.controls['groups'].value = ('Alloy A', 'Alloy Z')
+        app.workspace_tool_buttons['colours'].click()
+        editor = app.labels_editor
+        editor.rows['Alloy A']['nickname'].value = 'AB'
+        app.workspace_popup._handle_event(None, {'action': 'close'}, None)
+        self.assertEqual(app._current()['definition']['nickname_overrides']['Alloy A'], 'AB')
+        self.assertEqual(app.workspace_popup.overlay.layout.display, 'none')
+        app.workspace_tool_buttons['colours'].click()
+        editor.rows['Alloy A']['nickname'].value = 'Discard me'
+        editor.discard.click()
+        app.workspace_popup.done.click()
+        self.assertEqual(app._current()['definition']['nickname_overrides']['Alloy A'], 'AB')
 
     def test_unselected_groups_do_not_reserve_colours_and_property_colours_unchanged(self):
         app = self.app

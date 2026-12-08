@@ -7,8 +7,8 @@ from tensile_help import control_row, notice_widget
 
 
 class GroupAppearanceEditor:
-    def __init__(self, w, on_apply):
-        self.w, self.on_apply = w, on_apply
+    def __init__(self, w, on_apply, *, on_applied=None):
+        self.w, self.on_apply, self.on_applied = w, on_apply, on_applied
         self.analysis = None
         self.rows, self._drafts, self._saved = {}, {}, {}
         self._defaults, self._automatic = {}, {}
@@ -141,24 +141,38 @@ class GroupAppearanceEditor:
             self._syncing = False
         self._status()
 
+    def _visible_edits(self):
+        return {group: edits for group, edits in self._drafts.get(self.analysis, {}).items()
+                if group in self.rows}
+
     def _status(self):
-        count = len(self._drafts.get(self.analysis, {}))
+        count = len(self._visible_edits())
         self.apply.disabled = self.discard.disabled = not count
         self.status.value = (f'{count} edited group' + ('s' if count != 1 else '') + ' · not applied yet'
                              if count else f'{len(self.rows)} groups · changes apply together')
 
     def _apply(self, _):
-        edits = deepcopy(self._drafts.get(self.analysis, {}))
+        if self.apply_pending() and self.on_applied:
+            self.on_applied()
+
+    def apply_pending(self):
+        analysis = self.analysis
+        edits = deepcopy(self._visible_edits())
         if not edits:
-            return
+            return True
         try:
-            self.on_apply(self.analysis, edits)
+            self.on_apply(analysis, edits)
         except Exception as error:
             self.status.value = '<b>Not applied:</b> ' + escape(str(error))
-            return
-        self._drafts.pop(self.analysis, None)
+            return False
+        draft = self._drafts.get(analysis, {})
+        for group in edits:
+            draft.pop(group, None)
+        if not draft:
+            self._drafts.pop(analysis, None)
         self._status()
         self.status.value = '✓ Labels and colours saved'
+        return True
 
     def _discard(self, _):
         self._drafts.pop(self.analysis, None)

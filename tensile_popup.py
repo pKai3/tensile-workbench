@@ -121,8 +121,9 @@ class PopupEvents(anywidget.AnyWidget):
 
 
 class SettingsPopup:
-    def __init__(self, w, on_close=None, width='1100px'):
+    def __init__(self, w, on_close=None, width='1100px', *, before_close=None):
         self.on_close = on_close
+        self.before_close = before_close
         self.title = w.HTML()
         self.done = w.Button(description='Done', icon='check', tooltip='Close this window.',
                              layout=w.Layout(width='auto'))
@@ -170,7 +171,11 @@ class SettingsPopup:
         self.overlay.layout.display = 'flex'
 
     def close(self):
+        if (self.overlay.layout.display != 'none' and self.before_close
+                and self.before_close() is False):
+            return False
         self.overlay.layout.display = 'none'
         self.body.children = ()
         if self.on_close:
             self.on_close()
+        return True
