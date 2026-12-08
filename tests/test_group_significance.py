@@ -12,7 +12,9 @@ import ipywidgets as w
 import pandas as pd
 
 from selection_fixture import make_fixture
-from tensile_group_significance import _student_t_two_sided, compare_groups
+from tensile_group_significance import (GroupSignificanceView, _confidence_half_width,
+                                        _student_t_two_sided, compare_groups,
+                                        significance_figure, significance_status)
 from tensile_tables import PropertyTablesView, _stats
 from tensile_workbench import PreviewSession
 
@@ -72,6 +74,55 @@ class GroupSignificanceTests(unittest.TestCase):
         row, = compare_groups(decimal_data, 'UTS', 'Calculated')
         self.assertIn('zero variance', row.unavailable)
 
+    def test_threshold_changes_labels_and_plot_colors_without_changing_p_values(self):
+        details = detail([('A', 2, 410., 0.), ('B', 3, 411., math.sqrt(3)),
+                          ('Missing', 1, float('nan'), float('nan'))])
+        first = compare_groups(details, 'UTS', 'Calculated')[0]
+        self.assertAlmostEqual(_confidence_half_width(first), 4.3026527297, places=8)
+        self.assertEqual(significance_status(first, first.p_adjusted), 'not-significant')
+        view = GroupSignificanceView(w, {'UTS': ('MPa', [('Calculated', 'Calculated')])})
+        view.set_summary(details)
+        view.set_active(True)
+        self.addCleanup(view._clear_chart)
+        self.assertEqual(view.alpha, .05)
+        self.assertIn('is-not-significant">Not significant', view.panel.value)
+        self.assertIn('is-unavailable">Not tested', view.panel.value)
+        view.alpha_input.value = '.5'
+        self.assertIn('Holm-adjusted p &lt; 0.5', view.panel.value)
+        self.assertIn('is-significant">Significant', view.panel.value)
+        self.assertIn(f'{first.p_adjusted:.4g}', view.panel.value)
+        view.alpha_input.value = 'nan'
+        self.assertIn('Still using 0.5', view.alpha_error.value)
+        self.assertEqual(view.alpha, .5)
+        view.alpha_input.value = '.01'
+        self.assertEqual(view.alpha_error.value, '')
+        view.plot_choice.value = 'difference'
+        forest = view.figure
+        self.assertIsNotNone(forest)
+        self.assertEqual(forest.data[0].name, 'Not significant')
+        self.assertAlmostEqual(forest.data[0].error_x.array[0], 4.3026527297, places=8)
+        self.assertIn('without multiplicity correction', view.plot_note.value)
+        view.plot_choice.value = 'matrix'
+        self.assertIsNot(view.figure, forest)
+        matrix = view.figure.data[0]
+        self.assertIsNone(matrix.z[0][0])
+        self.assertEqual(matrix.z[0][1], matrix.z[1][0])
+        self.assertEqual(matrix.z[0][2], 0)
+        view.alpha_input.value = '.5'
+        self.assertEqual(view.figure.data[0].z[0][1], 2)
+        self.assertEqual(view.figure.data[0].text[0][1], matrix.text[0][1])
+        view.set_active(False)
+        self.assertIsNone(view.figure)
+        self.assertEqual(view.chart.children, ())
+
+    def test_difference_plot_with_no_testable_pairs_stays_blank(self):
+        results = compare_groups(detail([('A', 1, 10, float('nan')),
+                                         ('B', 3, 20, 2)]), 'UTS', 'Calculated')
+        self.assertIsNone(significance_figure(results, 'difference', .05, 'MPa', str))
+        matrix = significance_figure(results, 'matrix', .05, 'MPa', str).data[0]
+        self.assertEqual(matrix.z[1][0], 0)
+        self.assertEqual(matrix.text[1][0], '—')
+
     def test_tab_uses_real_summary_rules_but_not_specimen_display_filters(self):
         with tempfile.TemporaryDirectory(prefix='tensile-group-significance-synthetic-') as folder:
             root = Path(folder)
@@ -108,6 +159,8 @@ class GroupSignificanceTests(unittest.TestCase):
             view.significance.source.value = 'Instron'
             self.assertIn('Need n ≥ 2 in each group', view.significance.panel.value)
             view.significance.property.value = 'Failure elongation'
+            self.assertIn(('Calculated (selected fracture endpoint)', 'Calc'),
+                          view.significance.source.options)
             self.assertEqual(view.significance.source.value, 'Instron')
             view.significance.source.value = 'Calc'
             self.assertIn('Δ A − B (pp)', view.significance.panel.value)

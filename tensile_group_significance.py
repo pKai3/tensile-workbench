@@ -21,6 +21,8 @@ class GroupComparison:
     p: float | None = None
     p_adjusted: float | None = None
     unavailable: str = ''
+    se: float | None = None
+    df: float | None = None
 
 
 def _beta_fraction(a, b, x):
@@ -96,7 +98,7 @@ def _welch(a, b):
         p = _student_t_two_sided(delta / scale / math.sqrt(total), df)
     except ArithmeticError:
         return replace(result, unavailable='Numerical limit')
-    return replace(result, p=p)
+    return replace(result, p=p, se=scale * math.sqrt(total), df=df)
 
 
 def compare_groups(details, property_name, source, group_order=()):
@@ -127,33 +129,157 @@ def _p_text(value):
     return f'<span title="{value:.15g}">{value:.4g}</span>'
 
 
+DEFAULT_ALPHA = .05
+RESULTS = {
+    'significant': ('Significant', '#08735b'),
+    'not-significant': ('Not significant', '#64748b'),
+    'unavailable': ('Not tested', '#a7650f'),
+}
+
+
+def significance_status(comparison, alpha):
+    if comparison.p_adjusted is None:
+        return 'unavailable'
+    return 'significant' if comparison.p_adjusted < alpha else 'not-significant'
+
+
+def _confidence_half_width(comparison):
+    """Pointwise 95% Welch CI, not a simultaneous or Holm-adjusted interval."""
+    if comparison.df is None or comparison.se is None or not math.isfinite(comparison.se):
+        return None
+    left, right = 0., 2.
+    while _student_t_two_sided(right, comparison.df) > .05:
+        right *= 2
+    for _ in range(45):
+        middle = (left + right) / 2
+        if _student_t_two_sided(middle, comparison.df) > .05:
+            left = middle
+        else:
+            right = middle
+    return right * comparison.se
+
+
+def significance_figure(comparisons, kind, alpha, unit, group_label):
+    import plotly.graph_objects as go
+
+    fig = go.Figure()
+    if kind == 'difference':
+        # Calculate each interval only for its own comparison and never
+        # reinterpret the CI as Holm significance.
+        estimates = [(r, _confidence_half_width(r)) for r in comparisons if r.p_adjusted is not None]
+        if not estimates:
+            return None
+        pair = lambda r: f'{escape(group_label(r.group_a))} vs {escape(group_label(r.group_b))}'
+        pair_order = [pair(r) for r, _ in estimates]
+        for state in ('significant', 'not-significant'):
+            subset = [(r, ci) for r, ci in estimates if significance_status(r, alpha) == state]
+            if not subset:
+                continue
+            label, color = RESULTS[state]
+            fig.add_scatter(x=[r.difference for r, _ in subset], y=[pair(r) for r, _ in subset],
+                            error_x={'type': 'data', 'array': [ci for _, ci in subset], 'visible': True},
+                            customdata=[[r.n_a, r.n_b, r.p_adjusted] for r, _ in subset],
+                            name=label, mode='markers', marker={'size': 9, 'color': color},
+                            hovertemplate='%{y}<br>Mean difference (A − B): %{x:+.4g}'
+                                          '<br>n: %{customdata[0]} / %{customdata[1]}'
+                                          '<br>Holm p: %{customdata[2]:.5g}<extra></extra>')
+        fig.add_vline(x=0, line={'dash': 'dot', 'color': '#64748b'})
+        fig.update_xaxes(title=f'Mean difference, A − B ({unit})', automargin=True)
+        fig.update_yaxes(categoryorder='array', categoryarray=pair_order,
+                         autorange='reversed', automargin=True)
+        height = min(860, max(300, 120 + len(pair_order) * 26))
+    else:
+        groups = list(dict.fromkeys(g for r in comparisons for g in (r.group_a, r.group_b)))
+        indexes = {g: i for i, g in enumerate(groups)}
+        labels = [escape(group_label(g)) for g in groups]
+        z = [[None for _ in groups] for _ in groups]
+        values = [['' for _ in groups] for _ in groups]
+        hover = [['' for _ in groups] for _ in groups]
+        codes = {'unavailable': 0, 'not-significant': 1, 'significant': 2}
+        colors = [RESULTS[state][1] for state in codes]
+        for r in comparisons:
+            i, j = indexes[r.group_a], indexes[r.group_b]
+            state = significance_status(r, alpha)
+            z[i][j] = z[j][i] = codes[state]
+            values[i][j] = values[j][i] = f'{r.p_adjusted:.3g}' if r.p_adjusted is not None else '—'
+            result = (f'Holm p: {r.p_adjusted:.6g}<br>{RESULTS[state][0]}'
+                      if r.p_adjusted is not None else 'Not tested: ' + escape(r.unavailable))
+            hover[i][j] = hover[j][i] = f'{labels[i]} vs {labels[j]}<br>{result}'
+        fig.add_heatmap(x=list(range(len(groups))), y=list(range(len(groups))), z=z,
+                        text=values, customdata=hover, texttemplate='%{text}',
+                        textfont={'color': '#ffffff'}, zmin=-.5, zmax=2.5,
+                        colorscale=[[edge / 3, c] for i, c in enumerate(colors) for edge in (i, i+1)],
+                        showscale=False, hoverongaps=False, xgap=2, ygap=2,
+                        hovertemplate='%{customdata}<extra></extra>')
+        for update in (fig.update_xaxes, fig.update_yaxes):
+            update(tickmode='array', tickvals=list(range(len(groups))), ticktext=labels, automargin=True)
+        fig.update_yaxes(autorange='reversed')
+        height = min(760, max(300, 125 + len(groups) * 48))
+    fig.update_layout(height=height, margin={'l': 45, 'r': 24, 't': 25, 'b': 45},
+                      legend={'orientation': 'h', 'y': 1.07}, template='plotly_white')
+    return fig
+
+
+def _result_badge(state):
+    label, _ = RESULTS[state]
+    return f'<span class="tw-significance-badge is-{state}">{label}</span>'
+
+
 class GroupSignificanceView:
     """On-demand view over the analysis population, not the specimen search."""
     def __init__(self, widgets, metrics):
         w = widgets
         self.metrics = metrics
+        self.w = w
         self.details = None
         self.active = False
         self.order = ()
         self.labels, self.colors = {}, {}
         self.syncing = False
+        self.alpha = DEFAULT_ALPHA
+        self.figure = self.probe = self.plot_note = None
         layout = w.Layout(width='auto', max_width='100%')
         style = {'description_width': 'initial'}
         self.property = w.Dropdown(description='Property:', options=list(metrics), layout=layout, style=style)
         self.source = w.Dropdown(description='Source:', layout=layout, style=style)
+        self.alpha_input = w.Text(value=str(DEFAULT_ALPHA), description='Threshold (α):',
+                                  continuous_update=False, style=style, layout=w.Layout(width='165px'),
+                                  tooltip='Significant when Holm p is below this threshold. Enter a decimal between 0 and 1.')
+        self.alpha_error = w.HTML()
+        self.plot_choice = w.Dropdown(description='Plot:', options=[('Table only', 'none'),
+                                     ('Mean differences', 'difference'), ('Holm p-value matrix', 'matrix')],
+                                     value='none', layout=layout, style=style)
+        self.chart = w.VBox(layout=w.Layout(width='100%', min_width='0'))
+        self.chart.add_class('tw-plot-theme-host')
         self.panel = w.HTML(layout=w.Layout(width='100%', min_width='0', max_width='100%'))
         self.panel.add_class('tw18-table-panel')
         self.ui = w.VBox([
-            control_row(w, [self.property, self.source, help_widget(w, 'Interpreting significance',
+            control_row(w, [self.property, self.source, self.alpha_input, self.plot_choice,
+                            help_widget(w, 'Interpreting significance',
                 'Two-sided Welch tests compare specimen means without assuming equal group variances. '
                 'They assume independent specimens and are sensitive to non-normal data and outliers, '
                 'particularly at small n. P-values do not establish a meaningful effect or prove equivalence. '
                 'Holm correction is applied separately to the testable pairs for each property and source, '
                 'not across different properties or sources. Specimen search and review filters do not affect these tests.')]),
-            self.panel], layout=w.Layout(width='100%', min_width='0', grid_gap='6px'))
+            self.alpha_error, self.chart, self.panel], layout=w.Layout(width='100%', min_width='0', grid_gap='6px'))
         self.property.observe(self._property_changed, names='value')
         self.source.observe(lambda _: self.render(), names='value')
+        self.plot_choice.observe(lambda _: self.render(), names='value')
+        self.alpha_input.observe(self._alpha_changed, names='value')
         self._property_changed()
+
+    def _alpha_changed(self, change):
+        try:
+            alpha = float(change['new'])
+        except ValueError:
+            alpha = math.nan
+        if not 0 < alpha < 1:
+            self.alpha_error.value = ('<p class="tw-settings-hint" role="alert">Enter a threshold between 0 and 1. '
+                                      f'Still using {self.alpha:.8g}.</p>')
+            return
+        self.alpha_error.value = ''
+        self.alpha = alpha
+        self.render()
 
     def _property_changed(self, _=None):
         self.syncing = True
@@ -179,7 +305,46 @@ class GroupSignificanceView:
 
     def set_active(self, active):
         self.active = active
-        self.render()
+        if active:
+            self.render()
+        else:
+            self._clear_chart()
+
+    def _clear_chart(self):
+        self.chart.children = ()
+        for widget in (self.probe, self.figure, self.plot_note):
+            if widget is not None:
+                widget.close()
+        self.figure = self.probe = self.plot_note = None
+
+    def _render_chart(self, comparisons, unit):
+        self._clear_chart()
+        if not comparisons or self.plot_choice.value == 'none':
+            return
+        import plotly.graph_objects as go
+        from tensile_plot_theme import apply_plot_theme
+        from tensile_plotly import width_probe
+
+        groups = tuple(dict.fromkeys(g for r in comparisons for g in (r.group_a, r.group_b)))
+        candidates = {g: self.labels.get(g) or g.rsplit('/', 1)[-1] for g in groups}
+        count = {label: tuple(candidates.values()).count(label) for label in candidates.values()}
+        group_label = lambda g: candidates[g] if count[candidates[g]] == 1 else g
+        kind = self.plot_choice.value
+        source = significance_figure(comparisons, kind, self.alpha, unit, group_label)
+        if source is None:
+            self.plot_note = self.w.HTML('<p>No testable comparisons for this plot.</p>')
+            self.chart.children = (self.plot_note,)
+            return
+        self.figure = figure = go.FigureWidget(source)
+        self.probe = width_probe(lambda width: figure.update_layout(width=width) if width > 100 else None,
+                                 on_theme=lambda theme: apply_plot_theme(figure, theme), charts=(figure,))
+        if kind == 'difference':
+            text = ('Whiskers show pointwise 95% Welch confidence intervals, without multiplicity correction. '
+                    'The marker color follows the Holm-adjusted p-value.')
+        else:
+            text = ' '.join(f'{_result_badge(state)}' for state in RESULTS)
+        self.plot_note = self.w.HTML('<div class="tw-settings-hint">' + text + '</div>')
+        self.chart.children = (self.probe, self.figure, self.plot_note)
 
     def render(self):
         if not self.active or self.syncing:
@@ -187,10 +352,12 @@ class GroupSignificanceView:
         comparisons = ([] if self.details is None else
                        compare_groups(self.details, self.property.value, self.source.value, self.order))
         if not comparisons:
+            self._clear_chart()
             self.panel.value = '<p>Select at least two sample groups and update the property tables.</p>'
             return
         unit = self.metrics[self.property.value][0]
         delta_unit = 'pp' if unit == '%' else escape(unit)
+        self._render_chart(comparisons, delta_unit)
 
         def badge(group):
             return group_badge(group, self.colors.get(group), self.labels.get(group))
@@ -201,17 +368,16 @@ class GroupSignificanceView:
         rows = []
         for r in comparisons:
             difference = f'{r.difference:+.2f}' if math.isfinite(r.difference) else '—'
+            result = _result_badge(significance_status(r, self.alpha))
             if r.p_adjusted is None:
-                result = 'Not tested: ' + escape(r.unavailable)
-            else:
-                result = '<strong>Significant</strong>' if r.p_adjusted < .05 else 'Not significant'
+                result += ' ' + escape(r.unavailable)
             cells = [badge(r.group_a), badge(r.group_b), str(r.n_a), str(r.n_b), mean(r.mean_a),
                      mean(r.mean_b), difference, _p_text(r.p), _p_text(r.p_adjusted), result]
             rows.append('<tr>' + ''.join(f'<td>{cell}</td>' for cell in cells) + '</tr>')
         headers = ['Group A', 'Group B', 'n A', 'n B', f'Mean A ({escape(unit)})',
                    f'Mean B ({escape(unit)})', f'Δ A − B ({delta_unit})', 'Raw p', 'Holm p', 'Result']
         self.panel.value = (
-            '<p class="tw-settings-hint">Welch t-tests · Holm-adjusted p &lt; 0.05 · '
+            f'<p class="tw-settings-hint">Welch t-tests · Holm-adjusted p &lt; {self.alpha:.8g} · '
             'Only eligible specimen values from the selected source.</p>'
             '<style>.tw-significance{overflow:auto;max-height:510px;width:100%;box-sizing:border-box;'
             'border:1px solid var(--tw-border,#cbd5e1)}.tw-significance table{border-collapse:collapse;'
@@ -221,7 +387,12 @@ class GroupSignificanceView:
             'color:var(--tw-table-head-text,#152c3f)}.tw-significance th:nth-child(-n+2),'
             '.tw-significance td:nth-child(-n+2),.tw-significance th:last-child,'
             '.tw-significance td:last-child{text-align:left}.tw-significance tbody tr:nth-child(even)'
-            '{background:var(--tw-table-stripe-bg,#f6f8fa)}</style>'
+            '{background:var(--tw-table-stripe-bg,#f6f8fa)}'
+            '.tw-significance-badge{display:inline-block;font-weight:600;padding:0 6px;border-radius:9px}'
+            '.tw-significance-badge.is-significant{background:var(--tw-success-bg,#d2f3e5);color:var(--tw-success-text,#075842)}'
+            '.tw-significance-badge.is-not-significant{background:var(--tw-surface-alt,#e9eef4);color:var(--tw-muted,#425468)}'
+            '.tw-significance-badge.is-unavailable{background:var(--tw-warning-bg,#fff4dc);color:var(--tw-warning-text,#944900)}'
+            '</style>'
             '<div class="tw-significance"><table aria-label="Pairwise group significance"><thead><tr>'
             + ''.join(f'<th scope="col">{h}</th>' for h in headers)
             + '</tr></thead><tbody>' + ''.join(rows) + '</tbody></table></div>')

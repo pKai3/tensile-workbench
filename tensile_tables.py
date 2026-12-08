@@ -776,7 +776,7 @@ class PropertyTablesView:
             get_uts_settings=get_uts_settings or (lambda group=None: uts_processing({}) if group is None else None), apply_uts_settings=apply_uts_settings)
         summary_panel = w.VBox([w.HBox([self.summary_data_button]), self.panels[0], self.comparison.ui],
                                layout=w.Layout(width='100%', min_width='0'))
-        significance_sources = {'Calc': 'Calculated (CSV fracture endpoint)',
+        significance_sources = {'Calc': 'Calculated (selected fracture endpoint)',
                                 'Reconstruct': 'Reconstructed (standard gauge)'}
         self.significance = GroupSignificanceView(w, {
             label: (unit, [(significance_sources.get(source, source), source)
