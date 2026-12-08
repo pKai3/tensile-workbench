@@ -177,6 +177,10 @@ class GroupSignificanceTests(unittest.TestCase):
         self.assertGreater(figure.layout.legend.y, 1)
         self.assertEqual(figure.layout.legend.yanchor, 'bottom')
         self.assertFalse(figure.layout.yaxis.showgrid)
+        self.assertFalse(figure.layout.yaxis.zeroline)
+        self.assertFalse(figure.layout.xaxis.zeroline)
+        reference, = figure.layout.shapes
+        self.assertEqual((reference.x0, reference.x1), (0, 0))
         for trace in figure.data:
             self.assertTrue(trace.error_x.symmetric)
             for center, half_width, position in zip(trace.x, trace.error_x.array, trace.y):

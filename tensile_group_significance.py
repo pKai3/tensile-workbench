@@ -231,10 +231,10 @@ def significance_figure(comparisons, kind, alpha, unit, group_label, group_color
                                           '<br>n: %{customdata[0]} / %{customdata[1]}'
                                           '<br>Holm p: %{customdata[4]}<extra></extra>')
         fig.add_vline(x=0, line={'dash': 'dot', 'color': '#64748b'})
-        fig.update_xaxes(title=f'Mean difference, A − B ({unit})', automargin=True)
+        fig.update_xaxes(title=f'Mean difference, A − B ({unit})', automargin=True, zeroline=False)
         fig.update_yaxes(tickmode='array', tickvals=list(range(len(pair_order))), ticktext=pair_order,
                          tickfont={'family': 'SFMono-Regular, Menlo, Consolas, monospace'},
-                         autorange='reversed', automargin=True, showgrid=False)
+                         autorange='reversed', automargin=True, showgrid=False, zeroline=False)
         # Keep the legend outside the data area so it cannot cover the first CI.
         margin['t'] = 44
         height = min(800, max(245, 112 + len(pair_order) * 23))
