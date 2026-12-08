@@ -1,21 +1,17 @@
 # Tensile Workbench
 
-- **Group UTS fits** adds a **Stress focus** view: the full recorded strain
-  range with the stress scale focused around UTS. Optionally overlay
-  engineering stress on the same true-strain axis; the hover also shows the
-  original engineering strain.
-- **Preprocessing settings** are collapsed above the plot controls.
-  **Reset to auto** clears limits and resets any plot zoom in one click.
-- **Group yield fits** and **Group UTS fits** flag excluded and restricted
-  specimens next to their names.
-- **Group significance** compares sample-group means for each property and
-  source using two-sided Welch tests and Holm-adjusted p-values. It uses the
-  same eligible specimens as Summary and shows counts and signed differences
-  alongside the results.
-
-- **Labels and colours** adds optional, per-analysis short group names for the
-  workspace without changing publication labels. Statistics charts show group
-  swatches, and p-value matrix labels wrap rather than clipping long names.
+- **Group significance** now shows the Holm p-value matrix and mean-difference
+  plot below the results table. They sit side by side when there is room
+  and stack on narrower pages. The matrix has adjustable square cells, and
+  p-values display in consistent scientific notation.
+- Change the significance threshold to see the corresponding confidence level.
+  Mean-difference whiskers show unadjusted Welch intervals at that level;
+  significance still uses Holm-adjusted p-values.
+- **Labels and colours** adds optional short group names for workspace views
+  without changing publication labels. Closing the panel saves pending edits;
+  **Discard edits** restores the last saved values.
+- The failure-elongation source is labelled **Calculated (selected fracture
+  endpoint)**, since it need not be the last row of the CSV.
 
 Use **Check for updates → Install update and restart** in the desktop app.
 Saved analyses, specimen overrides, data and output folders are preserved.
