@@ -1,5 +1,7 @@
 # Tensile Workbench 1.0.27
 
+- **Two-axis microscope calibration:** click two endpoints per axis, with an optional shared corner. Long/short follow the entered dimensions and measured line lengths. Choose the better-measured axis for scale; the other reports a check. Existing outline calibrations keep their previous results until redrawn, with Undo available.
+
 - **RA in Properties & trends:** choose Reduction in area alongside YS, UTS and EL in group and specimen chart settings. RA uses its own available specimen measurements and shares the percentage axis with EL. Group means use sample SD; specimen trendlines fit measured values only.
 - **RA in Group significance:** choose Reduction in area → Measured for the same Welch/Holm comparisons, matrix, difference plot and workbook export as other properties. Exclusion impact also supports measured RA.
 - **RA in Summary and Specimens:** measured reduction in area appears immediately after elongation when available, including selectable/copyable tables and Excel exports. Measurement edits refresh the tables automatically. Missing values stay blank, and independent microscope RA remains eligible when strain data is partially excluded.

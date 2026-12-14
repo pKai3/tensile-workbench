@@ -8,6 +8,7 @@ export function rectangleFromThree(a,b,p){
 }
 export const corners = shape => shape.mode!=='rectangle'?shape.points: [world(-shape.w/2,-shape.h/2,shape),world(shape.w/2,-shape.h/2,shape),world(shape.w/2,shape.h/2,shape),world(-shape.w/2,shape.h/2,shape)];
 export function measure(shape){
+  if(shape.mode==='axes'){const p=shape.points;if(!Array.isArray(p)||p.length!==4)return null;const a=Math.hypot(p[1].x-p[0].x,p[1].y-p[0].y),b=Math.hypot(p[3].x-p[2].x,p[3].y-p[2].y);return a>0&&b>0?{width:Math.max(a,b),thickness:Math.min(a,b),area:null}:null;}
   const p=corners(shape),cross=(a,b,c)=>(b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x);
   const intersects=(a,b,c,d)=>Math.max(Math.min(a.x,b.x),Math.min(c.x,d.x))<=Math.min(Math.max(a.x,b.x),Math.max(c.x,d.x))&&Math.max(Math.min(a.y,b.y),Math.min(c.y,d.y))<=Math.min(Math.max(a.y,b.y),Math.max(c.y,d.y))&&cross(a,b,c)*cross(a,b,d)<=0&&cross(c,d,a)*cross(c,d,b)<=0;
   if(p.length<3||(shape.mode==='free'&&p.length!==4))return null;
@@ -29,6 +30,7 @@ export const cropFromPoints=(a,b)=>({x:Math.min(a.x,b.x),y:Math.min(a.y,b.y),wid
 export const canvasPoint=(p,zoom,pad,crop)=>({x:p.x/zoom-pad+(crop?.x||0),y:p.y/zoom-pad+(crop?.y||0)});
 export function handles(shape,zoom){
   const gap=22/zoom;
+  if(shape.mode==='axes')return shape.points.map((p,i)=>{const other=shape.points[i^1],length=Math.hypot(p.x-other.x,p.y-other.y)||1;return{x:p.x+gap*(p.x-other.x)/length,y:p.y+gap*(p.y-other.y)/length,anchor:p,key:String(i)};});
   if(shape.mode!=='rectangle'){
     const points=shape.points;
     const winding=Math.sign(points.reduce((sum,p,i)=>sum+p.x*points[(i+1)%points.length].y-p.y*points[(i+1)%points.length].x,0))||1;
@@ -67,20 +69,23 @@ export default {render({el,model}){
   function mountPreview(){const host=el.closest('.tw-ra-panel')?.querySelector('.tw-ra-preview-host');if(host){host.append($('loupe'));previewObserver.disconnect();}}
   previewObserver.observe(document.body,{childList:true,subtree:true});mountPreview();
   const purple='#D600FF',clone=s=>s?structuredClone(s):null,clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
-  let image=null,imageId='',uri='',shape=null,drawing=null,active=null,hover=null,crop=null,cropping=false,cropStart=null,cropDraft=null,zoom=1,pad=48,loadToken=0,disposed=false;
+  let lastCalibration=!!model.get('calibration_mode'),image=null,imageId='',uri='',shape=null,drawing=null,active=null,hover=null,crop=null,cropping=false,cropStart=null,cropDraft=null,zoom=1,pad=48,loadToken=0,disposed=false;
   function point(e){const b=canvas.getBoundingClientRect();return canvasPoint({x:e.clientX-b.left,y:e.clientY-b.top},zoom,pad,crop);}
   const bounds=()=>crop||{x:0,y:0,width:image.width,height:image.height};
   const bounded=p=>{const b=bounds();return{x:clamp(p.x,b.x,b.x+b.width),y:clamp(p.y,b.y,b.y+b.height)};};
   function valid(s){return !!s&&!!measure(s)&&corners(s).every(p=>p.x>=-1e-6&&p.y>=-1e-6&&p.x<=image.width+1e-6&&p.y<=image.height+1e-6);}
+  const calibration=()=>!!model.get('calibration_mode');
+  const drawingMode=()=>calibration()?'axes':$('mode').value;
+  function path(g,p,mode,closed=true){if(mode==='axes'){for(let i=0;i+1<p.length;i+=2){g.moveTo(p[i].x,p[i].y);g.lineTo(p[i+1].x,p[i+1].y);}return;}poly(g,p,closed);}
   function poly(g,p,closed=true){if(!p.length)return;g.moveTo(p[0].x,p[0].y);for(const v of p.slice(1))g.lineTo(v.x,v.y);if(closed)g.closePath();}
-  function inside(p){if(!shape)return false;const v=corners(shape);let yes=false;for(let i=0,j=v.length-1;i<v.length;j=i++)if((v[i].y>p.y)!==(v[j].y>p.y)&&p.x<(v[j].x-v[i].x)*(p.y-v[i].y)/(v[j].y-v[i].y)+v[i].x)yes=!yes;return yes;}
+  function inside(p){if(!shape)return false;if(shape.mode==='axes'){for(let i=0;i<4;i+=2){const a=shape.points[i],b=shape.points[i+1],dx=b.x-a.x,dy=b.y-a.y,t=clamp(((p.x-a.x)*dx+(p.y-a.y)*dy)/(dx*dx+dy*dy||1),0,1);if(Math.hypot(p.x-a.x-t*dx,p.y-a.y-t*dy)<6/zoom)return true;}return false;}const v=corners(shape);let yes=false;for(let i=0,j=v.length-1;i<v.length;j=i++)if((v[i].y>p.y)!==(v[j].y>p.y)&&p.x<(v[j].x-v[i].x)*(p.y-v[i].y)/(v[j].y-v[i].y)+v[i].x)yes=!yes;return yes;}
   function hit(p){if(!shape)return null;for(const h of handles(shape,zoom))if(Math.hypot(h.x-p.x,h.y-p.y)<10/zoom)return h;return inside(p)?{key:'move'}:null;}
   function draft(p){
     hover=p;
     if(!drawing)return;
     drawing.cursor=p;
     if(drawing.mode==='rectangle'&&drawing.points.length===2){const result=rectangleFromThree(...drawing.points,p);shape=result?{...result.shape,...(drawing.auto?{construction:[...drawing.points,p]}:{})}:null;hover=result?.corner||p;}
-    else if((drawing.mode==='free'&&drawing.points.length===3)||drawing.mode==='polygon'&&drawing.points.length>=2)shape={mode:drawing.mode,points:[...drawing.points,p]};
+    else if((['free','axes'].includes(drawing.mode)&&drawing.points.length===3)||drawing.mode==='polygon'&&drawing.points.length>=2)shape={mode:drawing.mode,points:[...drawing.points,p]};
     else shape=null;
   }
   function lens(){
@@ -90,7 +95,7 @@ export default {render({el,model}){
     const p=hover,sx=Math.max(0,p.x-half),sy=Math.max(0,p.y-half),ex=Math.min(image.width,p.x+half),ey=Math.min(image.height,p.y+half);
     if(ex>sx&&ey>sy)g.drawImage(image,sx,sy,ex-sx,ey-sy,(sx-p.x)*mag+mid,(sy-p.y)*mag+mid,(ex-sx)*mag,(ey-sy)*mag);
     let points=shape?corners(shape):drawing?[...drawing.points,drawing.cursor]:[];
-    g.save();g.strokeStyle=purple;g.lineWidth=.75;g.setLineDash([5,4]);g.beginPath();poly(g,points.map(v=>({x:(v.x-p.x)*mag+mid,y:(v.y-p.y)*mag+mid})),!!shape||drawing?.mode==='free'&&points.length>2);g.stroke();g.restore();
+    g.save();g.strokeStyle=purple;g.lineWidth=.75;g.setLineDash([5,4]);g.beginPath();path(g,points.map(v=>({x:(v.x-p.x)*mag+mid,y:(v.y-p.y)*mag+mid})),shape?.mode||drawing?.mode,!!shape||drawing?.mode==='free'&&points.length>2);g.stroke();g.restore();
     g.beginPath();g.moveTo(mid-20,mid);g.lineTo(mid-5,mid);g.moveTo(mid+5,mid);g.lineTo(mid+20,mid);g.moveTo(mid,mid-20);g.lineTo(mid,mid-5);g.moveTo(mid,mid+5);g.lineTo(mid,mid+20);g.strokeStyle='#fff';g.lineWidth=.75;g.stroke();
     $('coords').textContent=`X ${p.x.toFixed(2)}   Y ${p.y.toFixed(2)} px`;
     panel.hidden=false;
@@ -99,12 +104,15 @@ export default {render({el,model}){
     if(!image){canvas.hidden=true;for(const id of ['undo','clear','copy','crop','resetCrop'])$(id).disabled=true;return;}canvas.hidden=false;
     ctx.clearRect(0,0,canvas.width,canvas.height);ctx.save();const box=bounds();ctx.translate(pad-box.x,pad-box.y);ctx.drawImage(image,box.x,box.y,box.width,box.height,box.x,box.y,box.width,box.height);
     ctx.strokeStyle=purple;ctx.lineWidth=.75/zoom;ctx.setLineDash([5/zoom,4/zoom]);ctx.beginPath();
-    if(shape)poly(ctx,corners(shape));else if(drawing)poly(ctx,[...drawing.points,drawing.cursor],drawing.mode!=='rectangle'&&drawing.points.length>1);
+    if(shape)path(ctx,corners(shape),shape.mode);else if(drawing)path(ctx,[...drawing.points,drawing.cursor],drawing.mode,drawing.mode!=='rectangle'&&drawing.points.length>1);
     ctx.stroke();ctx.setLineDash([]);
+    if(shape?.mode==='axes'){const points=shape.points,lengths=[Math.hypot(points[1].x-points[0].x,points[1].y-points[0].y),Math.hypot(points[3].x-points[2].x,points[3].y-points[2].y)],long=lengths[0]>=lengths[1]?0:1;ctx.font=`${12/zoom}px sans-serif`;ctx.fillStyle=purple;for(let i=0;i<2;i++){const a=points[i*2],b=points[i*2+1],length=lengths[i]||1;ctx.fillText(i===long?'Long':'Short',(a.x+b.x)/2-(b.y-a.y)/length*8/zoom,(a.y+b.y)/2+(b.x-a.x)/length*8/zoom);}}
     if(cropDraft){ctx.strokeStyle='#40e0d0';ctx.lineWidth=1/zoom;ctx.setLineDash([6/zoom,4/zoom]);ctx.strokeRect(cropDraft.x,cropDraft.y,cropDraft.width,cropDraft.height);ctx.setLineDash([]);}
     if(shape&&!drawing)for(const h of handles(shape,zoom)){ctx.beginPath();ctx.arc(h.x,h.y,4/zoom,0,Math.PI*2);ctx.fillStyle=purple;ctx.fill();ctx.strokeStyle='#fff';ctx.lineWidth=.75/zoom;ctx.stroke();}
     ctx.restore();const measurement=shape&&measure(shape);
-    $('reading').textContent=(cropping?'Drag to crop the useful area. ':drawing?`Click corner ${drawing.points.length+1}${drawing.mode==='polygon'?' · double-click or Esc to close':` of ${drawing.mode==='free'?4:3}`}. `:'')+(measurement?`${shape.mode==='polygon'?'Bounding spans ':''}${measurement.width.toFixed(2)} × ${measurement.thickness.toFixed(2)} px · Area ${measurement.area.toFixed(2)} px²`:drawing?'':'Click the first corner.');
+    const prompt=cropping?'Drag to crop the useful area. ':drawing?(drawing.mode==='axes'?['Click the first axis start. ','Click the first axis end. ','Click the second axis start. ','Click the second axis end. '][drawing.points.length]:`Click corner ${drawing.points.length+1}${drawing.mode==='polygon'?' · double-click or Esc to close':` of ${drawing.mode==='free'?4:3}`}. `):'';
+    const reading=measurement?(shape.mode==='axes'?`Long ${measurement.width.toFixed(2)} px · Short ${measurement.thickness.toFixed(2)} px`:`${shape.mode==='polygon'?'Bounding spans ':''}${measurement.width.toFixed(2)} × ${measurement.thickness.toFixed(2)} px · Area ${measurement.area.toFixed(2)} px²`):drawing?'':calibration()?'Click either axis’s first endpoint.':'Click the first corner.';
+    $('reading').textContent=prompt+reading;
     $('crop').disabled=false;$('crop').textContent=cropping?'Cancel crop':'Crop';$('resetCrop').disabled=!crop;
     $('undo').disabled=!cropping&&!drawing&&!active&&!model.get('can_undo');$('clear').disabled=!shape&&!drawing;$('copy').disabled=!measurement||!!drawing;
     lens();
@@ -119,9 +127,9 @@ export default {render({el,model}){
     if(!valid(candidate)){$('hint').textContent='The polygon must enclose positive area without crossing itself. Undo the last corner to adjust it.';return;}
     const previous=drawing.previous;shape=candidate;drawing=null;hover=null;commit(previous);draw();
   }
-  function modeHint(){return $('mode').value==='polygon'?'Click any number of corners. Double-click or Esc closes the polygon. Bounding spans follow the first edge.':$('mode').value==='free'?'Click four corners in perimeter order. Third corner is free.':$('mode').value==='rectangle'?'Click three corners; the third defines perpendicular thickness.':'Three clicks create a rectangle; optionally click a fourth corner for a free outline.';}
+  function modeHint(){if(calibration())return 'Click two endpoints per axis (four clicks), in either order. Choose the clearest spans. Long/short are inferred; drag endpoints to refine.';return $('mode').value==='polygon'?'Click any number of corners. Double-click or Esc closes the polygon. Bounding spans follow the first edge.':$('mode').value==='free'?'Click four corners in perimeter order. Third corner is free.':$('mode').value==='rectangle'?'Click three corners; the third defines perpendicular thickness.':'Three clicks create a rectangle; optionally click a fourth corner for a free outline.';}
   function commit(previous){
-    if(shape&&!valid(shape)){shape=previous;$('hint').textContent='Keep a non-crossing outline inside the image.';draw();return;}
+    if(shape&&!valid(shape)){shape=previous;$('hint').textContent=calibration()?'Keep two non-zero axes inside the image.':'Keep a non-crossing outline inside the image.';draw();return;}
     model.send({action:'measure',image_id:imageId,shape:clone(shape)});
     $('hint').textContent='Saving measurement…';
   }
@@ -142,17 +150,17 @@ export default {render({el,model}){
     if(drawing?.mode==='polygon'&&e.detail>1)return;
     if(drawing){
       const q=bounded(p),points=drawing.points;
-      if(points.length&&Math.hypot(q.x-points.at(-1).x,q.y-points.at(-1).y)<.5)return;
+      if(points.length&&!(drawing.mode==='axes'&&points.length===2)&&Math.hypot(q.x-points.at(-1).x,q.y-points.at(-1).y)<.5)return;
       draft(q);
-      const complete=drawing.mode!=='polygon'&&points.length===(drawing.mode==='free'?3:2);
+      const complete=drawing.mode!=='polygon'&&points.length===(['free','axes'].includes(drawing.mode)?3:2);
       if(complete){if(!valid(shape)){if(drawing.mode==='rectangle'&&drawing.auto){drawing.mode='free';points.push(q);shape=null;$('hint').textContent='The rectangle extends outside the image. Click a fourth corner to finish a free outline.';draw();return;}$('hint').textContent='Choose a non-crossing outline with positive area, inside the image.';return;}const previous=drawing.previous;drawing=null;hover=null;commit(previous);}
       else points.push(q);
       draw();return;
     }
     const target=hit(p);
     if(target){active={key:target.key,start:p,original:clone(shape),moved:false,offset:target.anchor?{x:p.x-target.anchor.x,y:p.y-target.anchor.y}:null};hover=target.anchor||null;canvas.setPointerCapture(e.pointerId);}
-    else if(shape?.construction&&$('mode').value==='auto'){fourth(p);return;}
-    else{drawing={mode:$('mode').value==='auto'?'rectangle':$('mode').value,auto:$('mode').value==='auto',points:[bounded(p)],cursor:bounded(p),previous:clone(shape)};shape=null;hover=bounded(p);$('hint').textContent=modeHint()+' Undo steps back one corner.';}
+    else if(shape?.construction&&drawingMode()==='auto'){fourth(p);return;}
+    else{drawing={mode:drawingMode()==='auto'?'rectangle':drawingMode(),auto:drawingMode()==='auto',points:[bounded(p)],cursor:bounded(p),previous:clone(shape)};shape=null;hover=bounded(p);$('hint').textContent=modeHint()+' Undo steps back one corner.';}
     draw();
   };
   const move=e=>{
@@ -174,7 +182,7 @@ export default {render({el,model}){
   const up=()=>{
     if(cropStart){const next=cropDraft;cropStart=null;cropDraft=null;if(next.width>1&&next.height>1)saveCrop(next);else{$('hint').textContent='Drag a crop with positive width and height.';draw();}return;}
     if(!active)return;const action=active;active=null;hover=null;
-    if(!action.moved){shape=action.original;if(action.key==='move'&&shape?.construction&&$('mode').value==='auto')fourth(action.start);else draw();return;}
+    if(!action.moved){shape=action.original;if(action.key==='move'&&shape?.construction&&drawingMode()==='auto')fourth(action.start);else draw();return;}
     commit(action.original);draw();
   };
   canvas.addEventListener('dblclick',e=>{if(drawing?.mode==='polygon'){e.preventDefault();closePolygon();}});
@@ -203,6 +211,8 @@ export default {render({el,model}){
     catch{const input=document.createElement('textarea');input.value=text;el.append(input);input.select();const copied=document.execCommand('copy');input.remove();$('hint').textContent=copied?'Copied two pixel values.':'Clipboard unavailable.';}};
   function sync(){
     const nextId=model.get('image_id'),nextUri=model.get('image_uri'),nextCrop=model.get('crop');
+    if(calibration()!==lastCalibration){lastCalibration=calibration();drawing=null;active=null;hover=null;}
+    $('mode').closest('label').hidden=calibration();$('clear').textContent=calibration()?'New axes':'New outline';
     const cropChanged=JSON.stringify(nextCrop)!==JSON.stringify(crop);
     $('hint').textContent=model.get('status')||modeHint();
     if(nextId!==imageId||nextUri!==uri){
