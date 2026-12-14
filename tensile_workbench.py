@@ -1633,11 +1633,16 @@ class TensileWorkbench:
             button = w.Button(description=label, tooltip=tooltip, layout=w.Layout(width='auto', flex='0 1 auto'))
             button.on_click(lambda _, key=key: self._open_workspace_settings(key))
             self.workspace_tool_buttons[key] = button
+        self.reduction_area = None
+        self.reduction_area_host = w.VBox()
+        area_button = w.Button(description='Reduction in area', tooltip='Measure microscope images and calculate calibrated fracture areas.', layout=w.Layout(width='auto', flex='0 1 auto'))
+        area_button.on_click(lambda _: self._open_reduction_area())
+        self.workspace_tool_buttons['area'] = area_button
         actions = self._row(list(self.workspace_tool_buttons.values()))
         actions.add_class('tw-workspace-actions')
         self.workspace_tools = w.VBox([w.HTML(review_selector_css('tw-workspace-actions',
-            ('workspace_order', 'workspace_colours', 'workspace_variables', 'workspace_gauge'))
-            + compact_button_css('tw-labels-shortcut', 'workspace_colours')), actions, self.workspace_popup.ui],
+            ('workspace_order', 'workspace_colours', 'workspace_variables', 'workspace_gauge', 'workspace_area'))
+            + compact_button_css('tw-labels-shortcut', 'workspace_colours')), actions, self.workspace_popup.ui, self.reduction_area_host],
             layout=w.Layout(width='100%', min_width='0', margin='8px 0 12px'))
         self.plot_labels_button = w.Button(description='Labels and colours',
             tooltip=self.workspace_tool_buttons['colours'].tooltip, layout=w.Layout(width='auto', flex='0 1 auto'))
@@ -2062,6 +2067,27 @@ class TensileWorkbench:
         finally:
             self._paused = old
         self._changed()
+
+    def _open_reduction_area(self):
+        if self.workspace_popup.close() is False:
+            return
+        from tensile_reduction_area_view import ReductionAreaView
+        if self.reduction_area is None:
+            self.reduction_area = ReductionAreaView(self.w, self.store,
+                lambda: self.session.specimen_variable_catalogue(self.session.files),
+                on_saved=self._reduction_area_saved)
+            self.reduction_area_host.children = (self.reduction_area.popup.ui,)
+        try:
+            self.reduction_area.open()
+        except Exception as error:
+            self.save_status.value = '<b>Could not open reduction in area:</b> ' + escape(str(error))
+
+    def _reduction_area_saved(self):
+        self.session.set_project(self.store.data)
+        self._variable_options()
+        self.specimen_charts.refresh_variables()
+        self._specimen_variables_force = True
+        self._show_saved()
 
     def _open_workspace_settings(self, key):
         if self.workspace_popup.close() is False:

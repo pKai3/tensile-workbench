@@ -107,6 +107,13 @@ def thumbnail(family):
         marks = ('<path class="tw-sketch-blue" d="M12 26h22q10 0 15 10h30q5-10 15-10h22v32H94q-10 0-15-10H49q-5 10-15 10H12Z"/>'
                  '<path class="tw-sketch-green" d="M49 16v11m30-11v11M49 20h30m-24-4-6 4 6 4m18-8 6 4-6 4"/>'
                  '<path class="tw-sketch-orange" d="M37 65v12m54-12v12M37 72h54m-48-4-6 4 6 4m42-8 6 4-6 4"/>')
+    elif family == 'workspace_area':
+        axes = ''
+        marks = ('<path class="tw-sketch-blue" d="M18 14h92v54H18Z"/>'
+                 '<path class="tw-sketch-orange" stroke-dasharray="4 3" d="m42 26 44-5 5 30-44 5Z"/>'
+                 '<g class="tw-sketch-green" fill="currentColor"><circle cx="36" cy="20" r="3"/>'
+                 '<circle cx="91" cy="15" r="3"/><circle cx="97" cy="57" r="3"/>'
+                 '<circle cx="41" cy="62" r="3"/></g>')
     elif family in ('display_static', 'display_interactive'):
         marks = ('<path class="tw-sketch-blue" d="M18 64Q24 27 36 24Q70 12 105 40"/>'
                  '<path class="tw-sketch-orange" stroke-dasharray="4 3" d="M18 64Q30 33 42 30Q75 21 109 49"/>')

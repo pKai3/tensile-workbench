@@ -1,0 +1,20 @@
+// Run with node tests/test_reduction_area_geometry.mjs (no npm dependencies).
+import assert from 'node:assert/strict';
+import {rectangleFromThree, measure, corners, handles, resize, world} from '../web/static/tensile-ra-measure.js';
+const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-7,`${a} != ${b}`);
+const a={x:100,y:100},b={x:400,y:200},c={x:350,y:350};
+const rect=rectangleFromThree(a,b,c).shape;
+near(measure(rect).width,Math.sqrt(100000));near(measure(rect).thickness,Math.sqrt(25000));near(measure(rect).area,50000);
+const skew={mode:'free',points:[{x:100,y:100},{x:400,y:100},{x:350,y:300},{x:100,y:300}]};
+near(measure(skew).area,55000);near(measure(skew).width,275);
+assert.notEqual(measure(skew).area,measure(skew).width*measure(skew).thickness);
+assert.equal(measure({...skew,points:[skew.points[0],skew.points[2],skew.points[1],skew.points[3]]}),null);
+const h=handles(rect,.5).find(v=>v.key==='se');
+assert.ok(Math.hypot(h.x-h.anchor.x,h.y-h.anchor.y)*.5>=22);
+const refined=resize(rect,'se',world(rect.w/2+10,rect.h/2+20,rect));
+near(measure(refined).width,rect.w+10);near(measure(refined).thickness,rect.h+20);
+near(corners(refined)[0].x,corners(rect)[0].x);near(corners(refined)[0].y,corners(rect)[0].y);
+const freeRefined=resize(skew,'3',{x:120,y:310});
+assert.deepEqual(freeRefined.points[3],{x:120,y:310});assert.deepEqual(skew.points[3],{x:100,y:300});
+assert.equal(rectangleFromThree(a,a,b),null);
+console.log('Geometry checks passed: rotated rectangle, free area, crossing rejection, offset handles and resizing.');

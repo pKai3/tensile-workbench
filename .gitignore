@@ -61,3 +61,6 @@ Thumbs.db
 /workbench-release.json
 /.tensile-environment.json
 /.tensile-update.lock
+
+# Copied microscopy originals are private research assets, beside their project.
+/*.project.images/

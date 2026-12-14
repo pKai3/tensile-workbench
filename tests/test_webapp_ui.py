@@ -126,6 +126,18 @@ class WebAppTests(unittest.TestCase):
         self.assertEqual(app.controls['renderer'].value, 'plotly')
         self.assertEqual(app.individual_display.value, 'both')
 
+    def test_reduction_area_opens_next_to_gauge_without_recalculation(self):
+        app=self.make_app()
+        self.assertEqual(list(app.workspace_tool_buttons)[-2:],['gauge','area'])
+        self.assertIsNone(app.reduction_area)
+        with patch.object(app,'_refresh_properties') as calculate:
+            app.workspace_tool_buttons['area'].click()
+            self.assertIsNotNone(app.reduction_area)
+            self.assertEqual(app.reduction_area.popup.overlay.layout.display,'flex')
+            app.reduction_area.popup.done.click()
+            self.assertEqual(app.reduction_area.popup.overlay.layout.display,'none')
+        calculate.assert_not_called()
+
     def test_advanced_notebook_mode_is_still_available(self):
         with patch.object(launch_workbench.subprocess, 'call', return_value=0) as call, redirect_stdout(io.StringIO()):
             self.assertEqual(launch_workbench.main(['--notebook', '--no-browser']), 0)

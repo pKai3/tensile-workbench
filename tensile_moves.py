@@ -39,7 +39,8 @@ def references(project):
     for ident, variable in project.get('group_variables', {}).items():
         groups.update(g for g, value in variable.get('values', {}).items()
                       if ident != SPECIMEN_COUNT or value > variable.get('minimums', {}).get(g, 0))
-    specimens = set()
+    specimens = {entry['specimen_id'] for entry in project.get('reduction_in_area', {}).get('images', {}).values()
+                 if entry.get('specimen_id')}
     for variable in project.get('specimen_variables', {}).values():
         specimens.update(variable.get('values', {}))
     for block in [project, *(g.get('definition', {}) for g in graph_blocks(project))]:
@@ -293,6 +294,10 @@ def migrate_settings(project, proposal, *, audit=True):
             remap_keys(variable, 'values', groups)
     for variable in result.get('specimen_variables', {}).values():
         remap_keys(variable, 'values', specimens)
+    area = result.get('reduction_in_area', {})
+    remap_keys(area, 'selected', specimens)
+    for entry in area.get('images', {}).values():
+        entry['specimen_id'] = specimens.get(entry.get('specimen_id'), entry.get('specimen_id', ''))
     for key in SPECIMEN_MAPS:
         remap_keys(result, key, specimens)
         remap_keys(result.get(DISABLED, {}), key, specimens)
@@ -354,6 +359,13 @@ def forget_group(project, group, *, live_groups=()):
     result = deepcopy(project)
     def owned(ident):
         return under(ident, group) and not any(under(ident, live) for live in live_groups)
+    area = result.get('reduction_in_area', {})
+    for entry in area.get('images', {}).values():
+        if owned(entry.get('specimen_id', '')):
+            entry['specimen_id'] = ''
+            entry['match_note'] = 'Previous specimen group was forgotten; choose a specimen.'
+    if 'selected' in area:
+        area['selected'] = {ident: value for ident, value in area['selected'].items() if not owned(ident)}
     result.get('display_names', {}).pop(group, None)
     result.get('uts_processing_group_overrides', {}).pop(group, None)
     for variable in result.get('group_variables', {}).values():
