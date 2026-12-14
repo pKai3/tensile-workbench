@@ -7,10 +7,28 @@ calibration live in the Workbench project; no separate spreadsheet is needed.
    images in its subfolders are imported as well. **Upload image** imports a
    single image; **Or import from a folder path** supports a local server path.
    Workbench keeps an original copy of every image, including its metadata.
-2. Check the suggested specimen and image role. Filename matches are accepted
-   only when unique. For example, `AB-1.jpg` matches AB specimen 1, and
-   `AB-1-c.jpg` / `AB-1-c2.jpg` suggest its calibration image. Ambiguous names
-   remain unassigned. You can change the association at any time.
+2. Expand **Assign image folders to sample groups**. Choose one sample group
+   for an imported folder. If you select a parent containing folders, assign
+   each immediate subfolder separately; deeper images stay with that subfolder.
+   Images directly inside the selected parent have their own assignment row.
+   Only groups in the current analysis are offered.
+
+   Each folder has a **Match filenames by** dropdown. Its default is **Operator
+   specimen number**: `AB-1.jpg` matches operator specimen 1 within the assigned
+   group, even when its CSV export row has a different number. Other choices
+   are **CSV/export row number**, **Specimen label** (ignoring punctuation and
+   case), or **Manual assignment**. Export numbering uses the known Instron
+   export identity; it does not guess a row number from an arbitrary filename.
+   `AB-1-c.jpg` / `AB-1-c2.jpg` suggest calibration images. Matches must be unique;
+   ambiguous and missing identities remain unassigned.
+
+   Check the suggested specimen and role. The specimen dropdown contains only
+   specimens in the current analysis and narrows to the image's assigned group.
+   Changing a folder's matching method recalculates its automatic matches but
+   preserves explicit manual selections that still belong to that group.
+   Single-image uploads suggest a unique operator-number match; use **Sample
+   group** and **Specimen** to adjust it. Existing saved links outside the current
+   analysis remain stored without appearing as available specimen choices.
 3. On the calibration image, click three corners in perimeter order. The first
    side defines width and angle; the third sets perpendicular thickness.
    Three clicks save a rectangle. An optional fourth click converts the outline
@@ -43,10 +61,19 @@ back through up to 50 saved outline edits per image, including clear operations;
 during construction it removes the most recent corner. **Copy pixels** copies
 just the two dimensions, separated by a tab, to two decimal places.
 
+To remove an imported image, select it and click **Remove image**. **Undo remove**
+restores the most recently removed image, including its outline and assignment;
+this also works after reopening the project. The source and stored copy are kept.
+Removing a selected fracture image withdraws its published RA. Removing a
+calibration withdraws dependent RA values until it is restored or replaced.
+Restoring an image does not overwrite a replacement calibration/result selected
+in the meantime.
+
 ## Saved files and moving projects
 
 The personal project JSON holds image identities, specimen links, calibration,
-outline geometry, Undo history and selected specimen results. Original image
+outline geometry, folder/group assignments, matching methods, Undo histories
+and selected specimen results. Original image
 bytes are stored next to it in `<project-name>.images/reduction-area/`, named
 by SHA-256 content hash. Reimporting the same image does not duplicate it.
 Different images with the same filename remain separate records. Original

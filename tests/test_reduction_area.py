@@ -152,7 +152,9 @@ class ReductionAreaTests(unittest.TestCase):
         view._folder_event(widget,{'action':'finish','imported':1,'errors':[]},[])
         entry=view.repo.state['images'][view.images.value]
         self.assertEqual(entry['role'],'calibration')
-        self.assertEqual(entry['specimen_id'],self.catalogue[0]['id'])
+        self.assertEqual(entry['specimen_id'],'')
+        view._folder_rows[entry['folder']]['choice'].value='Project/AB'
+        self.assertEqual(view.repo.state['images'][view.images.value]['specimen_id'],self.catalogue[0]['id'])
         self.assertTrue((view.repo.assets/entry['asset']).is_file())
         view._folder_event(widget,{'action':'image','request_id':'bad','name':'bad.png'},[])
         self.assertIn('error',widget.send.call_args.args[0])
@@ -160,18 +162,24 @@ class ReductionAreaTests(unittest.TestCase):
     def test_specimen_links_follow_approved_move_and_forget(self):
         from tensile_moves import references, migrate_settings, forget_group
         cal,sample=self.prepared();self.repo.use_for_specimen(sample)
+        state=self.repo.state;state['folder_groups']={'batch:AB':'Project/AB'};self.repo.save(state)
         old=self.catalogue[0]['id'];new='Moved/AB/specimen_1.csv'
         self.assertIn(old,references(self.store.data)[1])
+        self.assertIn('Project/AB',references({KEY:self.repo.state})[0])
         proposal={'old':'Project/AB','new':'Moved/AB','mapping':{old:new}}
         moved=migrate_settings(self.store.data,proposal,audit=False)
         validate_state(moved[KEY])
         self.assertEqual(moved[KEY]['images'][cal]['specimen_id'],new)
+        self.assertEqual(moved[KEY]['images'][sample]['sample_group'],'Moved/AB')
+        self.assertEqual(moved[KEY]['folder_groups']['batch:AB'],'Moved/AB')
         self.assertEqual(moved[KEY]['selected'],{new:sample})
         self.assertIn(new,moved['specimen_variables'][VARIABLE]['values'])
         forgotten=forget_group(moved,'Moved/AB')
         validate_state(forgotten[KEY])
         self.assertEqual(forgotten[KEY]['images'][sample]['specimen_id'],'')
         self.assertEqual(forgotten[KEY]['selected'],{})
+        self.assertEqual(forgotten[KEY]['folder_groups']['batch:AB'],'')
+        self.assertEqual(forgotten[KEY]['images'][sample]['sample_group'],'')
         self.assertTrue((self.repo.assets/forgotten[KEY]['images'][sample]['asset']).is_file())
 
     def test_rectangle_construction_survives_fourth_corner_and_undo(self):
@@ -183,5 +191,123 @@ class ReductionAreaTests(unittest.TestCase):
         self.repo.undo(sample)
         self.assertEqual(self.repo.state['images'][sample]['shape'],shape)
         self.assertEqual(image_match('AB-1.png',[{**self.catalogue[0],'number':1.0}])[0],self.catalogue[0]['id'])
+
+
+    def test_remove_and_restore_keep_original_and_measurement_across_reopen(self):
+        cal,sample=self.prepared();self.repo.use_for_specimen(sample)
+        entry=deepcopy(self.repo.state['images'][sample]);asset=self.repo.assets/entry['asset']
+        original=asset.read_bytes();self.repo.remove(sample)
+        self.assertEqual(result_for(self.repo.state['images'][sample],self.repo.state)['status'],'Image removed')
+        self.assertEqual(self.store.data['specimen_variables'][VARIABLE]['values'],{})
+        self.assertEqual(asset.read_bytes(),original)
+        reopened=ReductionAreaStore(ProjectStore(self.store.path,self.store.defaults_path,backup_root=self.root/'backups'))
+        self.assertEqual(reopened.restore(),sample)
+        self.assertEqual(reopened.state['images'][sample]['shape'],entry['shape'])
+        self.assertIn(self.catalogue[0]['id'],reopened.store.data['specimen_variables'][VARIABLE]['values'])
+
+    def test_removed_calibration_withdraws_ra_and_preserves_replacement_on_restore(self):
+        cal,sample=self.prepared();self.repo.use_for_specimen(sample)
+        self.repo.remove(cal)
+        self.assertEqual(self.store.data['specimen_variables'][VARIABLE]['values'],{})
+        self.assertIn('removed',result_for(self.repo.state['images'][sample],self.repo.state)['status'])
+        other=self.repo.import_bytes('AB-1-c3.png',photo('purple'))
+        self.repo.update(other,shape=rectangle(900,480))
+        self.repo.update(sample,calibration_id=other)
+        value=self.store.data['specimen_variables'][VARIABLE]['values'][self.catalogue[0]['id']]
+        self.repo.restore()
+        self.assertEqual(self.repo.state['images'][sample]['calibration_id'],other)
+        self.assertEqual(self.store.data['specimen_variables'][VARIABLE]['values'][self.catalogue[0]['id']],value)
+
+    def test_reimport_removed_image_restores_instead_of_duplicating(self):
+        _,sample=self.prepared();self.repo.remove(sample)
+        self.assertEqual(self.repo.import_bytes('again.png',photo('silver')),sample)
+        self.assertFalse(self.repo.state['images'][sample]['removed'])
+        self.assertEqual(self.repo.state['removal_history'],[])
+
+    def test_folder_assignments_use_operator_numbers_not_csv_rows(self):
+        from tensile_reduction_area import folder_identity
+        rows=[dict(id='Batch/Group-A/exports/curve_1.csv',label='Batch/Group-A · Batch_A_#4',
+                   operator_label='Batch_A_#4',number=None,group='Batch/Group-A'),
+              dict(id='Batch/Group-A/exports/curve_2.csv',label='Batch/Group-A · Batch_A_#1',
+                   operator_label='Batch_A_#1',number=None,group='Batch/Group-A')]
+        key,label=folder_identity('Photos/A/A-1.jpg','batch')
+        one=self.repo.import_bytes('A-1.jpg',photo('blue'),folder=key,folder_name=label,catalogue=rows)
+        two=self.repo.import_bytes('A-4.jpg',photo('green'),folder=key,folder_name=label,catalogue=rows)
+        self.assertEqual(self.repo.state['images'][one]['specimen_id'],'')
+        self.assertEqual(self.repo.assign_folder(key,'Batch/Group-A',rows),2)
+        self.assertEqual(self.repo.state['images'][one]['specimen_id'],rows[1]['id'])
+        self.assertEqual(self.repo.state['images'][two]['specimen_id'],rows[0]['id'])
+        ambiguous=rows+[dict(rows[1],id='Batch/Group-A/exports/retest.csv')]
+        self.assertEqual(image_match('A-1.jpg',ambiguous,group='Batch/Group-A')[0],'')
+        self.assertEqual(image_match('A-x.jpg',rows,group='Batch/Group-A')[0],'')
+        self.assertEqual(image_match('A-9.jpg',rows,group='Batch/Group-A')[0],'')
+        # Missing operator identity must not fall back to an export filename number.
+        unknown=[dict(rows[0],operator_label='',number=None)]
+        self.assertEqual(image_match('A-1.jpg',unknown,group='Batch/Group-A')[0],'')
+
+    def test_matching_method_dropdown_persists_and_keeps_manual_assignments(self):
+        import ipywidgets as w
+        rows=[dict(id='Batch/Group/exports/curve_1.csv',label='Batch/Group · Batch_#4',
+                   operator_label='Batch_#4',number=None,export_number=1,group='Batch/Group'),
+              dict(id='Batch/Group/exports/curve_2.csv',label='Batch/Group · Batch_#1',
+                   operator_label='Batch_#1',number=None,export_number=2,group='Batch/Group')]
+        one=self.repo.import_bytes('sample-1.jpg',photo(),folder='batch:Photos',folder_name='Photos',catalogue=rows)
+        view=ReductionAreaView(w,self.store,lambda:rows)
+        view.open();self.addCleanup(view.popup.close)
+        row=view._folder_rows['batch:Photos']
+        self.assertEqual(row['method'].value,'operator_number')
+        row['choice'].value='Batch/Group'
+        self.assertEqual(view.repo.state['images'][one]['specimen_id'],rows[1]['id'])
+        row['method'].value='export_number'
+        self.assertEqual(view.repo.state['images'][one]['specimen_id'],rows[0]['id'])
+        row['method'].value='manual'
+        self.assertEqual(view.repo.state['images'][one]['specimen_id'],'')
+        view.specimen.value=rows[1]['id']
+        row['method'].value='operator_number'
+        self.assertEqual(view.repo.state['images'][one]['assignment_source'],'manual')
+        self.assertEqual(view.repo.state['images'][one]['specimen_id'],rows[1]['id'])
+        row['method'].value='export_number'
+        self.assertEqual(view.repo.state['images'][one]['specimen_id'],rows[1]['id'])
+        reopened=ReductionAreaStore(ProjectStore(self.store.path,self.store.defaults_path,backup_root=self.root/'backups'))
+        self.assertEqual(reopened.state['folder_match_by']['batch:Photos'],'export_number')
+        self.assertEqual(image_match('Batch_#4-c.jpg',rows,group='Batch/Group',match_by='specimen_label')[:2],(rows[0]['id'],'calibration'))
+        with self.assertRaises(ValueError):self.repo.assign_folder('batch:Photos','Batch/Group',rows,match_by='unknown')
+
+    def test_parent_folder_has_separate_assignment_for_each_subfolder(self):
+        root=self.root/'Photos'
+        for group,color in [('A','green'),('B','blue')]:
+            path=root/group/'nested';path.mkdir(parents=True);(path/(group+'-1.png')).write_bytes(photo(color))
+        (root/'direct.png').write_bytes(photo('red'))
+        imported,failed=self.repo.import_directory(root)
+        self.assertFalse(failed)
+        labels={self.repo.state['images'][ident]['folder_name'] for ident in imported}
+        self.assertEqual(labels,{'Photos','Photos/A','Photos/B'})
+        self.assertEqual(len({self.repo.state['images'][ident]['folder'] for ident in imported}),3)
+
+    def test_popup_lists_only_analysis_scope_and_remove_buttons_work(self):
+        import ipywidgets as w
+        cal,sample=self.prepared()
+        view=ReductionAreaView(w,self.store,lambda:self.catalogue,groups=lambda:['Project/AB'])
+        view.open();self.addCleanup(view.popup.close)
+        view.refresh(sample);view.remove_image.click()
+        self.assertNotIn(sample,[value for _,value in view.images.options])
+        self.assertFalse(view.undo_remove.disabled)
+        view.undo_remove.click();self.assertEqual(view.images.value,sample)
+        # Switching analysis changes the available specimen list, but keeps saved associations.
+        view._catalogue=[dict(id='Other/SR/coupon_1.csv',label='Other/SR · 1',number=1)]
+        view.groups=lambda:['Other/SR'];view.refresh(sample)
+        self.assertNotIn(self.catalogue[0]['id'],[value for _,value in view.specimen.options])
+        view.initial_width.value=5
+        self.assertEqual(view.repo.state['images'][sample]['specimen_id'],self.catalogue[0]['id'])
+
+    def test_last_image_removal_leaves_empty_controls_and_can_be_undone(self):
+        import ipywidgets as w
+        self.repo.import_bytes('AB-1.png',photo())
+        view=ReductionAreaView(w,self.store,lambda:self.catalogue)
+        view.open();self.addCleanup(view.popup.close)
+        view.remove_image.click()
+        self.assertIsNone(view.images.value);self.assertEqual(view.canvas.image_id,'')
+        self.assertTrue(view.remove_image.disabled)
+        view.undo_remove.click();self.assertIsNotNone(view.images.value)
 
 if __name__=='__main__':unittest.main()

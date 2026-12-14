@@ -7,6 +7,7 @@ import hashlib
 import io
 import math
 import re
+import uuid
 
 from PIL import Image, ImageOps
 from tensile_selection import valid_specimen_id
@@ -16,6 +17,10 @@ KEY = 'reduction_in_area'
 VARIABLE = 'microscope_reduction_in_area'
 FORMATS = {'JPEG': '.jpg', 'PNG': '.png', 'TIFF': '.tif', 'BMP': '.bmp', 'WEBP': '.webp'}
 EXTENSIONS = {'.jpg', '.jpeg', '.png', '.tif', '.tiff', '.bmp', '.webp'}
+MATCH_OPTIONS = [('Operator specimen number', 'operator_number'),
+                 ('CSV/export row number', 'export_number'),
+                 ('Specimen label', 'specimen_label'), ('Manual assignment', 'manual')]
+MATCH_METHODS = {value for _, value in MATCH_OPTIONS}
 
 
 def number(value, name, *, positive=False):
@@ -79,12 +84,31 @@ def validate_state(state):
         raise ValueError('Invalid image source folder.')
     for key, value in state.get('defaults', {}).items():
         number(value, key, positive=True)
+    removed = state.get('removal_history', [])
+    if (not isinstance(removed,list) or any(not isinstance(ident,str) for ident in removed)
+            or len(set(removed)) != len(removed)
+            or any(ident not in images or not isinstance(images[ident],dict) or not images[ident].get('removed') for ident in removed)):
+        raise ValueError('Invalid removed-image history.')
+    folders = state.get('folder_groups', {})
+    if not isinstance(folders,dict) or any(not isinstance(key,str) or not isinstance(group,str)
+            or group and not valid_specimen_id(group) for key,group in folders.items()):
+        raise ValueError('Invalid folder assignment.')
+    methods = state.get('folder_match_by', {})
+    if not isinstance(methods,dict) or any(not isinstance(key,str) or not isinstance(method,str) or method not in MATCH_METHODS
+            for key,method in methods.items()):
+        raise ValueError('Invalid filename matching method.')
     for ident, entry in images.items():
         if not isinstance(ident, str) or not re.fullmatch('[0-9a-f]{64}', ident) or not isinstance(entry, dict):
             raise ValueError('Invalid image identity.')
         if entry.get('asset') not in {ident+ext for ext in FORMATS.values()}:
             raise ValueError('Invalid stored image path.')
-        for key in ('name', 'source', 'match_note'):
+        if not isinstance(entry.get('removed',False),bool):
+            raise ValueError('Invalid removed-image flag.')
+        if not isinstance(entry.get('match_by','operator_number'),str) or entry.get('match_by','operator_number') not in MATCH_METHODS:
+            raise ValueError('Invalid filename matching method.')
+        if entry.get('sample_group') and not valid_specimen_id(entry['sample_group']):
+            raise ValueError('Invalid image sample group.')
+        for key in ('name', 'source', 'match_note', 'folder', 'folder_name', 'assignment_source'):
             if not isinstance(entry.get(key, ''), str):
                 raise ValueError('Invalid image metadata.')
         if entry.get('role') not in ('fracture', 'calibration'):
@@ -123,31 +147,77 @@ def validate_state(state):
             raise ValueError('Invalid selected specimen measurement.')
 
 
-def image_match(filename, catalogue):
-    stem = Path(filename).stem
+def catalogue_group(row):
+    return row.get('group') or row.get('label','').split(' · ')[0] or str(Path(row['id']).parent)
+
+
+def operator_number(row):
+    """Use the operator's specimen number, never a curve-export row index."""
+    value = row.get('number')
+    if isinstance(value,(int,float)) and not isinstance(value,bool) and math.isfinite(value) and float(value).is_integer():
+        return int(value)
+    label = row.get('operator_label',row.get('label','').split(' · ')[-1])
+    label = re.sub(r' \[[0-9a-f]{6}\]$', '', label)
+    if '/' in label:
+        return None
+    match = re.search(r'(?:^|[_\s#-])(\d+)$',label.strip())
+    return int(match[1]) if match else None
+
+
+def image_match(filename, catalogue, *, group='', match_by='operator_number'):
+    if match_by not in MATCH_METHODS:
+        raise ValueError('Choose a filename matching method.')
+    stem = Path(filename).stem.replace('–','-').replace('—','-')
     base = re.sub(r'[-_ ](?:c(?:al(?:ibration)?)?\d*|ref(?:erence)?\d*|fracture|broken)$', '', stem, flags=re.I)
     role = 'calibration' if base != stem and not re.search(r'[-_ ](?:fracture|broken)$', stem, re.I) else 'fracture'
+    if match_by == 'manual':
+        return '', role, 'Manual assignment selected; choose a specimen.'
     norm = lambda value: re.sub(r'[^a-z0-9]', '', value.casefold())
     key = norm(base)
+    image_number = re.search(r'(?:^|[-_ #])(\d+)$',base)
+    # Also accept compact names such as AB01, but never infer an image number from X.
+    if image_number is None:
+        image_number = re.search(r'(?<=[A-Za-z])(\d+)$',base)
+    number = int(image_number[1]) if image_number else None
+    image_prefix = norm(base[:image_number.start(1)].rstrip('-_ #')) if image_number else ''
     candidates = set()
     for row in catalogue:
-        ident, label = row['id'], row.get('label', '')
-        group = str(Path(ident).parent.name)
-        label_parts = label.split(' · ')
-        aliases = {norm(Path(ident).stem), norm(label), norm(label_parts[-1]), norm(group+'-'+Path(ident).stem)}
-        if row.get('number') is not None:
-            n = str(row['number'])
-            if isinstance(row['number'], (int,float)) and float(row['number']).is_integer():
-                n = str(int(row['number']))
-            aliases |= {norm(group+'-'+n), norm(label_parts[0].split('/')[-1]+'-'+n)}
-        if key and key in aliases:
-            candidates.add(ident)
+        row_group = catalogue_group(row)
+        if group and row_group != group:
+            continue
+        ident = row['id']
+        if match_by in ('operator_number','export_number') and number is not None:
+            candidate_number = operator_number(row) if match_by=='operator_number' else row.get('export_number')
+            if candidate_number != number:
+                continue
+            leaf = Path(row_group).name
+            group_aliases = {norm(leaf), norm(row_group), norm(re.split(r'[-_ ]+',leaf)[-1])}
+            if group or not image_prefix or image_prefix in group_aliases:
+                candidates.add(ident)
+        elif match_by=='specimen_label' or number is None and match_by=='operator_number':
+            # Exact nonnumeric operator labels remain useful, but CSV row numbers do not.
+            label = row.get('operator_label',row.get('label','').split(' · ')[-1])
+            if key and '/' not in label and key == norm(label):
+                candidates.add(ident)
     if len(candidates) == 1:
-        return next(iter(candidates)), role, 'Matched filename; check the specimen selection.'
-    return '', role, 'Ambiguous filename; choose a specimen.' if candidates else 'No filename match; choose a specimen.'
+        return next(iter(candidates)), role, 'Matched by '+dict((value,label.lower()) for label,value in MATCH_OPTIONS)[match_by]+' within sample group; check the specimen selection.'
+    return '', role, 'Ambiguous filename match; choose a specimen.' if candidates else 'No matching specimen; choose a specimen.'
+
+
+def active_images(state):
+    return {ident:entry for ident,entry in state['images'].items() if not entry.get('removed')}
+
+
+def folder_identity(relative_path, batch):
+    """One assignment per immediate subfolder, or the chosen root for direct images."""
+    parts = Path(str(relative_path).replace('\\','/')).parts
+    label = '/'.join(parts[:2] if len(parts)>2 else parts[:1])
+    return batch+':'+label,label
 
 
 def result_for(entry, state):
+    if entry.get('removed'):
+        return {'status':'Image removed'}
     if not entry.get('shape'):
         return {'status': 'Draw an outline'}
     raw = measure_shape(entry['shape'])
@@ -157,6 +227,8 @@ def result_for(entry, state):
         return {**raw, 'mm_per_px': scale, 'check_mm': check,
                 'check_error_pct': 100*(check/entry['check_thickness_mm']-1), 'status': 'Calibration available'}
     calibration = state['images'].get(entry.get('calibration_id'))
+    if calibration and calibration.get('removed'):
+        return {**raw, 'status':'Calibration image removed; choose another calibration or undo removal'}
     if not calibration or calibration['role'] != 'calibration' or not calibration.get('shape'):
         return {**raw, 'status': 'Choose a measured calibration image'}
     scale = calibration['reference_width_mm']/measure_shape(calibration['shape'])['width_px']
@@ -198,13 +270,15 @@ class ReductionAreaStore:
         publish_results(project)
         self.store.save(project, reason='reduction-in-area')
 
-    def import_bytes(self, name, data, *, source='', catalogue=None):
+    def import_bytes(self, name, data, *, source='', catalogue=None, folder='', folder_name=''):
         data = bytes(data)
         if len(data) > 80*1024*1024:
             raise ValueError('Image exceeds 80 MB.')
         ident = hashlib.sha256(data).hexdigest()
         state = self.state
         if ident in state['images']:
+            if state['images'][ident].get('removed'):
+                self.restore(ident)
             return ident
         with Image.open(io.BytesIO(data)) as image:
             fmt = image.format
@@ -216,7 +290,14 @@ class ReductionAreaStore:
                 raise ValueError('Image exceeds 60 megapixels.')
             normal = ImageOps.exif_transpose(image)
             width, height = normal.size
-        matched, role, note = image_match(name, catalogue if catalogue is not None else self.catalogue())
+        catalogue = catalogue if catalogue is not None else self.catalogue()
+        group = state.get('folder_groups',{}).get(folder,'')
+        match_by = state.get('folder_match_by',{}).get(folder,'operator_number')
+        matched, role, note = image_match(name, catalogue, group=group, match_by=match_by)
+        if folder and not group:
+            matched, note = '', 'Assign this image folder to a sample group.'
+        if matched and not group:
+            group = next(catalogue_group(row) for row in catalogue if row['id']==matched)
         asset = ident+FORMATS[fmt]
         self.assets.mkdir(parents=True, exist_ok=True)
         target = self.assets/asset
@@ -226,7 +307,9 @@ class ReductionAreaStore:
             atomic_bytes(target, data)
         state['images'][ident] = {**state['defaults'], 'asset': asset, 'name': Path(name).name,
             'source': str(source), 'image_width': width, 'image_height': height, 'role': role,
-            'specimen_id': matched, 'match_note': note, 'calibration_id': '', 'shape': None, 'undo': [],
+            'specimen_id': matched, 'sample_group': group, 'match_note': note,
+            'folder': folder, 'folder_name': folder_name, 'assignment_source': 'auto', 'match_by': match_by,
+            'calibration_id': '', 'shape': None, 'undo': [],
             'updated_at': datetime.now(timezone.utc).isoformat()}
         self.save(state)
         return ident
@@ -236,12 +319,15 @@ class ReductionAreaStore:
         if not directory.is_dir():
             raise ValueError('Choose an existing image folder.')
         catalogue = self.catalogue()
+        batch = uuid.uuid4().hex
         imported, failed = [], []
         for image in sorted(directory.rglob('*')):
             if image.is_symlink() or not image.is_file() or image.suffix.lower() not in EXTENSIONS or self.assets in image.parents:
                 continue
             try:
-                imported.append(self.import_bytes(image.name, image.read_bytes(), source=str(image), catalogue=catalogue))
+                folder, label = folder_identity(directory.name+'/'+image.relative_to(directory).as_posix(),batch)
+                imported.append(self.import_bytes(image.name, image.read_bytes(), source=str(image),
+                    catalogue=catalogue,folder=folder,folder_name=label))
             except (OSError, ValueError) as error:
                 failed.append((image.name, str(error)))
         state = self.state; state['source_directory'] = str(directory); self.save(state)
@@ -263,7 +349,7 @@ class ReductionAreaStore:
         entry = state['images'][ident]
         if 'shape' in changes and changes['shape'] != entry.get('shape'):
             entry['undo'] = (entry.get('undo', [])+[deepcopy(entry.get('shape'))])[-50:]
-        allowed = {'shape','role','specimen_id','calibration_id','initial_width_mm','initial_thickness_mm','reference_width_mm','check_thickness_mm'}
+        allowed = {'shape','role','specimen_id','sample_group','match_by','assignment_source','match_note','calibration_id','initial_width_mm','initial_thickness_mm','reference_width_mm','check_thickness_mm'}
         if set(changes)-allowed:
             raise ValueError('Unknown measurement field.')
         entry.update(changes)
@@ -287,3 +373,56 @@ class ReductionAreaStore:
             raise ValueError('Choose a specimen and measured calibration before using this RA.')
         state['selected'][entry['specimen_id']] = ident
         self.save(state)
+
+
+    def prepare_folders(self):
+        """Expose folder assignments for images imported before folder grouping existed."""
+        state=self.state; changed=False
+        for entry in state['images'].values():
+            source=entry.get('source','')
+            if source and not entry.get('folder') and str(Path(source).parent) not in ('','.'):
+                parent=Path(source).parent
+                entry.update(folder='legacy:'+parent.as_posix(),folder_name=parent.name)
+                changed=True
+        if changed:self.save(state)
+        return changed
+
+    def assign_folder(self, folder, group, catalogue=None, *, match_by=None):
+        catalogue=list(self.catalogue() if catalogue is None else catalogue)
+        if group and group not in {catalogue_group(row) for row in catalogue}:
+            raise ValueError('Choose a sample group in the current analysis with available specimens.')
+        state=self.state
+        match_by=match_by or state.get('folder_match_by',{}).get(folder,'operator_number')
+        if match_by not in MATCH_METHODS:raise ValueError('Choose a filename matching method.')
+        state.setdefault('folder_groups',{})[folder]=group
+        state.setdefault('folder_match_by',{})[folder]=match_by
+        count=0
+        valid={row['id'] for row in catalogue if catalogue_group(row)==group}
+        for ident,entry in active_images(state).items():
+            if entry.get('folder')!=folder:continue
+            entry.update(sample_group=group,match_by=match_by)
+            if group and entry.get('assignment_source')=='manual' and entry.get('specimen_id') in valid:
+                continue
+            matched,_,note=image_match(entry['name'],catalogue,group=group,match_by=match_by) if group else ('','','Assign this image folder to a sample group.')
+            entry.update(specimen_id=matched,match_note=note,assignment_source='auto')
+            count+=bool(matched)
+        for specimen,ident in list(state['selected'].items()):
+            if state['images'][ident]['specimen_id']!=specimen:del state['selected'][specimen]
+        self.save(state)
+        return count
+
+    def remove(self, ident):
+        state=self.state; entry=state['images'][ident]
+        if entry.get('removed'):return
+        entry['removed']=True
+        state.setdefault('removal_history',[]).append(ident)
+        self.save(state)
+
+    def restore(self, ident=None):
+        state=self.state; history=state.get('removal_history',[])
+        ident=ident or (history[-1] if history else None)
+        if not ident or not state['images'][ident].get('removed'):return None
+        state['images'][ident]['removed']=False
+        state['removal_history']=[item for item in history if item!=ident]
+        self.save(state)
+        return ident

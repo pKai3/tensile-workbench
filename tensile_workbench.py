@@ -691,7 +691,9 @@ class PreviewSession:
             rows = sorted(rows, key=specimen_sort_key)
             for record, label in zip(rows, self.engine.scatter_specimen_labels(rows)):
                 result.append({'id': specimen_id(record), 'label': group + ' · ' + label,
-                               'number': specimen_number(record)})
+                               'number': specimen_number(record), 'group': group,
+                               'operator_label': str(record.get('specimen_label') or ''),
+                               'export_number': record['_export_test_key'][2] if len(record.get('_export_test_key',()))==3 else None})
         return result
 
     def variable_provenance(self, state, *, scope='group'):
@@ -2074,8 +2076,8 @@ class TensileWorkbench:
         from tensile_reduction_area_view import ReductionAreaView
         if self.reduction_area is None:
             self.reduction_area = ReductionAreaView(self.w, self.store,
-                lambda: self.session.specimen_variable_catalogue(self.session.files),
-                on_saved=self._reduction_area_saved)
+                lambda: self.session.specimen_variable_catalogue(self.controls['groups'].value),
+                on_saved=self._reduction_area_saved, groups=lambda: list(self.controls['groups'].value))
             self.reduction_area_host.children = (self.reduction_area.popup.ui,)
         try:
             self.reduction_area.open()

@@ -1,12 +1,14 @@
 """Large microscope measurement popup, using the Workbench project store."""
 from html import escape
 from pathlib import Path
+import uuid
 
 import anywidget
 import traitlets
 
 from tensile_popup import SettingsPopup
-from tensile_reduction_area import ReductionAreaStore, result_for
+from tensile_reduction_area import (ReductionAreaStore, result_for, active_images, catalogue_group,
+                                    image_match, folder_identity, MATCH_OPTIONS)
 
 
 class ImageMeasurement(anywidget.AnyWidget):
@@ -39,10 +41,13 @@ class DirectoryImport(anywidget.AnyWidget):
 
 
 class ReductionAreaView:
-    def __init__(self, w, store, catalogue, on_saved=lambda: None):
+    def __init__(self, w, store, catalogue, on_saved=lambda: None, groups=None):
         self.w, self.on_saved = w, on_saved
         self.repo = ReductionAreaStore(store, catalogue)
         self.catalogue = catalogue
+        self.groups = groups
+        self._folder_rows = {}
+        self._folder_batch = uuid.uuid4().hex
         self._sync = False
         self._catalogue = []
         self.popup = SettingsPopup(w, width='1550px')
@@ -57,8 +62,16 @@ class ReductionAreaView:
         self.images = w.Dropdown(description='Image:', options=[], layout=w.Layout(width='65%', min_width='250px'))
         self.previous = w.Button(description='Previous', layout=w.Layout(width='auto'))
         self.next = w.Button(description='Next', layout=w.Layout(width='auto'))
+        self.remove_image = w.Button(description='Remove image', icon='trash', layout=w.Layout(width='auto'),
+            tooltip='Remove this image from the measurement list. Undo remove restores it; source files are kept.')
+        self.undo_remove = w.Button(description='Undo remove', icon='undo', disabled=True, layout=w.Layout(width='auto'))
+        self.folder_assignments = w.VBox(layout=w.Layout(width='100%'))
+        self.folder_panel = w.Accordion(children=[self.folder_assignments],selected_index=None)
+        self.folder_panel.set_title(0,'Assign image folders to sample groups')
         self.status = w.HTML()
         self.role = w.ToggleButtons(options=[('Fracture','fracture'),('Calibration','calibration')])
+        self.sample_group = w.Dropdown(description='Sample group:',options=[('Choose group','')],
+            layout=w.Layout(width='100%'),style={'description_width':'initial'})
         self.specimen = w.Dropdown(description='Specimen:', options=[('Unassigned','')],
                                    layout=w.Layout(width='100%'), style={'description_width':'initial'})
         self.match_note = w.HTML()
@@ -83,14 +96,14 @@ class ReductionAreaView:
         self.records = w.HTML()
         self.record_panel = w.Accordion(children=[self.records],selected_index=None)
         self.record_panel.set_title(0,'Saved measurements')
-        controls=w.VBox([self.role,self.specimen,self.match_note,self.fracture_fields,self.calibration_fields,
+        controls=w.VBox([self.role,self.sample_group,self.specimen,self.match_note,self.fracture_fields,self.calibration_fields,
                          self.results,self.use_result,self.source],layout=w.Layout(width='290px',min_width='240px',flex='0 0 290px'))
         self.path_panel = w.Accordion(children=[w.HBox([self.folder,self.import_folder],
             layout=w.Layout(flex_flow='row wrap',grid_gap='8px'))], selected_index=None)
         self.path_panel.set_title(0,'Or import from a folder path')
         self.ui=w.VBox([w.HBox([self.folder_picker,self.upload],layout=w.Layout(flex_flow='row wrap',grid_gap='8px')),
-            self.path_panel,
-            w.HBox([self.images,self.previous,self.next],layout=w.Layout(flex_flow='row wrap',grid_gap='8px')),self.status,
+            self.path_panel,self.folder_panel,
+            w.HBox([self.images,self.previous,self.next,self.remove_image,self.undo_remove],layout=w.Layout(flex_flow='row wrap',grid_gap='8px')),self.status,
             w.HBox([self.canvas,controls],layout=w.Layout(width='100%',min_width='0',grid_gap='16px',align_items='flex-start',flex_flow='row wrap')),
             self.record_panel],layout=w.Layout(width='100%',min_width='0'))
         self.ui.add_class('tw-ra-panel')
@@ -105,13 +118,16 @@ class ReductionAreaView:
         self.images.observe(self._select,names='value')
         self.previous.on_click(lambda _:self._step(-1));self.next.on_click(lambda _:self._step(1))
         self.canvas.on_msg(self._canvas_event)
+        self.remove_image.on_click(self._remove_image)
+        self.undo_remove.on_click(self._undo_remove)
         self.use_result.on_click(self._use_result)
         self.apply_calibration.on_click(self._apply_calibration)
-        for field in (self.role,self.specimen,self.calibration,self.initial_width,self.initial_thickness,self.reference_width,self.check_thickness):
+        for field in (self.role,self.sample_group,self.specimen,self.calibration,self.initial_width,self.initial_thickness,self.reference_width,self.check_thickness):
             field.observe(self._fields,names='value')
 
     def open(self):
         self._catalogue=self.catalogue()
+        if self.repo.prepare_folders():self.on_saved()
         self.folder.value=self.repo.state.get('source_directory','')
         self.refresh()
         self.popup.open('Reduction in area', [self.ui], height='88vh')
@@ -124,27 +140,39 @@ class ReductionAreaView:
         self.refresh(self.images.value, reload_image=False)
 
     def refresh(self, selected=None, *, reload_image=True):
-        state=self.repo.state; images=state['images']; previous=self.images.value
+        state=self.repo.state; images=active_images(state); previous=self.images.value
         self._sync=True
         try:
             self.images.options=[(entry['name']+' — '+entry['role'],ident) for ident,entry in images.items()]
             ident=selected if selected in images else previous if previous in images else next(iter(images),None)
             self.images.value=ident
-            options=[('Unassigned','')]+[(row['label'],row['id']) for row in self._catalogue]
             entry=images.get(ident)
-            if entry and entry['specimen_id'] and entry['specimen_id'] not in {value for _,value in options}:
-                options.append((entry['specimen_id']+' (unavailable)',entry['specimen_id']))
-            self.specimen.options=options
+            groups=list(self.groups()) if self.groups else list(dict.fromkeys(catalogue_group(row) for row in self._catalogue))
+            self.sample_group.options=[('Choose group','')]+[(group,group) for group in groups]
+            group=entry.get('sample_group','') if entry else ''
+            self.sample_group.value=group if group in groups else ''
+            rows=[row for row in self._catalogue if not group or catalogue_group(row)==group]
+            self.specimen.options=[('Unassigned','')]+[(row['label'],row['id']) for row in rows]
+            self.remove_image.disabled=not ident
+            self.undo_remove.disabled=not state.get('removal_history')
+            self._draw_folder_assignments(state,groups)
             calibration_options=[('Choose calibration','')]+[(item['name'],key) for key,item in images.items()
                 if item['role']=='calibration' and key!=ident]
+            if entry and entry.get('calibration_id') in state['images'] and entry['calibration_id'] not in images:
+                removed=state['images'][entry['calibration_id']]
+                calibration_options.append((removed['name']+' (removed)',entry['calibration_id']))
             self.calibration.options=calibration_options
             self.previous.disabled=not ident or list(images).index(ident)==0
             self.next.disabled=not ident or list(images).index(ident)==len(images)-1
             if entry:
-                self.role.value=entry['role'];self.specimen.value=entry['specimen_id']
+                self.role.value=entry['role']
+                self.specimen.value=entry['specimen_id'] if entry['specimen_id'] in {row['id'] for row in rows} else ''
                 self.calibration.value=entry.get('calibration_id','') if entry.get('calibration_id','') in dict((value,label) for label,value in calibration_options) else ''
                 for key,field in self._dimension_fields().items():field.value=entry[key]
-                self.match_note.value='<small>'+escape(entry.get('match_note',''))+'</small>'
+                note=entry.get('match_note','')
+                if entry['specimen_id'] and entry['specimen_id'] not in {row['id'] for row in rows}:
+                    note='Saved assignment is outside this analysis: '+entry['specimen_id']
+                self.match_note.value='<small>'+escape(note)+'</small>'
                 self.fracture_fields.layout.display='' if entry['role']=='fracture' else 'none'
                 self.calibration_fields.layout.display='' if entry['role']=='calibration' else 'none'
                 result=result_for(entry,state)
@@ -159,6 +187,7 @@ class ReductionAreaView:
                 self.source.value='<small style="overflow-wrap:anywhere">Stored copy: '+escape(str(self.repo.assets/entry['asset']))+'</small>'
             else:
                 self.results.value='Import an image to begin.';self.source.value='';self.use_result.disabled=True
+                self.match_note.value='';self.fracture_fields.layout.display='none';self.calibration_fields.layout.display='none'
             with self.canvas.hold_sync():
                 if reload_image or self.canvas.image_id!=(ident or ''):
                     self.canvas.image_uri=self.repo.image_uri(ident) if entry else ''
@@ -179,22 +208,90 @@ class ReductionAreaView:
             except Exception as error:self._message(error,True)
 
     def _step(self,direction):
-        keys=list(self.repo.state['images'])
+        keys=list(active_images(self.repo.state))
         if self.images.value in keys:
             index=keys.index(self.images.value)+direction
             if 0<=index<len(keys):self.images.value=keys[index]
 
-    def _fields(self,_):
+    def _fields(self, change):
         if self._sync or not self.images.value:return
+        owner=change['owner']
         try:
-            self.repo.update(self.images.value,role=self.role.value,specimen_id=self.specimen.value,
-                calibration_id=self.calibration.value,**{key:field.value for key,field in self._dimension_fields().items()})
+            if owner is self.sample_group:
+                group=self.sample_group.value
+                matched,_,note=image_match(self.repo.state['images'][self.images.value]['name'],self._catalogue,group=group,match_by=self.repo.state['images'][self.images.value].get('match_by','operator_number')) if group else ('','','Choose a sample group or specimen.')
+                changes=dict(sample_group=group,specimen_id=matched,match_note=note,assignment_source='auto')
+            elif owner is self.specimen:
+                selected=self.specimen.value
+                group=next((catalogue_group(row) for row in self._catalogue if row['id']==selected),self.sample_group.value)
+                changes=dict(sample_group=group,specimen_id=selected,assignment_source='manual',match_note='Specimen selected manually.' if selected else 'Left unassigned manually.')
+            else:
+                fields={**self._dimension_fields(),'role':self.role,'calibration_id':self.calibration}
+                changes={key:field.value for key,field in fields.items() if field is owner}
+            if changes:self.repo.update(self.images.value,**changes)
             self._after_save();self._message('Saved.')
+        except Exception as error:self._message(error,True)
+
+    def _draw_folder_assignments(self,state,groups):
+        folders={}
+        for entry in active_images(state).values():
+            if entry.get('folder'):
+                folders.setdefault(entry['folder'],[]).append(entry)
+        for key in list(self._folder_rows):
+            if key not in folders:
+                row=self._folder_rows.pop(key)
+                for widget in row['ui'].children:widget.close()
+                row['ui'].close()
+        for key,entries in folders.items():
+            if key not in self._folder_rows:
+                name=self.w.HTML(layout=self.w.Layout(flex='1 1 200px'))
+                choice=self.w.Dropdown(description='Group:',options=[('Choose sample group','')],
+                    layout=self.w.Layout(width='40%',min_width='250px'),style={'description_width':'initial'})
+                choice.observe(lambda change,key=key:self._assign_folder(key,change),names='value')
+                method=self.w.Dropdown(description='Match filenames by:',options=MATCH_OPTIONS,
+                    layout=self.w.Layout(width='auto',min_width='310px'),style={'description_width':'initial'})
+                method.observe(lambda change,key=key:self._assign_folder(key,change),names='value')
+                row=self.w.HBox([name,choice,method],layout=self.w.Layout(width='100%',flex_flow='row wrap',align_items='center'))
+                self._folder_rows[key]=dict(ui=row,name=name,choice=choice,method=method)
+            row=self._folder_rows[key]
+            assigned=state.get('folder_groups',{}).get(key,'')
+            row['name'].value='<b>'+escape(entries[0].get('folder_name') or key)+'</b> · '+str(len(entries))+(' image' if len(entries)==1 else ' images')+(
+                '<br><small>Assigned outside this analysis: '+escape(assigned)+'</small>' if assigned and assigned not in groups else '')
+            row['choice'].options=[('Choose sample group','')]+[(group,group) for group in groups]
+            row['choice'].value=assigned if assigned in groups else ''
+            row['method'].value=state.get('folder_match_by',{}).get(key,'operator_number')
+        self.folder_assignments.children=tuple(self._folder_rows[key]['ui'] for key in folders)
+        self.folder_panel.layout.display='' if folders else 'none'
+        if any(not state.get('folder_groups',{}).get(key) for key in folders):self.folder_panel.selected_index=0
+
+    def _assign_folder(self, key, change):
+        if self._sync:return
+        try:
+            row=self._folder_rows[key]
+            count=self.repo.assign_folder(key,row['choice'].value,self._catalogue,match_by=row['method'].value)
+            self._after_save()
+            self._message(f'Folder assigned. {count} image-to-specimen matches; check any unassigned images.')
+        except Exception as error:self._message(error,True)
+
+    def _remove_image(self,_):
+        ident=self.images.value
+        if not ident:return
+        try:
+            state=self.repo.state;name=state['images'][ident]['name']
+            dependents=sum(entry.get('calibration_id')==ident for entry in active_images(state).values())
+            self.repo.remove(ident);self.refresh();self.on_saved()
+            self._message('Removed '+name+'. Undo remove restores it.'+(
+                f' {dependents} fracture images need another calibration until this image is restored.' if dependents else ''))
+        except Exception as error:self._message(error,True)
+
+    def _undo_remove(self,_):
+        try:
+            ident=self.repo.restore();self.refresh(ident);self.on_saved();self._message('Image and its saved measurement restored.')
         except Exception as error:self._message(error,True)
 
     def _canvas_event(self,_,content,buffers):
         ident=content.get('image_id')
-        if ident not in self.repo.state['images']:return
+        if ident not in active_images(self.repo.state):return
         try:
             if content.get('action')=='measure':self.repo.update(ident,shape=content.get('shape'))
             elif content.get('action')=='undo':self.repo.undo(ident)
@@ -217,14 +314,17 @@ class ReductionAreaView:
         action = message.get('action')
         if action == 'start':
             self._folder_first = None
+            self._folder_batch = uuid.uuid4().hex
             self._message('Copying selected images…')
         elif action == 'image':
             request = message.get('request_id')
             try:
                 if len(buffers) != 1:
                     raise ValueError('Image upload is incomplete.')
+                relative=message.get('relative_path',message.get('name','image'))
+                folder,label=folder_identity(relative,self._folder_batch)
                 ident = self.repo.import_bytes(message.get('name', 'image'), buffers[0],
-                    source=message.get('relative_path', ''))
+                    source=relative,folder=folder,folder_name=label)
                 self._folder_first = self._folder_first or ident
                 widget.send({'action':'ack','request_id':request})
             except Exception as error:
@@ -232,7 +332,7 @@ class ReductionAreaView:
         elif action == 'finish':
             self.refresh(self._folder_first); self.on_saved()
             errors = message.get('errors', [])
-            text = f"{message.get('imported', 0)} images imported; originals copied with the project."
+            text = f"{message.get('imported', 0)} images imported. Assign each folder to a sample group above."
             self._message(text + (' ' + '; '.join(str(error) for error in errors) if errors else ''))
 
     def _import_folder(self,_):
@@ -253,14 +353,14 @@ class ReductionAreaView:
         if not ident:self._message('Choose a calibration first.');return
         try:
             state=self.repo.state
-            for entry in state['images'].values():
+            for entry in active_images(state).values():
                 if entry['role']=='fracture' and not entry.get('calibration_id'):entry['calibration_id']=ident
             self.repo.save(state);self._after_save();self._message('Calibration assigned to previously uncalibrated fracture images.')
         except Exception as error:self._message(error,True)
 
     def _table(self,state):
         rows=[]
-        for ident,entry in state['images'].items():
+        for ident,entry in active_images(state).items():
             result=result_for(entry,state)
             cells=[entry['name'],entry['specimen_id'],entry['role'],
                 f"{result['width_px']:.2f}" if 'width_px' in result else '',

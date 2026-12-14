@@ -130,9 +130,10 @@ class WebAppTests(unittest.TestCase):
         app=self.make_app()
         self.assertEqual(list(app.workspace_tool_buttons)[-2:],['gauge','area'])
         self.assertIsNone(app.reduction_area)
-        with patch.object(app,'_refresh_properties') as calculate:
+        with patch.object(app.session,'specimen_variable_catalogue',return_value=[]) as catalogue, patch.object(app,'_refresh_properties') as calculate:
             app.workspace_tool_buttons['area'].click()
             self.assertIsNotNone(app.reduction_area)
+            catalogue.assert_called_with(app.controls['groups'].value)
             self.assertEqual(app.reduction_area.popup.overlay.layout.display,'flex')
             app.reduction_area.popup.done.click()
             self.assertEqual(app.reduction_area.popup.overlay.layout.display,'none')
