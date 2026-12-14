@@ -1,4 +1,4 @@
-# Tensile Workbench 1.0.27
+# Tensile Workbench 1.0.28
 
 - **Two-axis microscope calibration:** click two endpoints per axis, with an optional shared corner. Long/short follow the entered dimensions and measured line lengths. Choose the better-measured axis for scale; the other reports a check. Existing outline calibrations keep their previous results until redrawn, with Undo available.
 
