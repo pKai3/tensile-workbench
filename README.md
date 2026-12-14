@@ -211,7 +211,7 @@ Use **Exclude from shape** when the curve shape is unsuitable but its property v
 - SD bars show specimen scatter, not confidence intervals. Summary comparison error bars specifically show scatter in paired percentage differences.
 - Excel retains full numerical precision; ordinary displayed results use two decimals. Fit diagnostics use additional precision.
 
-Use **Reduction in area** beside **Gauge reconstruction** to measure microscope images, calibrate pixel areas and save RA per specimen. It supports folder-to-group assignments within the current analysis, selectable filename matching (operator specimen numbers by default), automatic three/four-click outlines, a corner magnifier, and recoverable image removal. See the [microscope measurement guide](docs/reduction-in-area.md).
+Use **Reduction in area** beside **Gauge reconstruction** to measure microscope images, calibrate pixel areas and save RA per specimen. It supports folder-to-group assignments within the current analysis, selectable filename matching (operator specimen numbers by default), four-click free outlines by default, rectangle/auto modes and unlimited polygons, a fixed corner magnifier, saved crops (C), automatic RA results, and recoverable image removal. Image choices show annotation status and calibrated RA. See the [microscope measurement guide](docs/reduction-in-area.md).
 
 See the [Workbench Guide](WORKBENCH_GUIDE.md) for methods, overrides, endpoint selection, gauge reconstruction and export definitions.
 

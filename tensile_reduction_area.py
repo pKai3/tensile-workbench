@@ -40,11 +40,13 @@ def shape_points(shape):
         c, s = math.cos(math.radians(angle)), math.sin(math.radians(angle))
         return [(cx + x*c - y*s, cy + x*s + y*c)
                 for x, y in ((-w/2, -h/2), (w/2, -h/2), (w/2, h/2), (-w/2, h/2))]
-    if shape.get('mode') != 'free' or not isinstance(shape.get('points'), list) or len(shape['points']) != 4:
-        raise ValueError('A free outline needs four ordered corners.')
+    if shape.get('mode') not in ('free','polygon') or not isinstance(shape.get('points'),list):
+        raise ValueError('Choose a valid outline mode and ordered corners.')
+    if len(shape['points'])<3 or shape['mode']=='free' and len(shape['points'])!=4:
+        raise ValueError('A free quadrilateral needs four corners; a polygon needs at least three.')
     points = [(number(p.get('x'), 'Corner X'), number(p.get('y'), 'Corner Y'))
               for p in shape['points'] if isinstance(p, dict)]
-    if len(points) != 4:
+    if len(points) != len(shape['points']):
         raise ValueError('Invalid corner.')
     return points
 
@@ -57,12 +59,21 @@ def measure_shape(shape):
         overlap = (max(min(a[0],b[0]),min(c[0],d[0])) <= min(max(a[0],b[0]),max(c[0],d[0]))
                    and max(min(a[1],b[1]),min(c[1],d[1])) <= min(max(a[1],b[1]),max(c[1],d[1])))
         return overlap and cross(a,b,c)*cross(a,b,d) <= 0 and cross(c,d,a)*cross(c,d,b) <= 0
-    if intersects(points[0],points[1],points[2],points[3]) or intersects(points[1],points[2],points[3],points[0]):
-        raise ValueError('The outline crosses itself. Click the corners in perimeter order.')
-    edges = [math.dist(points[i],points[(i+1)%4]) for i in range(4)]
-    area = abs(sum(points[i][0]*points[(i+1)%4][1] - points[(i+1)%4][0]*points[i][1] for i in range(4)))/2
+    count=len(points)
+    for i in range(count):
+        for j in range(i+1,count):
+            if j==i+1 or i==0 and j==count-1:continue
+            if intersects(points[i],points[(i+1)%count],points[j],points[(j+1)%count]):
+                raise ValueError('The outline crosses itself. Click the corners in perimeter order.')
+    edges = [math.dist(points[i],points[(i+1)%count]) for i in range(count)]
+    area = abs(sum(points[i][0]*points[(i+1)%count][1] - points[(i+1)%count][0]*points[i][1] for i in range(count)))/2
     if min(edges) <= 0 or area <= 1e-9:
         raise ValueError('The outline must enclose a positive area.')
+    if shape['mode']=='polygon':
+        ux,uy=((points[1][i]-points[0][i])/edges[0] for i in (0,1))
+        along=[(x-points[0][0])*ux+(y-points[0][1])*uy for x,y in points]
+        across=[-(x-points[0][0])*uy+(y-points[0][1])*ux for x,y in points]
+        return {'width_px':max(along)-min(along),'thickness_px':max(across)-min(across),'area_px2':area}
     return {'width_px': (edges[0]+edges[2])/2, 'thickness_px': (edges[1]+edges[3])/2, 'area_px2': area}
 
 
@@ -124,6 +135,14 @@ def validate_state(state):
             raise ValueError('Invalid specimen identity.')
         for key in ('image_width', 'image_height', 'initial_width_mm', 'initial_thickness_mm', 'reference_width_mm', 'check_thickness_mm'):
             number(entry.get(key), key, positive=True)
+        if entry.get('calibration_source','default') not in ('default','auto','manual'):
+            raise ValueError('Invalid calibration selection source.')
+        crop=entry.get('crop')
+        if crop is not None:
+            if not isinstance(crop,dict):raise ValueError('Invalid image crop.')
+            x,y,width,height=[number(crop.get(key),'Crop '+key,positive=key in ('width','height')) for key in ('x','y','width','height')]
+            if x<0 or y<0 or x+width>entry['image_width']+1e-6 or y+height>entry['image_height']+1e-6:
+                raise ValueError('Keep the crop inside the source image.')
         calibration = entry.get('calibration_id', '')
         if calibration and calibration not in images:
             raise ValueError('The selected calibration image is unavailable.')
@@ -294,8 +313,26 @@ class ReductionAreaStore:
     def state(self):
         return deepcopy(self.store.data.get(KEY, empty_state()))
 
-    def save(self, state):
+    @staticmethod
+    def _automatic_results(state, preferred=None):
+        available={ident for ident,entry in active_images(state).items() if is_declared_calibration(entry)}
+        if len(available)==1:
+            sole=next(iter(available))
+            for entry in active_images(state).values():
+                if entry['role']=='fracture' and entry.get('calibration_source')!='manual' and entry.get('calibration_id') not in available:
+                    entry.update(calibration_id=sole,calibration_source='auto')
+        ready={ident:entry for ident,entry in active_images(state).items()
+               if entry['role']=='fracture' and entry.get('specimen_id') and result_for(entry,state)['status']=='Ready'}
+        # Keep the current source; edits to another valid image deliberately replace it.
+        # A cleared/invalid selected outline stays selected but publishes no value.
+        for ident,entry in sorted(ready.items(),key=lambda pair:(pair[1].get('updated_at',''),pair[0]),reverse=True):
+            state['selected'].setdefault(entry['specimen_id'],ident)
+        if preferred in ready:
+            state['selected'][ready[preferred]['specimen_id']]=preferred
+
+    def save(self, state, *, preferred=None):
         validate_state(state)
+        self._automatic_results(state,preferred)
         project = deepcopy(self.store.data)
         project[KEY] = state
         publish_results(project)
@@ -352,7 +389,7 @@ class ReductionAreaStore:
             'source': str(source), 'image_width': width, 'image_height': height, 'role': 'fracture', 'role_source': 'default',
             'specimen_id': matched, 'sample_group': group, 'match_note': note,
             'folder': folder, 'folder_name': folder_name, 'assignment_source': 'auto', 'match_by': match_by,
-            'calibration_id': '', 'shape': None, 'undo': [],
+            'calibration_id': '', 'calibration_source': 'default', 'shape': None, 'crop': None, 'undo': [],
             'updated_at': datetime.now(timezone.utc).isoformat()}
         self.save(state)
         return ident
@@ -392,16 +429,17 @@ class ReductionAreaStore:
         entry = state['images'][ident]
         if 'shape' in changes and changes['shape'] != entry.get('shape'):
             entry['undo'] = (entry.get('undo', [])+[deepcopy(entry.get('shape'))])[-50:]
-        allowed = {'shape','role','specimen_id','sample_group','match_by','assignment_source','match_note','calibration_id','initial_width_mm','initial_thickness_mm','reference_width_mm','check_thickness_mm'}
+        allowed = {'shape','crop','role','specimen_id','sample_group','match_by','assignment_source','match_note','calibration_id','initial_width_mm','initial_thickness_mm','reference_width_mm','check_thickness_mm'}
         if set(changes)-allowed:
             raise ValueError('Unknown measurement field.')
         entry.update(changes)
         if 'role' in changes:entry['role_source']='manual'
+        if 'calibration_id' in changes:entry['calibration_source']='manual'
         entry['updated_at'] = datetime.now(timezone.utc).isoformat()
         for specimen, selected in list(state['selected'].items()):
             if selected == ident and (entry['specimen_id'] != specimen or entry['role'] != 'fracture'):
                 del state['selected'][specimen]
-        self.save(state)
+        self.save(state,preferred=ident if set(changes)-{'crop','match_note'} else None)
 
     def undo(self, ident):
         state = self.state; entry = state['images'][ident]
@@ -409,7 +447,7 @@ class ReductionAreaStore:
             return
         entry['shape'] = entry['undo'].pop()
         entry['updated_at'] = datetime.now(timezone.utc).isoformat()
-        self.save(state)
+        self.save(state,preferred=ident)
 
     def use_for_specimen(self, ident):
         state = self.state; entry = state['images'][ident]
@@ -444,8 +482,12 @@ class ReductionAreaStore:
             if 'role_source' not in entry:
                 entry['role_source']='legacy' if entry['role']=='calibration' else 'default'
                 changed=True
-        if changed:self.save(state)
-        return changed
+        before=deepcopy(state)
+        self._automatic_results(state)
+        if changed or state!=before:
+            self.save(state)
+            return True
+        return False
 
     def prepare_folders(self, catalogue=None):
         """Migrate old imports and match previously unassigned folders by name."""

@@ -1,12 +1,16 @@
 # Tensile Workbench 1.0.27
 
-- **Reduction in area** adds a large microscope measurement popup beside Gauge reconstruction. Import a folder or one image, retain original copies, match specimen names and save calibrated RA in the project. Three clicks draw a rotated rectangle; an optional fourth creates a free outline. Includes a 4× corner magnifier, offset handles and Undo.
+- **Reduction in area** adds a large microscope measurement popup beside Gauge reconstruction. Import a folder or one image, retain original copies, match specimen names and save calibrated RA in the project. Choose four-click free outlines (default), three-click rectangles, automatic three/four-click outlines, or unlimited polygons closed with double-click or Escape. Includes a 4× corner magnifier, offset handles and Undo.
 
 - Microscope folder imports now let you assign each folder/subfolder to a group in the current analysis. Choose operator specimen numbers (default), CSV/export row numbers, specimen labels or manual assignment from a dropdown. Specimen choices stay within the current analysis. **Remove image** and **Undo remove** preserve saved outlines and original copies.
 
 - Image-folder names now match sample groups automatically using unique whole-name tokens, so ST cannot match STA. Reimported images adopt the current parent/subfolder layout while preserving measurements. Calibration remains available across sample groups.
 
 - Calibration is now explicitly declared: filename suffixes never set an image role. Older calibration records require one confirmation because earlier versions did not track whether their role was chosen or guessed. Saved outlines and calibration links are retained.
+
+- The measurement popup now fits the viewport with separate Measure, Import & assign, and Saved measurements tabs. The corner preview stays fixed beside the image, and polygon handles sit outside the outline. **Crop** / **C** saves a useful viewing region without altering originals or measured pixel coordinates; **Reset crop** restores the full image.
+
+- Valid RA results apply to the assigned specimen automatically. A single explicitly declared calibration defaults to unassigned fracture images across groups while preserving manual choices. The image dropdown shows annotation status and valid RA to two decimal places.
 
 - **Group significance** now shows the Holm p-value matrix and mean-difference
   plot below the results table. They sit side by side when there is room

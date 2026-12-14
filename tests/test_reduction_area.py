@@ -92,8 +92,8 @@ class ReductionAreaTests(unittest.TestCase):
         self.assertEqual(repo.state['images'][sample]['shape'],before)
         self.assertEqual(repo.state['images'][sample]['calibration_id'],cal)
 
-    def test_use_one_result_per_specimen_and_update(self):
-        cal,sample=self.prepared();self.repo.use_for_specimen(sample)
+    def test_automatically_use_one_result_per_specimen_and_update(self):
+        cal,sample=self.prepared()
         ident=self.catalogue[0]['id']
         self.assertAlmostEqual(self.store.data['specimen_variables'][VARIABLE]['values'][ident],67.08943811498449)
         self.repo.update(sample,shape=None)
@@ -102,7 +102,6 @@ class ReductionAreaTests(unittest.TestCase):
         self.assertIn(ident,self.store.data['specimen_variables'][VARIABLE]['values'])
         second=self.repo.import_bytes('AB-1-fracture.png',photo('blue'))
         self.repo.update(second,shape=rectangle(260,280),calibration_id=cal)
-        self.repo.use_for_specimen(second)
         self.assertEqual(self.repo.state['selected'],{ident:second})
         self.assertEqual(len(self.store.data['specimen_variables'][VARIABLE]['values']),1)
 
@@ -384,8 +383,8 @@ class ReductionAreaTests(unittest.TestCase):
         entry=self.repo.state['images'][sample]
         self.assertEqual(entry['specimen_id'],self.catalogue[0]['id'])
         self.assertEqual(entry['calibration_id'],cal)
-        self.assertEqual(self.repo.state['selected'],{})
-        self.assertEqual(self.store.data['specimen_variables'][VARIABLE]['values'],{})
+        self.assertEqual(self.repo.state['selected'],{self.catalogue[0]['id']:sample})
+        self.assertEqual(set(self.store.data['specimen_variables'][VARIABLE]['values']),{self.catalogue[0]['id']})
         self.assertEqual(result_for(entry,self.repo.state)['status'],'Ready')
 
     def test_calibration_remains_available_across_sample_groups(self):
@@ -445,5 +444,139 @@ class ReductionAreaTests(unittest.TestCase):
         reopened=ReductionAreaStore(ProjectStore(self.store.path,self.store.defaults_path,backup_root=self.root/'backups'))
         self.assertFalse(reopened.prepare_roles())
         self.assertEqual(reopened.state['images'][cal]['role_source'],'manual')
+
+    def test_single_declared_calibration_defaults_across_groups_but_respects_manual_choices(self):
+        reference=self.repo.import_bytes('reference-c.png',photo('grey'))
+        sample=self.repo.import_bytes('AB-1.png',photo('silver'))
+        self.assertEqual(self.repo.state['images'][sample]['calibration_id'],'')
+        self.repo.update(reference,role='calibration',shape=rectangle(900,480))
+        self.assertEqual(self.repo.state['images'][sample]['calibration_id'],reference)
+        self.assertEqual(self.repo.state['images'][sample]['calibration_source'],'auto')
+        other=self.repo.import_bytes('SR-3.png',photo('blue'))
+        self.assertEqual(self.repo.state['images'][other]['calibration_id'],reference)
+        self.repo.update(other,calibration_id='')
+        self.repo.update(reference,reference_width_mm=8)
+        self.assertEqual(self.repo.state['images'][other]['calibration_id'],'')
+        second=self.repo.import_bytes('reference2.png',photo('green'))
+        self.repo.update(second,role='calibration',shape=rectangle(800,450))
+        unresolved=self.repo.import_bytes('ST-1.png',photo('red'))
+        self.assertEqual(self.repo.state['images'][unresolved]['calibration_id'],'')
+        self.repo.remove(reference)
+        self.assertEqual(self.repo.state['images'][sample]['calibration_id'],second)
+        self.assertEqual(self.repo.state['images'][unresolved]['calibration_id'],second)
+        self.assertEqual(self.repo.state['images'][other]['calibration_id'],'')
+
+    def test_crop_is_saved_without_changing_original_pixels_or_measurements(self):
+        import ipywidgets as w
+        cal,sample=self.prepared();self.repo.use_for_specimen(sample)
+        before=deepcopy(self.repo.state['images'][sample]);value=result_for(before,self.repo.state)['ra_pct']
+        original=(self.repo.assets/before['asset']).read_bytes()
+        view=ReductionAreaView(w,self.store,lambda:self.catalogue)
+        view.open();self.addCleanup(view.popup.close);view.refresh(sample)
+        crop={'x':400,'y':200,'width':400,'height':400}
+        view._canvas_event(None,{'action':'crop','image_id':sample,'crop':crop},[])
+        entry=view.repo.state['images'][sample]
+        self.assertEqual(view.canvas.crop,crop)
+        self.assertEqual(entry['shape'],before['shape'])
+        self.assertEqual(result_for(entry,view.repo.state)['ra_pct'],value)
+        self.assertEqual((self.repo.assets/entry['asset']).read_bytes(),original)
+        reopened=ReductionAreaStore(ProjectStore(self.store.path,self.store.defaults_path,backup_root=self.root/'backups'))
+        self.assertEqual(reopened.state['images'][sample]['crop'],crop)
+        with self.assertRaises(ValueError):self.repo.update(sample,crop={'x':1100,'y':0,'width':200,'height':100})
+        self.repo.update(sample,crop=None)
+        self.assertEqual(result_for(self.repo.state['images'][sample],self.repo.state)['ra_pct'],value)
+
+    def test_annotation_label_tracks_draw_clear_and_undo(self):
+        import ipywidgets as w
+        sample=self.repo.import_bytes('AB-1.png',photo())
+        view=ReductionAreaView(w,self.store,lambda:self.catalogue)
+        view.open();self.addCleanup(view.popup.close)
+        label=lambda:next(label for label,ident in view.images.options if ident==sample)
+        self.assertIn('Not annotated',label())
+        view._canvas_event(None,{'action':'measure','image_id':sample,'shape':rectangle(285,305)},[])
+        self.assertIn(' · Annotated',label())
+        view._canvas_event(None,{'action':'measure','image_id':sample,'shape':None},[])
+        self.assertIn('Not annotated',label())
+        view._canvas_event(None,{'action':'undo','image_id':sample},[])
+        self.assertIn(' · Annotated',label())
+
+    def test_polygon_area_accepts_many_corners_and_rejects_crossings(self):
+        cal,sample=self.prepared()
+        points=[(100,100),(400,100),(400,200),(300,200),(300,300),(100,300)]
+        polygon={'mode':'polygon','points':[dict(x=x,y=y) for x,y in points]}
+        measurement=measure_shape(polygon)
+        self.assertEqual(measurement,{'width_px':300,'thickness_px':200,'area_px2':50000})
+        self.repo.update(sample,shape=polygon)
+        self.assertAlmostEqual(result_for(self.repo.state['images'][sample],self.repo.state)['final_area_mm2'],50000*(7.5/908.51)**2)
+        bad={'mode':'polygon','points':[dict(x=x,y=y) for x,y in [(100,100),(300,300),(100,300),(300,100),(400,200)]]}
+        with self.assertRaises(ValueError):self.repo.update(sample,shape=bad)
+        self.assertEqual(self.repo.state['images'][sample]['shape'],polygon)
+        self.repo.undo(sample)
+        self.assertEqual(self.repo.state['images'][sample]['shape']['mode'],'rectangle')
+
+
+    def test_calibration_completion_automatically_publishes_waiting_outlines(self):
+        cal=self.repo.import_bytes('reference.png',photo())
+        sample=self.repo.import_bytes('AB-1.png',photo('silver'))
+        self.repo.update(sample,shape=rectangle(250,300))
+        self.repo.update(cal,role='calibration')
+        self.assertFalse(self.repo.state['selected'])
+        self.repo.update(cal,shape=rectangle(750,400))
+        specimen=self.catalogue[0]['id']
+        self.assertEqual(self.repo.state['images'][sample]['calibration_id'],cal)
+        self.assertAlmostEqual(self.store.data['specimen_variables'][VARIABLE]['values'][specimen],100*(1-7.5/18))
+        self.repo.update(cal,shape=None)
+        self.assertNotIn(specimen,self.store.data['specimen_variables'][VARIABLE]['values'])
+        self.repo.undo(cal)
+        self.assertIn(specimen,self.store.data['specimen_variables'][VARIABLE]['values'])
+
+    def test_existing_ready_outlines_publish_on_open_without_changing_selected_source(self):
+        cal,sample=self.prepared();specimen=self.catalogue[0]['id']
+        state=self.repo.state;state['selected']={}
+        project=deepcopy(self.store.data);project[KEY]=state;project['specimen_variables'][VARIABLE]['values']={}
+        self.store.save(project)
+        self.assertTrue(self.repo.prepare_roles())
+        self.assertEqual(self.repo.state['selected'],{specimen:sample})
+        self.assertFalse(self.repo.prepare_roles())
+        second=self.repo.import_bytes('AB-1-fracture.png',photo('blue'))
+        self.repo.update(second,shape=rectangle(260,280))
+        self.assertEqual(self.repo.state['selected'],{specimen:second})
+        self.repo.update(sample,crop=dict(x=100,y=50,width=1000,height=700))
+        self.assertEqual(self.repo.state['selected'],{specimen:second})
+        self.repo.update(second,shape=None)
+        self.assertNotIn(specimen,self.store.data['specimen_variables'][VARIABLE]['values'])
+        self.repo.undo(second)
+        self.assertIn(specimen,self.store.data['specimen_variables'][VARIABLE]['values'])
+
+    def test_dropdown_shows_only_valid_calibrated_ra(self):
+        import ipywidgets as w
+        cal,sample=self.prepared()
+        view=ReductionAreaView(w,self.store,lambda:self.catalogue)
+        view.open();self.addCleanup(view.popup.close)
+        label=dict((ident,label) for label,ident in view.images.options)[sample]
+        self.assertIn('Annotated',label);self.assertIn('RA: 67.09%',label)
+        self.repo.update(cal,shape=None);view.refresh(sample)
+        label=dict((ident,label) for label,ident in view.images.options)[sample]
+        self.assertIn('Annotated',label);self.assertNotIn('RA:',label)
+
+    def test_long_lists_are_paged_and_do_not_switch_tabs_on_measurement_refresh(self):
+        import ipywidgets as w
+        for index in range(9):
+            self.repo.import_bytes(f'image-{index}.png',photo((index*20,100,150)),folder=f'batch:folder-{index}',folder_name=f'folder-{index}')
+        view=ReductionAreaView(w,self.store,lambda:self.catalogue)
+        view.open();self.addCleanup(view.popup.close)
+        self.assertEqual(len(view.folder_assignments.children),4)
+        first=view.folder_assignments.children
+        view.folder_next.click()
+        self.assertEqual(len(view.folder_assignments.children),4)
+        self.assertNotEqual(view.folder_assignments.children,first)
+        view.folder_next.click();self.assertEqual(len(view.folder_assignments.children),1)
+        self.assertTrue(view.folder_next.disabled)
+        self.assertEqual(view.records.value.count('<tr>'),9)  # header + eight images
+        view.record_next.click();self.assertEqual(view.records.value.count('<tr>'),2)
+        self.assertTrue(view.record_next.disabled)
+        view.tabs.selected_index=0
+        view.refresh()
+        self.assertEqual(view.tabs.selected_index,0)
 
 if __name__=='__main__':unittest.main()
