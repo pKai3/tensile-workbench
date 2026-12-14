@@ -17,6 +17,7 @@ class ImageMeasurement(anywidget.AnyWidget):
     shape = traitlets.Dict(default_value=None, allow_none=True).tag(sync=True)
     crop = traitlets.Dict(default_value=None, allow_none=True).tag(sync=True)
     can_undo = traitlets.Bool(False).tag(sync=True)
+    calibration_mode = traitlets.Bool(False).tag(sync=True)
     status = traitlets.Unicode('').tag(sync=True)
     revision = traitlets.Int(0).tag(sync=True)
     _esm = Path(__file__).parent/'web/static/tensile-ra-measure.js'
@@ -120,12 +121,17 @@ class ReductionAreaView:
                 continuous_update=False, style={'description_width':'initial'}, layout=w.Layout(width='100%'))
         self.initial_width = dimension('Initial width (mm):',4)
         self.initial_thickness = dimension('Initial thickness (mm):',4.5)
-        self.reference_width = dimension('Known width (mm):',7.5)
-        self.check_thickness = dimension('Thickness check (mm):',4)
+        self.reference_width = dimension('Reference dimension 1 (mm):',7.5)
+        self.check_thickness = dimension('Reference dimension 2 (mm):',4)
+        self.calibration_axis = w.Dropdown(description='Use for scale:',
+            options=[('Long axis','long'),('Short axis','short')],value='long',
+            layout=w.Layout(width='100%'),style={'description_width':'initial'},
+            tooltip='Choose the better-measured axis. The other is a check only; the scales are not averaged.')
+        self.axis_note = w.HTML()
         self.apply_calibration = w.Button(description='Use for uncalibrated images', layout=w.Layout(width='auto'),
             tooltip='Assign this calibration to fracture images that do not yet have one. Use only for the same optical setup.')
         self.fracture_fields = w.VBox([self.calibration,self.apply_calibration,self.initial_width,self.initial_thickness])
-        self.calibration_fields = w.VBox([self.calibration_notice,self.confirm_calibration,self.reference_width,self.check_thickness])
+        self.calibration_fields = w.VBox([self.calibration_notice,self.confirm_calibration,self.reference_width,self.check_thickness,self.calibration_axis,self.axis_note])
         self.results = w.HTML()
         self.source = w.HTML(layout=w.Layout(width='100%',overflow='visible'))
         self.canvas = ImageMeasurement(layout=w.Layout(width='100%', min_width='0'))
@@ -173,7 +179,7 @@ class ReductionAreaView:
         self.undo_remove.on_click(self._undo_remove)
         self.apply_calibration.on_click(self._apply_calibration)
         self.confirm_calibration.on_click(self._confirm_calibration)
-        for field in (self.role,self.sample_group,self.specimen,self.calibration,self.initial_width,self.initial_thickness,self.reference_width,self.check_thickness):
+        for field in (self.role,self.sample_group,self.specimen,self.calibration,self.initial_width,self.initial_thickness,self.reference_width,self.check_thickness,self.calibration_axis):
             field.observe(self._fields,names='value')
 
     def open(self):
@@ -244,11 +250,20 @@ class ReductionAreaView:
                 self.match_note.value='<small>'+escape(note)+'</small>'
                 self.fracture_fields.layout.display='' if entry['role']=='fracture' else 'none'
                 self.calibration_fields.layout.display='' if entry['role']=='calibration' else 'none'
+                dimensions=sorted((entry['reference_width_mm'],entry['check_thickness_mm']),reverse=True)
+                self.calibration_axis.options=[(f'Long axis · {dimensions[0]:g} mm','long'),(f'Short axis · {dimensions[1]:g} mm','short')]
+                self.calibration_axis.value=entry.get('calibration_axis','long')
+                legacy=bool(entry.get('shape') and entry['shape']['mode']!='axes')
+                self.calibration_axis.disabled=legacy
+                self.reference_width.description='Known width (mm):' if legacy else 'Reference dimension 1 (mm):'
+                self.check_thickness.description='Thickness check (mm):' if legacy else 'Reference dimension 2 (mm):'
+                self.axis_note.value=('<small>Existing outline calibration retained. Choose New axes to replace it with two independent lines.</small>' if legacy else
+                    '<small>Click two endpoints per axis, in either order. Long/short follow the measured lengths and entered dimensions. The other axis checks the scale.</small>')
                 result=result_for(entry,state)
                 if 'ra_pct' in result:
                     self.results.value=f"<p><b>RA: {result['ra_pct']:.2f}%</b><br>Final area: {result['final_area_mm2']:.4f} mm²<br>Initial area: {result['initial_area_mm2']:.4f} mm²</p><small>"+escape(result['status'])+'</small>'
                 elif 'check_mm' in result:
-                    self.results.value=f"<p>Scale: {result['mm_per_px']:.8f} mm/px<br>Thickness check: {result['check_mm']:.4f} mm ({result['check_error_pct']:+.2f}%)</p><small>The thickness check does not adjust the width-derived scale.</small>"
+                    self.results.value=f"<p>Scale from {result['calibration_axis']} axis: {result['mm_per_px']:.8f} mm/px<br>{result['check_axis'].capitalize()} check: {result['check_mm']:.4f} mm / {result['check_expected_mm']:g} mm ({result['check_error_pct']:+.2f}%)</p><small>The check does not adjust the chosen scale.</small>"
                 else:self.results.value='<p>'+escape(result['status'])+'</p>'
                 used=state['selected'].get(entry['specimen_id'])==ident
                 if used and result['status']=='Ready':self.results.value+='<p><b>Applied to specimen automatically</b></p>'
@@ -259,10 +274,12 @@ class ReductionAreaView:
             with self.canvas.hold_sync():
                 if reload_image or self.canvas.image_id!=(ident or ''):
                     self.canvas.image_uri=self.repo.image_uri(ident) if entry else ''
+                self.canvas.calibration_mode=bool(entry and entry['role']=='calibration')
                 self.canvas.image_id=ident or '';self.canvas.shape=entry.get('shape') if entry else None
                 self.canvas.crop=entry.get('crop') if entry else None
                 self.canvas.can_undo=bool(entry and entry.get('undo'))
-                self.canvas.status='Saved to the Workbench project.' if entry else 'Import an image to begin.'
+                self.canvas.status=('Two independent axes: click two endpoints per axis. Either axis first.' if entry and entry['role']=='calibration' else
+                    'Saved to the Workbench project.' if entry else 'Import an image to begin.')
                 self.canvas.revision+=1
             self._table(state)
         finally:self._sync=False
@@ -295,7 +312,7 @@ class ReductionAreaView:
                 group=next((catalogue_group(row) for row in self._catalogue if row['id']==selected),self.sample_group.value)
                 changes=dict(sample_group=group,specimen_id=selected,assignment_source='manual',match_note='Specimen selected manually.' if selected else 'Left unassigned manually.')
             else:
-                fields={**self._dimension_fields(),'role':self.role,'calibration_id':self.calibration}
+                fields={**self._dimension_fields(),'role':self.role,'calibration_id':self.calibration,'calibration_axis':self.calibration_axis}
                 changes={key:field.value for key,field in fields.items() if field is owner}
             if changes:self.repo.update(self.images.value,**changes)
             self._after_save();self._message('Saved.')
@@ -473,4 +490,4 @@ class ReductionAreaView:
                 'Applied' if state['selected'].get(entry['specimen_id'])==ident and result['status']=='Ready' else '',result['status']]
             rows.append('<tr>'+''.join('<td title="'+escape(str(cell),quote=True)+'">'+escape(str(cell))+'</td>' for cell in cells)+'</tr>')
         self.records.value='<table><thead><tr>'+''.join('<th>'+text+'</th>' for text in
-            ['Image','Specimen','Role','Width (px)','Thickness (px)','RA (%)','Specimen result','Status'])+'</tr></thead><tbody>'+''.join(rows)+'</tbody></table>'
+            ['Image','Specimen','Role','Width / long (px)','Thickness / short (px)','RA (%)','Specimen result','Status'])+'</tr></thead><tbody>'+''.join(rows)+'</tbody></table>'

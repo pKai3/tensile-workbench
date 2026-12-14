@@ -37,3 +37,16 @@ for(const points of [polygon.points,[...polygon.points].reverse(),[{x:0,y:0},{x:
   }
 }
 console.log('Polygon handles stay outside clockwise, anticlockwise and concave outlines.');
+
+const axes={mode:'axes',points:[{x:100,y:100},{x:400,y:400},{x:200,y:100},{x:200,y:400}]};
+near(measure(axes).width,Math.sqrt(180000));near(measure(axes).thickness,300);assert.equal(measure(axes).area,null);
+assert.deepEqual(measure({...axes,points:[...axes.points.slice(2),...axes.points.slice(0,2)]}),measure(axes));
+assert.equal(measure({...axes,points:[axes.points[0],axes.points[0],...axes.points.slice(2)]}),null);
+for(const h of handles(axes,.5)){near(Math.hypot(h.x-h.anchor.x,h.y-h.anchor.y)*.5,22);assert.deepEqual(h.anchor,axes.points[Number(h.key)]);}
+const axesRefined=resize(axes,'2',{x:250,y:110});assert.deepEqual(axesRefined.points[2],{x:250,y:110});assert.deepEqual(axesRefined.points[0],axes.points[0]);
+console.log('Independent calibration axes: crossing lines, inferred sizes, endpoint handles and refinement passed.');
+
+const sharedCorner={mode:'axes',points:[{x:100,y:100},{x:700,y:100},{x:700,y:100},{x:700,y:420}]};
+assert.deepEqual(measure(sharedCorner),{width:600,thickness:320,area:null});
+assert.deepEqual(handles(sharedCorner,1)[1].anchor,handles(sharedCorner,1)[2].anchor);
+console.log('Calibration axes may share a corner.');

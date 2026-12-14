@@ -660,3 +660,94 @@ class UniqueAssignmentTests(unittest.TestCase):
         self.assertEqual(count,1)
         self.assertEqual(assigned,[first])
         self.assertEqual(self.repo.state['images'][second]['specimen_id'],'')
+
+
+class CalibrationAxesTests(unittest.TestCase):
+    setUp = ReductionAreaTests.setUp
+    prepared = ReductionAreaTests.prepared
+
+    @staticmethod
+    def axes(reverse=False):
+        points=[{'x':100,'y':100},{'x':1008.51,'y':100},
+                {'x':200,'y':200},{'x':200,'y':692.01}]
+        return {'mode':'axes','points':points[2:]+points[:2] if reverse else points}
+
+    def test_independent_axes_infer_dimensions_and_choose_scale(self):
+        cal,sample=self.prepared();specimen=self.catalogue[0]['id']
+        self.repo.update(cal,shape=self.axes())
+        state=self.repo.state; result=result_for(state['images'][cal],state)
+        self.assertIsNone(result['area_px2'])
+        self.assertAlmostEqual(result['mm_per_px'],7.5/908.51)
+        self.assertAlmostEqual(result['check_mm'],492.01*7.5/908.51)
+        self.assertEqual((result['calibration_axis'],result['check_axis']),('long','short'))
+        self.assertFalse(result['legacy_calibration'])
+        expected=self.store.data['specimen_variables'][VARIABLE]['values'][specimen]
+        # Neither input order nor line placement/orientation determines physical size.
+        self.repo.update(cal,shape=self.axes(reverse=True),reference_width_mm=4,check_thickness_mm=7.5)
+        self.assertAlmostEqual(self.store.data['specimen_variables'][VARIABLE]['values'][specimen],expected)
+        self.repo.update(cal,calibration_axis='short')
+        state=self.repo.state; result=result_for(state['images'][cal],state)
+        self.assertAlmostEqual(result['mm_per_px'],4/492.01)
+        self.assertAlmostEqual(result['check_mm'],908.51*4/492.01)
+        self.assertEqual(result['check_expected_mm'],7.5)
+        self.assertEqual((result['calibration_axis'],result['check_axis']),('short','long'))
+        self.assertAlmostEqual(self.store.data['specimen_variables'][VARIABLE]['values'][specimen],
+                               100*(1-(285*305)*(4/492.01)**2/18))
+        with self.assertRaises(ValueError):self.repo.update(cal,calibration_axis='average')
+
+    def test_axes_can_share_a_corner(self):
+        cal,sample=self.prepared()
+        axes={'mode':'axes','points':[{'x':100,'y':100},{'x':700,'y':100},
+                                     {'x':700,'y':100},{'x':700,'y':420}]}
+        self.repo.update(cal,shape=axes)
+        state=self.repo.state; result=result_for(state['images'][cal],state)
+        self.assertEqual(result['width_px'],600)
+        self.assertEqual(result['thickness_px'],320)
+        self.assertAlmostEqual(result['mm_per_px'],7.5/600)
+        self.assertAlmostEqual(result['check_error_pct'],0)
+        self.assertEqual(state['images'][cal]['shape']['points'][1],
+                         state['images'][cal]['shape']['points'][2])
+
+    def test_crossing_axes_are_valid_but_zero_lengths_and_fracture_area_are_not(self):
+        axes={'mode':'axes','points':[{'x':100,'y':100},{'x':400,'y':400},
+                                     {'x':200,'y':100},{'x':200,'y':400}]}
+        raw=measure_shape(axes)
+        self.assertAlmostEqual(raw['width_px'],(2*300**2)**.5)
+        self.assertEqual(raw['thickness_px'],300)
+        zero=deepcopy(axes);zero['points'][1]=zero['points'][0]
+        with self.assertRaises(ValueError):measure_shape(zero)
+        cal,sample=self.prepared()
+        self.repo.update(sample,shape=axes)
+        self.assertIn('Draw a fracture outline',result_for(self.repo.state['images'][sample],self.repo.state)['status'])
+        self.assertNotIn(self.catalogue[0]['id'],self.store.data['specimen_variables'][VARIABLE]['values'])
+
+    def test_legacy_calibration_is_preserved_until_redrawn_and_undo_restores_it(self):
+        cal,sample=self.prepared();state=self.repo.state
+        previous=result_for(state['images'][cal],state)
+        self.assertTrue(previous['legacy_calibration'])
+        self.repo.update(cal,shape=self.axes(),calibration_axis='short')
+        self.repo.undo(cal)
+        state=self.repo.state
+        self.assertEqual(result_for(state['images'][cal],state)['mm_per_px'],previous['mm_per_px'])
+        self.assertTrue(result_for(state['images'][cal],state)['legacy_calibration'])
+
+    def test_axes_ui_mode_selector_and_check_survive_reload(self):
+        import ipywidgets as w
+        cal,sample=self.prepared()
+        view=ReductionAreaView(w,self.store,lambda:self.catalogue)
+        view.open();view.refresh(cal)
+        self.assertTrue(view.canvas.calibration_mode)
+        self.assertTrue(view.calibration_axis.disabled)
+        self.repo.update(cal,shape=self.axes())
+        view.refresh(cal)
+        self.assertFalse(view.calibration_axis.disabled)
+        view.calibration_axis.value='short'
+        self.assertEqual(self.repo.state['images'][cal]['calibration_axis'],'short')
+        self.assertIn('Long check',view.results.value)
+        self.assertEqual(view.reference_width.description,'Reference dimension 1 (mm):')
+        reopened=ReductionAreaStore(ProjectStore(self.store.path,self.store.defaults_path,backup_root=self.root/'backups'))
+        self.assertEqual(reopened.state['images'][cal]['calibration_axis'],'short')
+        self.assertEqual(reopened.state['images'][cal]['shape'],self.axes())
+        view.refresh(sample)
+        self.assertFalse(view.canvas.calibration_mode)
+        view.popup.close()

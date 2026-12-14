@@ -40,10 +40,10 @@ def shape_points(shape):
         c, s = math.cos(math.radians(angle)), math.sin(math.radians(angle))
         return [(cx + x*c - y*s, cy + x*s + y*c)
                 for x, y in ((-w/2, -h/2), (w/2, -h/2), (w/2, h/2), (-w/2, h/2))]
-    if shape.get('mode') not in ('free','polygon') or not isinstance(shape.get('points'),list):
+    if shape.get('mode') not in ('free','polygon','axes') or not isinstance(shape.get('points'),list):
         raise ValueError('Choose a valid outline mode and ordered corners.')
-    if len(shape['points'])<3 or shape['mode']=='free' and len(shape['points'])!=4:
-        raise ValueError('A free quadrilateral needs four corners; a polygon needs at least three.')
+    if len(shape['points'])<3 or shape['mode'] in ('free','axes') and len(shape['points'])!=4:
+        raise ValueError('Two axes need four endpoints; a free quadrilateral needs four corners; a polygon needs at least three.')
     points = [(number(p.get('x'), 'Corner X'), number(p.get('y'), 'Corner Y'))
               for p in shape['points'] if isinstance(p, dict)]
     if len(points) != len(shape['points']):
@@ -53,6 +53,10 @@ def shape_points(shape):
 
 def measure_shape(shape):
     points = shape_points(shape)
+    if shape['mode']=='axes':
+        lengths=[math.dist(points[0],points[1]),math.dist(points[2],points[3])]
+        if min(lengths)<=0:raise ValueError('Each calibration axis needs two distinct endpoints.')
+        return {'width_px':max(lengths),'thickness_px':min(lengths),'area_px2':None}
     def cross(a, b, c):
         return (b[0]-a[0])*(c[1]-a[1]) - (b[1]-a[1])*(c[0]-a[0])
     def intersects(a, b, c, d):
@@ -126,6 +130,8 @@ def validate_state(state):
         for key in ('name', 'source', 'match_note', 'folder', 'folder_name', 'assignment_source'):
             if not isinstance(entry.get(key, ''), str):
                 raise ValueError('Invalid image metadata.')
+        if entry.get('calibration_axis','long') not in ('long','short'):
+            raise ValueError('Choose the long or short axis for calibration.')
         if entry.get('role_source','legacy') not in ('default','manual','legacy'):
             raise ValueError('Invalid image role source.')
         if entry.get('role') not in ('fracture', 'calibration'):
@@ -261,19 +267,43 @@ def is_declared_calibration(entry):
     return entry.get('role')=='calibration' and entry.get('role_source')=='manual'
 
 
+def calibration_measurement(entry):
+    """One chosen line sets scale; the other independently checks it.
+
+    New axes are ranked by length and paired with the entered dimensions ranked
+    by size. Legacy outlines retain their exact width-based calibration.
+    """
+    raw=measure_shape(entry['shape'])
+    if entry['shape']['mode']=='axes':
+        known=sorted((entry['reference_width_mm'],entry['check_thickness_mm']),reverse=True)
+        pixels=(raw['width_px'],raw['thickness_px'])
+        index=0 if entry.get('calibration_axis','long')=='long' else 1
+        scale=known[index]/pixels[index]
+        check=pixels[1-index]*scale
+        names=('long','short')
+        return {**raw,'mm_per_px':scale,'check_mm':check,'check_expected_mm':known[1-index],
+                'check_error_pct':100*(check/known[1-index]-1),
+                'calibration_axis':names[index],'check_axis':names[1-index],
+                'long_mm':known[0],'short_mm':known[1],'legacy_calibration':False}
+    scale=entry['reference_width_mm']/raw['width_px']
+    check=raw['thickness_px']*scale
+    return {**raw,'mm_per_px':scale,'check_mm':check,'check_expected_mm':entry['check_thickness_mm'],
+            'check_error_pct':100*(check/entry['check_thickness_mm']-1),
+            'calibration_axis':'width','check_axis':'thickness','legacy_calibration':True}
+
+
 def result_for(entry, state):
     if entry.get('removed'):
         return {'status':'Image removed'}
     if not entry.get('shape'):
-        return {'status': 'Draw an outline'}
+        return {'status': 'Draw two calibration axes' if entry['role']=='calibration' else 'Draw an outline'}
     raw = measure_shape(entry['shape'])
     if entry['role'] == 'calibration':
         if not is_declared_calibration(entry):
             return {**raw,'status':'Confirm this image as calibration before using it'}
-        scale = entry['reference_width_mm']/raw['width_px']
-        check = raw['thickness_px']*scale
-        return {**raw, 'mm_per_px': scale, 'check_mm': check,
-                'check_error_pct': 100*(check/entry['check_thickness_mm']-1), 'status': 'Calibration available'}
+        return {**calibration_measurement(entry),'status':'Calibration available'}
+    if entry['shape']['mode']=='axes':
+        return {**raw,'status':'Draw a fracture outline; calibration axes do not define an area'}
     calibration = state['images'].get(entry.get('calibration_id'))
     if calibration and calibration.get('removed'):
         return {**raw, 'status':'Calibration image removed; choose another calibration or undo removal'}
@@ -281,7 +311,7 @@ def result_for(entry, state):
         return {**raw,'status':'Confirm the assigned calibration image before using it'}
     if not calibration or not is_declared_calibration(calibration) or not calibration.get('shape'):
         return {**raw, 'status': 'Choose a measured calibration image'}
-    scale = calibration['reference_width_mm']/measure_shape(calibration['shape'])['width_px']
+    scale = calibration_measurement(calibration)['mm_per_px']
     initial = entry['initial_width_mm']*entry['initial_thickness_mm']
     final = raw['area_px2']*scale*scale
     return {**raw, 'mm_per_px': scale, 'initial_area_mm2': initial, 'final_area_mm2': final,
@@ -429,7 +459,7 @@ class ReductionAreaStore:
             'source': str(source), 'image_width': width, 'image_height': height, 'role': 'fracture', 'role_source': 'default',
             'specimen_id': matched, 'sample_group': group, 'match_note': note,
             'folder': folder, 'folder_name': folder_name, 'assignment_source': 'auto', 'match_by': match_by,
-            'calibration_id': '', 'calibration_source': 'default', 'shape': None, 'crop': None, 'undo': [],
+            'calibration_id': '', 'calibration_source': 'default', 'calibration_axis': 'long', 'shape': None, 'crop': None, 'undo': [],
             'updated_at': datetime.now(timezone.utc).isoformat()}
         self._leave_duplicate_unassigned(state,ident)
         self.save(state)
@@ -476,7 +506,7 @@ class ReductionAreaStore:
                              '. Unassign or remove that image first.')
         if 'shape' in changes and changes['shape'] != entry.get('shape'):
             entry['undo'] = (entry.get('undo', [])+[deepcopy(entry.get('shape'))])[-50:]
-        allowed = {'shape','crop','role','specimen_id','sample_group','match_by','assignment_source','match_note','calibration_id','initial_width_mm','initial_thickness_mm','reference_width_mm','check_thickness_mm'}
+        allowed = {'shape','crop','role','specimen_id','sample_group','match_by','assignment_source','match_note','calibration_id','initial_width_mm','initial_thickness_mm','reference_width_mm','check_thickness_mm','calibration_axis'}
         if set(changes)-allowed:
             raise ValueError('Unknown measurement field.')
         entry.update(changes)

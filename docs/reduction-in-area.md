@@ -39,26 +39,31 @@ Long folder and measurement lists have page controls so every entry stays access
    Single-image uploads suggest a unique operator-number match; use **Sample
    group** and **Specimen** to adjust it. Existing saved links outside the current
    analysis remain stored without appearing as available specimen choices.
-3. On an image explicitly marked **Calibration**, choose an **Outline** mode:
-   **4-click free** (default), **3-click rectangle**, **Auto 3/4-click**, or
-   **Polygon (unlimited clicks)**. Click around the perimeter. The first edge
-   defines the width direction. Rectangle mode constrains the third corner to
-   perpendicular thickness; auto mode saves that rectangle and permits a fourth
-   click to convert it to a free quadrilateral. Polygon mode accepts three or
-   more corners; **double-click or Escape** closes it. Use **New outline** to restart.
-4. Enter the known reference width and the independently known thickness check.
-   The initial defaults are 7.5 mm and 4 mm, respectively; change them to the
-   actual dimensions for the specimens being measured. Scale comes from width
-   alone. The thickness check reports its discrepancy without rescaling either
-   axis. Calibration images are available across sample groups; assigning an
-   image folder to a group does not restrict calibration choices. Reuse calibration
+3. On an image explicitly marked **Calibration**, click two endpoints for each
+   of two independent axes (four clicks total). Choose the clearest spans; the
+   axes may share a corner or be placed separately and need not be perpendicular.
+   Either axis can be drawn first. Drag the offset handles to refine endpoints;
+   **New axes** starts again.
+4. Enter the two known reference dimensions (defaults: 7.5 mm and 4 mm).
+   Long/short are inferred from the entered dimensions and measured line lengths,
+   regardless of click order. **Use for scale** defaults to the long axis; choose
+   the short axis if it is better measured. The other axis checks the resulting
+   scale and reports its discrepancy. The two scales are not averaged.
+   Existing outline calibrations retain their previous width-derived scale until
+   replaced with two axes; **Undo** can restore that outline and its scale.
+   Calibration images are available across sample groups. Reuse calibration
    only with the same optical setup and image scale. When exactly one explicitly
    declared calibration is available, unassigned fracture images default to it.
    Manual choices, including deliberately choosing no calibration, are preserved.
 5. On the fracture image, select a measured calibration and enter the initial
-   gauge width and thickness (defaults: 4 mm and 4.5 mm). Trace the projected
-   fracture outline in the same way. Width/thickness use opposite-edge averages
-   for a free outline; its enclosed polygon area is used for RA, rather than
+   gauge width and thickness (defaults: 4 mm and 4.5 mm). Choose **4-click free**
+   (default), **3-click rectangle**, **Auto 3/4-click**, or **Polygon (unlimited
+   clicks)** and trace the projected fracture perimeter. Rectangle mode constrains
+   the third corner to perpendicular thickness; auto mode saves that rectangle
+   and permits a fourth click to convert it to a free quadrilateral. Polygon mode
+   accepts three or more corners; **double-click or Escape** closes it.
+   **New outline** starts again. Width/thickness use opposite-edge averages for
+   a free outline; its enclosed polygon area is used for RA, rather than
    multiplying those averages. Unlimited polygons report bounding spans parallel
    and perpendicular to their first edge and use the actual enclosed area for RA.
    No perspective or obliquity correction is applied.
@@ -94,7 +99,7 @@ The image dropdown shows **Annotated / Not annotated** and a two-decimal **RA**
 value whenever calibration and geometry produce a valid result.
 
 The calculation is `RA (%) = 100 × (1 − Af/A0)`, where
-`Af = outline area in px² × (known width / reference width in px)²` and
+`Af = outline area in px² × (chosen known dimension / chosen axis length in px)²` and
 `A0 = initial width × initial thickness`.
 
 The thin dashed purple boundary leaves the specimen visible. Handles sit away
