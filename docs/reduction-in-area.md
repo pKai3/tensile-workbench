@@ -23,17 +23,18 @@ calibration live in the Workbench project; no separate spreadsheet is needed.
    are **CSV/export row number**, **Specimen label** (ignoring punctuation and
    case), or **Manual assignment**. Export numbering uses the known Instron
    export identity; it does not guess a row number from an arbitrary filename.
-   `AB-1-c.jpg` / `AB-1-c2.jpg` suggest calibration images. Matches must be unique;
-   ambiguous and missing identities remain unassigned.
+   Filename suffixes never set image roles. Matches must be unique; ambiguous
+   and missing specimen identities remain unassigned.
 
-   Check the suggested specimen and role. The specimen dropdown contains only
+   Check the suggested specimen. New images start as **Fracture**; select
+   **Calibration** explicitly for a reference image. The specimen dropdown contains only
    specimens in the current analysis and narrows to the image's assigned group.
    Changing a folder's matching method recalculates its automatic matches but
    preserves explicit manual selections that still belong to that group.
    Single-image uploads suggest a unique operator-number match; use **Sample
    group** and **Specimen** to adjust it. Existing saved links outside the current
    analysis remain stored without appearing as available specimen choices.
-3. On the calibration image, click three corners in perimeter order. The first
+3. On an image explicitly marked **Calibration**, click three corners in perimeter order. The first
    side defines width and angle; the third sets perpendicular thickness.
    Three clicks save a rectangle. An optional fourth click converts the outline
    to the four clicked corners. Use **New outline** to start again.
@@ -74,6 +75,12 @@ Removing a selected fracture image withdraws its published RA. Removing a
 calibration withdraws dependent RA values until it is restored or replaced.
 Restoring an image does not overwrite a replacement calibration/result selected
 in the meantime.
+
+Older project records did not distinguish filename guesses from explicit role choices.
+Previously marked calibration images therefore show **calibration (unconfirmed)**
+until you click **Confirm calibration image**. Their outlines and links are
+retained; dependent RA values are unavailable until confirmation. New explicit
+choices remain confirmed across reimports and project reloads.
 
 ## Saved files and moving projects
 

@@ -6,6 +6,8 @@
 
 - Image-folder names now match sample groups automatically using unique whole-name tokens, so ST cannot match STA. Reimported images adopt the current parent/subfolder layout while preserving measurements. Calibration remains available across sample groups.
 
+- Calibration is now explicitly declared: filename suffixes never set an image role. Older calibration records require one confirmation because earlier versions did not track whether their role was chosen or guessed. Saved outlines and calibration links are retained.
+
 - **Group significance** now shows the Holm p-value matrix and mean-difference
   plot below the results table. They sit side by side when there is room
   and stack on narrower pages. The matrix has adjustable square cells, and

@@ -8,7 +8,7 @@ import traitlets
 
 from tensile_popup import SettingsPopup
 from tensile_reduction_area import (ReductionAreaStore, result_for, active_images, catalogue_group,
-                                    image_match, folder_identity, MATCH_OPTIONS)
+                                    image_match, folder_identity, MATCH_OPTIONS, is_declared_calibration)
 
 
 class ImageMeasurement(anywidget.AnyWidget):
@@ -70,6 +70,8 @@ class ReductionAreaView:
         self.folder_panel.set_title(0,'Assign image folders to sample groups')
         self.status = w.HTML()
         self.role = w.ToggleButtons(options=[('Fracture','fracture'),('Calibration','calibration')])
+        self.confirm_calibration = w.Button(description='Confirm calibration image',layout=w.Layout(width='auto'))
+        self.calibration_notice = w.HTML()
         self.sample_group = w.Dropdown(description='Sample group:',options=[('Choose group','')],
             layout=w.Layout(width='100%'),style={'description_width':'initial'})
         self.specimen = w.Dropdown(description='Specimen:', options=[('Unassigned','')],
@@ -87,7 +89,7 @@ class ReductionAreaView:
         self.apply_calibration = w.Button(description='Use for uncalibrated images', layout=w.Layout(width='auto'),
             tooltip='Assign this calibration to fracture images that do not yet have one. Use only for the same optical setup.')
         self.fracture_fields = w.VBox([self.calibration,self.apply_calibration,self.initial_width,self.initial_thickness])
-        self.calibration_fields = w.VBox([self.reference_width,self.check_thickness])
+        self.calibration_fields = w.VBox([self.calibration_notice,self.confirm_calibration,self.reference_width,self.check_thickness])
         self.results = w.HTML()
         self.use_result = w.Button(description='Use this result for specimen', button_style='primary',
                                     layout=w.Layout(width='auto'))
@@ -122,12 +124,15 @@ class ReductionAreaView:
         self.undo_remove.on_click(self._undo_remove)
         self.use_result.on_click(self._use_result)
         self.apply_calibration.on_click(self._apply_calibration)
+        self.confirm_calibration.on_click(self._confirm_calibration)
         for field in (self.role,self.sample_group,self.specimen,self.calibration,self.initial_width,self.initial_thickness,self.reference_width,self.check_thickness):
             field.observe(self._fields,names='value')
 
     def open(self):
         self._catalogue=self.catalogue()
-        if self.repo.prepare_folders(self._catalogue):self.on_saved()
+        roles_changed=self.repo.prepare_roles()
+        folders_changed=self.repo.prepare_folders(self._catalogue)
+        if roles_changed or folders_changed:self.on_saved()
         self.folder.value=self.repo.state.get('source_directory','')
         self.refresh()
         self.popup.open('Reduction in area', [self.ui], height='88vh')
@@ -143,7 +148,7 @@ class ReductionAreaView:
         state=self.repo.state; images=active_images(state); previous=self.images.value
         self._sync=True
         try:
-            self.images.options=[(entry['name']+' — '+entry['role'],ident) for ident,entry in images.items()]
+            self.images.options=[(entry['name']+' — '+('calibration (unconfirmed)' if entry['role']=='calibration' and not is_declared_calibration(entry) else entry['role']),ident) for ident,entry in images.items()]
             ident=selected if selected in images else previous if previous in images else next(iter(images),None)
             self.images.value=ident
             entry=images.get(ident)
@@ -157,7 +162,7 @@ class ReductionAreaView:
             self.undo_remove.disabled=not state.get('removal_history')
             self._draw_folder_assignments(state,groups)
             calibration_options=[('Choose calibration','')]+[(item['name'],key) for key,item in images.items()
-                if item['role']=='calibration' and key!=ident]
+                if is_declared_calibration(item) and key!=ident]
             if entry and entry.get('calibration_id') in state['images'] and entry['calibration_id'] not in images:
                 removed=state['images'][entry['calibration_id']]
                 calibration_options.append((removed['name']+' (removed)',entry['calibration_id']))
@@ -166,6 +171,9 @@ class ReductionAreaView:
             self.next.disabled=not ident or list(images).index(ident)==len(images)-1
             if entry:
                 self.role.value=entry['role']
+                pending=entry['role']=='calibration' and not is_declared_calibration(entry)
+                self.confirm_calibration.layout.display='' if pending else 'none'
+                self.calibration_notice.value=('<small>An older version marked this image as calibration without recording an explicit choice. Confirm its role to use it.</small>' if pending else '')
                 self.specimen.value=entry['specimen_id'] if entry['specimen_id'] in {row['id'] for row in rows} else ''
                 self.calibration.value=entry.get('calibration_id','') if entry.get('calibration_id','') in dict((value,label) for label,value in calibration_options) else ''
                 for key,field in self._dimension_fields().items():field.value=entry[key]
@@ -219,7 +227,7 @@ class ReductionAreaView:
         try:
             if owner is self.sample_group:
                 group=self.sample_group.value
-                matched,_,note=image_match(self.repo.state['images'][self.images.value]['name'],self._catalogue,group=group,match_by=self.repo.state['images'][self.images.value].get('match_by','operator_number')) if group else ('','','Choose a sample group or specimen.')
+                matched,note=image_match(self.repo.state['images'][self.images.value]['name'],self._catalogue,group=group,match_by=self.repo.state['images'][self.images.value].get('match_by','operator_number')) if group else ('','Choose a sample group or specimen.')
                 changes=dict(sample_group=group,specimen_id=matched,match_note=note,assignment_source='auto')
             elif owner is self.specimen:
                 selected=self.specimen.value
@@ -354,11 +362,21 @@ class ReductionAreaView:
         try:self.repo.use_for_specimen(self.images.value);self._after_save();self._message('RA is now available as a specimen variable in Workbench.')
         except Exception as error:self._message(error,True)
 
+    def _confirm_calibration(self,_):
+        ident=self.images.value
+        if not ident:return
+        try:
+            self.repo.update(ident,role='calibration')
+            self._after_save();self._message('Image explicitly marked as calibration.')
+        except Exception as error:self._message(error,True)
+
     def _apply_calibration(self,_):
         ident=self.calibration.value
         if not ident:self._message('Choose a calibration first.');return
         try:
             state=self.repo.state
+            if not is_declared_calibration(state['images'][ident]) or state['images'][ident].get('removed'):
+                raise ValueError('Choose an explicitly declared calibration image.')
             for entry in active_images(state).values():
                 if entry['role']=='fracture' and not entry.get('calibration_id'):entry['calibration_id']=ident
             self.repo.save(state);self._after_save();self._message('Calibration assigned to previously uncalibrated fracture images.')

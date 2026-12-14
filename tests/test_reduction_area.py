@@ -32,7 +32,7 @@ class ReductionAreaTests(unittest.TestCase):
     def prepared(self):
         cal=self.repo.import_bytes('AB-1-c2.png',photo())
         sample=self.repo.import_bytes('AB-1.png',photo('silver'))
-        self.repo.update(cal,shape=rectangle(908.51,492.01))
+        self.repo.update(cal,role='calibration',shape=rectangle(908.51,492.01))
         self.repo.update(sample,shape=rectangle(285,305),calibration_id=cal)
         return cal,sample
 
@@ -62,8 +62,8 @@ class ReductionAreaTests(unittest.TestCase):
         self.assertEqual(self.repo.state['images'][sample]['shape'],shape)
 
     def test_name_match_unique_ambiguous_and_unmatched(self):
-        self.assertEqual(image_match('AB-1-c2.JPG',self.catalogue)[:2],('Project/AB/specimen_1.csv','calibration'))
-        self.assertEqual(image_match('AB-1-fracture.png',self.catalogue)[:2],('Project/AB/specimen_1.csv','fracture'))
+        self.assertEqual(image_match('AB-1-c2.JPG',self.catalogue)[0],'Project/AB/specimen_1.csv')
+        self.assertEqual(image_match('AB-1-fracture.png',self.catalogue)[0],'Project/AB/specimen_1.csv')
         other=dict(id='Other/AB/specimen_1.csv',label='Other/AB · 1',number=1)
         self.assertEqual(image_match('AB-1.jpg',self.catalogue+[other])[0],'')
         self.assertEqual(image_match('unknown.jpg',self.catalogue)[0],'')
@@ -151,7 +151,7 @@ class ReductionAreaTests(unittest.TestCase):
         widget.send.assert_called_with({'action':'ack','request_id':'one'})
         view._folder_event(widget,{'action':'finish','imported':1,'errors':[]},[])
         entry=view.repo.state['images'][view.images.value]
-        self.assertEqual(entry['role'],'calibration')
+        self.assertEqual(entry['role'],'fracture')
         self.assertEqual(entry['specimen_id'],'')
         view._folder_rows[entry['folder']]['choice'].value='Project/AB'
         self.assertEqual(view.repo.state['images'][view.images.value]['specimen_id'],self.catalogue[0]['id'])
@@ -211,7 +211,7 @@ class ReductionAreaTests(unittest.TestCase):
         self.assertEqual(self.store.data['specimen_variables'][VARIABLE]['values'],{})
         self.assertIn('removed',result_for(self.repo.state['images'][sample],self.repo.state)['status'])
         other=self.repo.import_bytes('AB-1-c3.png',photo('purple'))
-        self.repo.update(other,shape=rectangle(900,480))
+        self.repo.update(other,role='calibration',shape=rectangle(900,480))
         self.repo.update(sample,calibration_id=other)
         value=self.store.data['specimen_variables'][VARIABLE]['values'][self.catalogue[0]['id']]
         self.repo.restore()
@@ -271,7 +271,7 @@ class ReductionAreaTests(unittest.TestCase):
         self.assertEqual(view.repo.state['images'][one]['specimen_id'],rows[1]['id'])
         reopened=ReductionAreaStore(ProjectStore(self.store.path,self.store.defaults_path,backup_root=self.root/'backups'))
         self.assertEqual(reopened.state['folder_match_by']['batch:Photos'],'export_number')
-        self.assertEqual(image_match('Batch_#4-c.jpg',rows,group='Batch/Group',match_by='specimen_label')[:2],(rows[0]['id'],'calibration'))
+        self.assertEqual(image_match('Batch_#4-c.jpg',rows,group='Batch/Group',match_by='specimen_label')[0],rows[0]['id'])
         with self.assertRaises(ValueError):self.repo.assign_folder('batch:Photos','Batch/Group',rows,match_by='unknown')
 
     def test_parent_folder_has_separate_assignment_for_each_subfolder(self):
@@ -401,5 +401,49 @@ class ReductionAreaTests(unittest.TestCase):
         self.assertEqual(view.calibration.value,cal)
         self.assertNotIn(self.catalogue[0]['id'],[ident for _,ident in view.specimen.options])
         self.assertAlmostEqual(result_for(view.repo.state['images'][sample],view.repo.state)['ra_pct'],67.08943811498449)
+
+    def test_filename_never_declares_calibration_and_explicit_choice_survives_reimport(self):
+        import ipywidgets as w
+        for name,color in [('AB-1-c.jpg','red'),('AB-1-c2.jpg','green'),('AB-1-calibration.jpg','blue'),('AB-1-ref.jpg','silver')]:
+            ident=self.repo.import_bytes(name,photo(color))
+            self.assertEqual(self.repo.state['images'][ident]['role'],'fracture')
+            self.assertEqual(self.repo.state['images'][ident]['role_source'],'default')
+        view=ReductionAreaView(w,self.store,lambda:self.catalogue)
+        view.open();self.addCleanup(view.popup.close)
+        self.assertEqual(view.calibration.options,(('Choose calibration',''),))
+        view.refresh(ident);view.role.value='calibration'
+        self.assertEqual(view.repo.state['images'][ident]['role_source'],'manual')
+        self.repo.import_bytes('AB-1-ref.jpg',photo('silver'),folder='batch:Photos/AB',folder_name='Photos/AB')
+        self.assertEqual(self.repo.state['images'][ident]['role'],'calibration')
+        self.assertEqual(self.repo.state['images'][ident]['role_source'],'manual')
+        self.repo.update(ident,role='fracture')
+        self.repo.import_bytes('AB-1-c.jpg',photo('silver'),folder='next:Photos/AB',folder_name='Photos/AB')
+        self.assertEqual(self.repo.state['images'][ident]['role'],'fracture')
+
+    def test_legacy_calibration_requires_confirmation_preserving_geometry_and_links(self):
+        import ipywidgets as w
+        cal,sample=self.prepared();self.repo.use_for_specimen(sample)
+        legacy=deepcopy(self.store.data)
+        legacy[KEY]['images'][cal].pop('role_source')
+        self.store.save(legacy)
+        before=deepcopy(legacy[KEY]['images'][cal])
+        view=ReductionAreaView(w,self.store,lambda:self.catalogue)
+        view.open();self.addCleanup(view.popup.close);view.refresh(sample)
+        self.assertNotIn(cal,[ident for _,ident in view.calibration.options])
+        self.assertEqual(view.repo.state['images'][sample]['calibration_id'],cal)
+        self.assertEqual(self.store.data['specimen_variables'][VARIABLE]['values'],{})
+        self.assertIn('Confirm',result_for(view.repo.state['images'][sample],view.repo.state)['status'])
+        view.refresh(cal)
+        self.assertEqual(view.confirm_calibration.layout.display,'')
+        view.confirm_calibration.click()
+        self.assertEqual(view.repo.state['images'][cal]['role_source'],'manual')
+        self.assertEqual(view.repo.state['images'][cal]['shape'],before['shape'])
+        view.refresh(sample)
+        self.assertEqual(view.calibration.value,cal)
+        self.assertEqual(result_for(view.repo.state['images'][sample],view.repo.state)['status'],'Ready')
+        self.assertIn(self.catalogue[0]['id'],self.store.data['specimen_variables'][VARIABLE]['values'])
+        reopened=ReductionAreaStore(ProjectStore(self.store.path,self.store.defaults_path,backup_root=self.root/'backups'))
+        self.assertFalse(reopened.prepare_roles())
+        self.assertEqual(reopened.state['images'][cal]['role_source'],'manual')
 
 if __name__=='__main__':unittest.main()

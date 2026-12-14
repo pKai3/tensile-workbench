@@ -115,6 +115,8 @@ def validate_state(state):
         for key in ('name', 'source', 'match_note', 'folder', 'folder_name', 'assignment_source'):
             if not isinstance(entry.get(key, ''), str):
                 raise ValueError('Invalid image metadata.')
+        if entry.get('role_source','legacy') not in ('default','manual','legacy'):
+            raise ValueError('Invalid image role source.')
         if entry.get('role') not in ('fracture', 'calibration'):
             raise ValueError('Choose fracture or calibration image.')
         specimen = entry.get('specimen_id', '')
@@ -190,9 +192,9 @@ def image_match(filename, catalogue, *, group='', match_by='operator_number'):
         raise ValueError('Choose a filename matching method.')
     stem = Path(filename).stem.replace('–','-').replace('—','-')
     base = re.sub(r'[-_ ](?:c(?:al(?:ibration)?)?\d*|ref(?:erence)?\d*|fracture|broken)$', '', stem, flags=re.I)
-    role = 'calibration' if base != stem and not re.search(r'[-_ ](?:fracture|broken)$', stem, re.I) else 'fracture'
+    # Suffixes are ignored for specimen matching only; they never declare an image role.
     if match_by == 'manual':
-        return '', role, 'Manual assignment selected; choose a specimen.'
+        return '', 'Manual assignment selected; choose a specimen.'
     norm = lambda value: re.sub(r'[^a-z0-9]', '', value.casefold())
     key = norm(base)
     image_number = re.search(r'(?:^|[-_ #])(\d+)$',base)
@@ -221,8 +223,8 @@ def image_match(filename, catalogue, *, group='', match_by='operator_number'):
             if key and '/' not in label and key == norm(label):
                 candidates.add(ident)
     if len(candidates) == 1:
-        return next(iter(candidates)), role, 'Matched by '+dict((value,label.lower()) for label,value in MATCH_OPTIONS)[match_by]+' within sample group; check the specimen selection.'
-    return '', role, 'Ambiguous filename match; choose a specimen.' if candidates else 'No matching specimen; choose a specimen.'
+        return next(iter(candidates)), 'Matched by '+dict((value,label.lower()) for label,value in MATCH_OPTIONS)[match_by]+' within sample group; check the specimen selection.'
+    return '', 'Ambiguous filename match; choose a specimen.' if candidates else 'No matching specimen; choose a specimen.'
 
 
 def active_images(state):
@@ -236,6 +238,10 @@ def folder_identity(relative_path, batch):
     return batch+':'+label,label
 
 
+def is_declared_calibration(entry):
+    return entry.get('role')=='calibration' and entry.get('role_source')=='manual'
+
+
 def result_for(entry, state):
     if entry.get('removed'):
         return {'status':'Image removed'}
@@ -243,6 +249,8 @@ def result_for(entry, state):
         return {'status': 'Draw an outline'}
     raw = measure_shape(entry['shape'])
     if entry['role'] == 'calibration':
+        if not is_declared_calibration(entry):
+            return {**raw,'status':'Confirm this image as calibration before using it'}
         scale = entry['reference_width_mm']/raw['width_px']
         check = raw['thickness_px']*scale
         return {**raw, 'mm_per_px': scale, 'check_mm': check,
@@ -250,7 +258,9 @@ def result_for(entry, state):
     calibration = state['images'].get(entry.get('calibration_id'))
     if calibration and calibration.get('removed'):
         return {**raw, 'status':'Calibration image removed; choose another calibration or undo removal'}
-    if not calibration or calibration['role'] != 'calibration' or not calibration.get('shape'):
+    if calibration and calibration['role']=='calibration' and not is_declared_calibration(calibration):
+        return {**raw,'status':'Confirm the assigned calibration image before using it'}
+    if not calibration or not is_declared_calibration(calibration) or not calibration.get('shape'):
         return {**raw, 'status': 'Choose a measured calibration image'}
     scale = calibration['reference_width_mm']/measure_shape(calibration['shape'])['width_px']
     initial = entry['initial_width_mm']*entry['initial_thickness_mm']
@@ -326,7 +336,7 @@ class ReductionAreaStore:
         catalogue = list(catalogue if catalogue is not None else self.catalogue())
         group = self._import_folder_group(state,folder,folder_name,catalogue) if folder else ''
         match_by = state.get('folder_match_by',{}).get(folder,'operator_number')
-        matched, role, note = image_match(name, catalogue, group=group, match_by=match_by)
+        matched, note = image_match(name, catalogue, group=group, match_by=match_by)
         if folder and not group:
             matched, note = '', 'Assign this image folder to a sample group.'
         if matched and not group:
@@ -339,7 +349,7 @@ class ReductionAreaStore:
         if not target.exists():
             atomic_bytes(target, data)
         state['images'][ident] = {**state['defaults'], 'asset': asset, 'name': Path(name).name,
-            'source': str(source), 'image_width': width, 'image_height': height, 'role': role,
+            'source': str(source), 'image_width': width, 'image_height': height, 'role': 'fracture', 'role_source': 'default',
             'specimen_id': matched, 'sample_group': group, 'match_note': note,
             'folder': folder, 'folder_name': folder_name, 'assignment_source': 'auto', 'match_by': match_by,
             'calibration_id': '', 'shape': None, 'undo': [],
@@ -386,6 +396,7 @@ class ReductionAreaStore:
         if set(changes)-allowed:
             raise ValueError('Unknown measurement field.')
         entry.update(changes)
+        if 'role' in changes:entry['role_source']='manual'
         entry['updated_at'] = datetime.now(timezone.utc).isoformat()
         for specimen, selected in list(state['selected'].items()):
             if selected == ident and (entry['specimen_id'] != specimen or entry['role'] != 'fracture'):
@@ -418,13 +429,23 @@ class ReductionAreaStore:
 
     @staticmethod
     def _match_folder_entry(entry, group, catalogue, method):
-        matched,_,note=image_match(entry['name'],catalogue,group=group,match_by=method) if group else ('','','Assign this image folder to a sample group.')
+        matched,note=image_match(entry['name'],catalogue,group=group,match_by=method) if group else ('','Assign this image folder to a sample group.')
         entry.update(sample_group=group,match_by=method,specimen_id=matched,match_note=note,assignment_source='auto')
 
     @staticmethod
     def _drop_stale_selections(state):
         for specimen,ident in list(state['selected'].items()):
             if state['images'][ident]['specimen_id']!=specimen:del state['selected'][specimen]
+
+    def prepare_roles(self):
+        """Old releases did not record whether a calibration role was user-declared."""
+        state=self.state; changed=False
+        for entry in state['images'].values():
+            if 'role_source' not in entry:
+                entry['role_source']='legacy' if entry['role']=='calibration' else 'default'
+                changed=True
+        if changed:self.save(state)
+        return changed
 
     def prepare_folders(self, catalogue=None):
         """Migrate old imports and match previously unassigned folders by name."""
