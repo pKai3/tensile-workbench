@@ -127,7 +127,7 @@ class ReductionAreaView:
 
     def open(self):
         self._catalogue=self.catalogue()
-        if self.repo.prepare_folders():self.on_saved()
+        if self.repo.prepare_folders(self._catalogue):self.on_saved()
         self.folder.value=self.repo.state.get('source_directory','')
         self.refresh()
         self.popup.open('Reduction in area', [self.ui], height='88vh')
@@ -257,8 +257,13 @@ class ReductionAreaView:
             assigned=state.get('folder_groups',{}).get(key,'')
             row['name'].value='<b>'+escape(entries[0].get('folder_name') or key)+'</b> · '+str(len(entries))+(' image' if len(entries)==1 else ' images')+(
                 '<br><small>Assigned outside this analysis: '+escape(assigned)+'</small>' if assigned and assigned not in groups else '')
-            row['choice'].options=[('Choose sample group','')]+[(group,group) for group in groups]
-            row['choice'].value=assigned if assigned in groups else ''
+            if assigned and state.get('folder_group_source',{}).get(key)=='auto':
+                row['name'].value+='<br><small>Matched folder name</small>'
+            options=tuple([('Choose sample group','')]+[(group,group) for group in groups])
+            # Avoid resetting dropdown indices on unrelated measurement refreshes.
+            with row['choice'].hold_sync():
+                if tuple(row['choice'].options)!=options:row['choice'].options=options
+                row['choice'].value=assigned if assigned in groups else ''
             row['method'].value=state.get('folder_match_by',{}).get(key,'operator_number')
         self.folder_assignments.children=tuple(self._folder_rows[key]['ui'] for key in folders)
         self.folder_panel.layout.display='' if folders else 'none'
@@ -268,7 +273,8 @@ class ReductionAreaView:
         if self._sync:return
         try:
             row=self._folder_rows[key]
-            count=self.repo.assign_folder(key,row['choice'].value,self._catalogue,match_by=row['method'].value)
+            source='manual' if change['owner'] is row['choice'] else self.repo.state.get('folder_group_source',{}).get(key,'manual')
+            count=self.repo.assign_folder(key,row['choice'].value,self._catalogue,match_by=row['method'].value,group_source=source)
             self._after_save()
             self._message(f'Folder assigned. {count} image-to-specimen matches; check any unassigned images.')
         except Exception as error:self._message(error,True)
@@ -332,7 +338,7 @@ class ReductionAreaView:
         elif action == 'finish':
             self.refresh(self._folder_first); self.on_saved()
             errors = message.get('errors', [])
-            text = f"{message.get('imported', 0)} images imported. Assign each folder to a sample group above."
+            text = f"{message.get('imported', 0)} images imported. Folder names matched where unique; review assignments above."
             self._message(text + (' ' + '; '.join(str(error) for error in errors) if errors else ''))
 
     def _import_folder(self,_):

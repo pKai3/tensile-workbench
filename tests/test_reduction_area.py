@@ -233,7 +233,8 @@ class ReductionAreaTests(unittest.TestCase):
         key,label=folder_identity('Photos/A/A-1.jpg','batch')
         one=self.repo.import_bytes('A-1.jpg',photo('blue'),folder=key,folder_name=label,catalogue=rows)
         two=self.repo.import_bytes('A-4.jpg',photo('green'),folder=key,folder_name=label,catalogue=rows)
-        self.assertEqual(self.repo.state['images'][one]['specimen_id'],'')
+        self.assertEqual(self.repo.state['images'][one]['specimen_id'],rows[1]['id'])
+        self.assertEqual(self.repo.state['folder_groups'][key],'Batch/Group-A')
         self.assertEqual(self.repo.assign_folder(key,'Batch/Group-A',rows),2)
         self.assertEqual(self.repo.state['images'][one]['specimen_id'],rows[1]['id'])
         self.assertEqual(self.repo.state['images'][two]['specimen_id'],rows[0]['id'])
@@ -309,5 +310,96 @@ class ReductionAreaTests(unittest.TestCase):
         self.assertIsNone(view.images.value);self.assertEqual(view.canvas.image_id,'')
         self.assertTrue(view.remove_image.disabled)
         view.undo_remove.click();self.assertIsNotNone(view.images.value)
+
+    def test_folder_name_match_uses_whole_tokens_and_is_order_independent(self):
+        from tensile_reduction_area import folder_group_match
+        groups=['Batch/B09-STA','Batch/B09-AB','Batch/B09-ST','Batch/B09-SR']
+        for order in (groups,list(reversed(groups))):
+            for suffix in ('AB','SR','ST','STA'):
+                self.assertEqual(folder_group_match('Photos/'+suffix,order),'Batch/B09-'+suffix)
+            self.assertEqual(folder_group_match('Photos/st',order),'Batch/B09-ST')
+            self.assertEqual(folder_group_match('Photos/ST',['Batch/B09-STA']),'')
+            self.assertEqual(folder_group_match('Photos/SR',order+['Other/B10-SR']),'')
+            self.assertEqual(folder_group_match('Photos/unknown',order),'')
+
+    def test_native_parent_import_updates_old_folder_membership_without_losing_measurements(self):
+        from unittest.mock import Mock
+        import ipywidgets as w
+        cal,sample=self.prepared()
+        state=self.repo.state
+        state['images'][sample]['source']='AB/AB-1.png'
+        self.repo.save(state);self.repo.prepare_folders()
+        old_folder=self.repo.state['images'][sample]['folder']
+        self.repo.update(sample,assignment_source='manual')
+        self.repo.use_for_specimen(sample)
+        before=deepcopy(self.repo.state['images'][sample])
+        view=ReductionAreaView(w,self.store,lambda:self.catalogue)
+        view.open();self.addCleanup(view.popup.close)
+        widget=Mock();view._folder_event(widget,{'action':'start'},[])
+        view._folder_event(widget,{'action':'image','name':'AB-1.png','request_id':'copy',
+            'relative_path':'Photos/AB/AB-1.png'},[memoryview(photo('silver'))])
+        view._folder_event(widget,{'action':'finish','imported':1,'errors':[]},[])
+        after=view.repo.state['images'][sample]
+        self.assertEqual(after['folder_name'],'Photos/AB')
+        self.assertNotEqual(after['folder'],old_folder)
+        self.assertNotIn(old_folder,view._folder_rows)
+        self.assertEqual(len(view.repo.state['images']),2)
+        for key in ('shape','undo','calibration_id','assignment_source','specimen_id'):
+            self.assertEqual(after[key],before[key])
+        self.assertEqual(view.repo.state['selected'],{self.catalogue[0]['id']:sample})
+        self.assertEqual(view._folder_rows[after['folder']]['choice'].value,'Project/AB')
+        self.assertIn('Matched folder name',view._folder_rows[after['folder']]['name'].value)
+
+    def test_unique_folder_names_assign_each_subfolder_and_preserve_manual_group_choice(self):
+        rows=[dict(id='Project/B09-'+name+'/curve_1.csv',label='Project/B09-'+name+' · #1',
+                   group='Project/B09-'+name,operator_label='#1',number=1) for name in ['AB','SR','ST','STA']]
+        self.repo.catalogue=lambda:rows
+        root=self.root/'Photos'
+        for name,color in [('STA','blue'),('SR','red'),('ST','green'),('AB','silver')]:
+            folder=root/name;folder.mkdir(parents=True)
+            (folder/(name+'-1.png')).write_bytes(photo(color))
+        imported,failed=self.repo.import_directory(root)
+        self.assertFalse(failed)
+        for ident in imported:
+            entry=self.repo.state['images'][ident]
+            name=Path(entry['folder_name']).name
+            self.assertEqual(entry['sample_group'],'Project/B09-'+name)
+            self.assertEqual(entry['specimen_id'],'Project/B09-'+name+'/curve_1.csv')
+        entry=self.repo.state['images'][imported[0]];folder=entry['folder']
+        self.repo.assign_folder(folder,'Project/B09-SR',rows)
+        self.repo.prepare_folders()
+        self.assertEqual(self.repo.state['folder_groups'][folder],'Project/B09-SR')
+        self.assertEqual(self.repo.state['folder_group_source'][folder],'manual')
+        self.repo.assign_folder(folder,'',rows)
+        self.repo.prepare_folders()
+        self.assertEqual(self.repo.state['folder_groups'][folder],'')
+
+    def test_reimport_rematches_automatic_association_without_republishing_to_wrong_specimen(self):
+        cal,sample=self.prepared()
+        other=dict(id='Project/SR/specimen_1.csv',label='Project/SR · #1',number=1)
+        self.catalogue.append(other)
+        self.repo.update(sample,specimen_id=other['id'],sample_group='Project/SR')
+        self.repo.use_for_specimen(sample)
+        self.repo.import_bytes('AB-1.png',photo('silver'),folder='batch:Photos/AB',folder_name='Photos/AB')
+        entry=self.repo.state['images'][sample]
+        self.assertEqual(entry['specimen_id'],self.catalogue[0]['id'])
+        self.assertEqual(entry['calibration_id'],cal)
+        self.assertEqual(self.repo.state['selected'],{})
+        self.assertEqual(self.store.data['specimen_variables'][VARIABLE]['values'],{})
+        self.assertEqual(result_for(entry,self.repo.state)['status'],'Ready')
+
+    def test_calibration_remains_available_across_sample_groups(self):
+        import ipywidgets as w
+        cal,sample=self.prepared()
+        other=dict(id='Project/SR/specimen_1.csv',label='Project/SR · #1',number=1)
+        self.catalogue.append(other)
+        self.repo.update(sample,specimen_id=other['id'],sample_group='Project/SR')
+        view=ReductionAreaView(w,self.store,lambda:self.catalogue)
+        view.open();self.addCleanup(view.popup.close);view.refresh(sample)
+        self.assertEqual(view.sample_group.value,'Project/SR')
+        self.assertIn(cal,[ident for _,ident in view.calibration.options])
+        self.assertEqual(view.calibration.value,cal)
+        self.assertNotIn(self.catalogue[0]['id'],[ident for _,ident in view.specimen.options])
+        self.assertAlmostEqual(result_for(view.repo.state['images'][sample],view.repo.state)['ra_pct'],67.08943811498449)
 
 if __name__=='__main__':unittest.main()

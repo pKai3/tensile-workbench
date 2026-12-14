@@ -4,6 +4,8 @@
 
 - Microscope folder imports now let you assign each folder/subfolder to a group in the current analysis. Choose operator specimen numbers (default), CSV/export row numbers, specimen labels or manual assignment from a dropdown. Specimen choices stay within the current analysis. **Remove image** and **Undo remove** preserve saved outlines and original copies.
 
+- Image-folder names now match sample groups automatically using unique whole-name tokens, so ST cannot match STA. Reimported images adopt the current parent/subfolder layout while preserving measurements. Calibration remains available across sample groups.
+
 - **Group significance** now shows the Holm p-value matrix and mean-difference
   plot below the results table. They sit side by side when there is room
   and stack on narrower pages. The matrix has adjustable square cells, and

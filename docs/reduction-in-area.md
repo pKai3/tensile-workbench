@@ -7,9 +7,13 @@ calibration live in the Workbench project; no separate spreadsheet is needed.
    images in its subfolders are imported as well. **Upload image** imports a
    single image; **Or import from a folder path** supports a local server path.
    Workbench keeps an original copy of every image, including its metadata.
-2. Expand **Assign image folders to sample groups**. Choose one sample group
-   for an imported folder. If you select a parent containing folders, assign
-   each immediate subfolder separately; deeper images stay with that subfolder.
+2. Expand **Assign image folders to sample groups**. Folder names automatically
+   match a unique sample group using complete name tokens: `SR` matches
+   `B09-SR`, while `ST` does not match `STA`. Automatically assigned rows show
+   **Matched folder name**. Ambiguous names stay unassigned. You can choose or
+   change the group in its dropdown; reopening the popup preserves saved choices.
+   A parent import gives each immediate subfolder its own assignment; deeper
+   images stay with that subfolder.
    Images directly inside the selected parent have their own assignment row.
    Only groups in the current analysis are offered.
 
@@ -37,7 +41,9 @@ calibration live in the Workbench project; no separate spreadsheet is needed.
    The initial defaults are 7.5 mm and 4 mm, respectively; change them to the
    actual dimensions for the specimens being measured. Scale comes from width
    alone. The thickness check reports its discrepancy without rescaling either
-   axis. Reuse calibration only with the same optical setup and image scale.
+   axis. Calibration images are available across sample groups; assigning an
+   image folder to a group does not restrict calibration choices. Reuse calibration
+   only with the same optical setup and image scale.
 5. On the fracture image, select a measured calibration and enter the initial
    gauge width and thickness (defaults: 4 mm and 4.5 mm). Trace the projected
    fracture outline in the same way. Width/thickness use opposite-edge averages
@@ -76,6 +82,11 @@ outline geometry, folder/group assignments, matching methods, Undo histories
 and selected specimen results. Original image
 bytes are stored next to it in `<project-name>.images/reduction-area/`, named
 by SHA-256 content hash. Reimporting the same image does not duplicate it.
+A folder reimport updates its folder path/membership to the current import,
+including when a previously imported folder is now inside a selected parent.
+Saved outlines, calibration links and explicit specimen selections are retained.
+Automatic specimen matches are recalculated within the new folder assignment;
+a published result whose specimen association changes must be selected again.
 Different images with the same filename remain separate records. Original
 images are never overwritten by drawing or calibration.
 

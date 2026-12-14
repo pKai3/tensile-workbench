@@ -93,6 +93,10 @@ def validate_state(state):
     if not isinstance(folders,dict) or any(not isinstance(key,str) or not isinstance(group,str)
             or group and not valid_specimen_id(group) for key,group in folders.items()):
         raise ValueError('Invalid folder assignment.')
+    origins = state.get('folder_group_source', {})
+    if not isinstance(origins,dict) or any(not isinstance(key,str) or origin not in ('auto','manual')
+            for key,origin in origins.items()):
+        raise ValueError('Invalid folder assignment source.')
     methods = state.get('folder_match_by', {})
     if not isinstance(methods,dict) or any(not isinstance(key,str) or not isinstance(method,str) or method not in MATCH_METHODS
             for key,method in methods.items()):
@@ -149,6 +153,23 @@ def validate_state(state):
 
 def catalogue_group(row):
     return row.get('group') or row.get('label','').split(' · ')[0] or str(Path(row['id']).parent)
+
+
+def folder_group_match(folder_name, groups):
+    """Match complete name tokens uniquely; ST must never match STA."""
+    tokens = lambda value: re.findall(r'[^\W_]+', Path(str(value).replace('\\','/')).name.casefold())
+    folder = tokens(folder_name)
+    if not folder:
+        return ''
+    exact = {group for group in groups if tokens(group)==folder}
+    if exact:
+        return next(iter(exact)) if len(exact)==1 else ''
+    candidates = set()
+    for group in groups:
+        parts = tokens(group)
+        if any(parts[i:i+len(folder)]==folder for i in range(len(parts)-len(folder)+1)):
+            candidates.add(group)
+    return next(iter(candidates)) if len(candidates)==1 else ''
 
 
 def operator_number(row):
@@ -277,7 +298,19 @@ class ReductionAreaStore:
         ident = hashlib.sha256(data).hexdigest()
         state = self.state
         if ident in state['images']:
-            if state['images'][ident].get('removed'):
+            if folder:
+                catalogue = list(self.catalogue() if catalogue is None else catalogue)
+                group = self._import_folder_group(state,folder,folder_name,catalogue)
+                entry = state['images'][ident]
+                entry.update(name=Path(name).name,source=str(source),folder=folder,folder_name=folder_name,removed=False)
+                state['removal_history']=[item for item in state.get('removal_history',[]) if item!=ident]
+                # Reimport updates the folder membership, not the saved measurement.
+                if entry.get('assignment_source')!='manual':
+                    method=state.get('folder_match_by',{}).get(folder,'operator_number')
+                    self._match_folder_entry(entry,group,catalogue,method)
+                self._drop_stale_selections(state)
+                self.save(state)
+            elif state['images'][ident].get('removed'):
                 self.restore(ident)
             return ident
         with Image.open(io.BytesIO(data)) as image:
@@ -290,8 +323,8 @@ class ReductionAreaStore:
                 raise ValueError('Image exceeds 60 megapixels.')
             normal = ImageOps.exif_transpose(image)
             width, height = normal.size
-        catalogue = catalogue if catalogue is not None else self.catalogue()
-        group = state.get('folder_groups',{}).get(folder,'')
+        catalogue = list(catalogue if catalogue is not None else self.catalogue())
+        group = self._import_folder_group(state,folder,folder_name,catalogue) if folder else ''
         match_by = state.get('folder_match_by',{}).get(folder,'operator_number')
         matched, role, note = image_match(name, catalogue, group=group, match_by=match_by)
         if folder and not group:
@@ -375,19 +408,48 @@ class ReductionAreaStore:
         self.save(state)
 
 
-    def prepare_folders(self):
-        """Expose folder assignments for images imported before folder grouping existed."""
+    @staticmethod
+    def _import_folder_group(state, folder, folder_name, catalogue):
+        assignments=state.setdefault('folder_groups',{})
+        if folder not in assignments:
+            assignments[folder]=folder_group_match(folder_name,{catalogue_group(row) for row in catalogue})
+            state.setdefault('folder_group_source',{})[folder]='auto'
+        return assignments[folder]
+
+    @staticmethod
+    def _match_folder_entry(entry, group, catalogue, method):
+        matched,_,note=image_match(entry['name'],catalogue,group=group,match_by=method) if group else ('','','Assign this image folder to a sample group.')
+        entry.update(sample_group=group,match_by=method,specimen_id=matched,match_note=note,assignment_source='auto')
+
+    @staticmethod
+    def _drop_stale_selections(state):
+        for specimen,ident in list(state['selected'].items()):
+            if state['images'][ident]['specimen_id']!=specimen:del state['selected'][specimen]
+
+    def prepare_folders(self, catalogue=None):
+        """Migrate old imports and match previously unassigned folders by name."""
         state=self.state; changed=False
-        for entry in state['images'].values():
+        catalogue=list(self.catalogue() if catalogue is None else catalogue)
+        for entry in active_images(state).values():
             source=entry.get('source','')
             if source and not entry.get('folder') and str(Path(source).parent) not in ('','.'):
                 parent=Path(source).parent
                 entry.update(folder='legacy:'+parent.as_posix(),folder_name=parent.name)
                 changed=True
-        if changed:self.save(state)
+        pending={entry['folder']:entry.get('folder_name','') for entry in active_images(state).values()
+                 if entry.get('folder') and entry['folder'] not in state.get('folder_groups',{})}
+        for folder,name in pending.items():
+            group=self._import_folder_group(state,folder,name,catalogue)
+            for entry in active_images(state).values():
+                if entry.get('folder')==folder and entry.get('assignment_source')!='manual':
+                    self._match_folder_entry(entry,group,catalogue,entry.get('match_by','operator_number'))
+            changed=True
+        if changed:
+            self._drop_stale_selections(state)
+            self.save(state)
         return changed
 
-    def assign_folder(self, folder, group, catalogue=None, *, match_by=None):
+    def assign_folder(self, folder, group, catalogue=None, *, match_by=None, group_source='manual'):
         catalogue=list(self.catalogue() if catalogue is None else catalogue)
         if group and group not in {catalogue_group(row) for row in catalogue}:
             raise ValueError('Choose a sample group in the current analysis with available specimens.')
@@ -396,18 +458,17 @@ class ReductionAreaStore:
         if match_by not in MATCH_METHODS:raise ValueError('Choose a filename matching method.')
         state.setdefault('folder_groups',{})[folder]=group
         state.setdefault('folder_match_by',{})[folder]=match_by
+        state.setdefault('folder_group_source',{})[folder]=group_source
         count=0
         valid={row['id'] for row in catalogue if catalogue_group(row)==group}
-        for ident,entry in active_images(state).items():
+        for entry in active_images(state).values():
             if entry.get('folder')!=folder:continue
             entry.update(sample_group=group,match_by=match_by)
             if group and entry.get('assignment_source')=='manual' and entry.get('specimen_id') in valid:
                 continue
-            matched,_,note=image_match(entry['name'],catalogue,group=group,match_by=match_by) if group else ('','','Assign this image folder to a sample group.')
-            entry.update(specimen_id=matched,match_note=note,assignment_source='auto')
-            count+=bool(matched)
-        for specimen,ident in list(state['selected'].items()):
-            if state['images'][ident]['specimen_id']!=specimen:del state['selected'][specimen]
+            self._match_folder_entry(entry,group,catalogue,match_by)
+            count+=bool(entry['specimen_id'])
+        self._drop_stale_selections(state)
         self.save(state)
         return count
 
