@@ -75,7 +75,7 @@ DESCRIPTIONS = {
     'uts_vs_el': ('Compare ultimate strength and failure EL.',
                   'Plot group mean UTS against failure elongation, with optional specimen points and sample SD bars. Choose the mean population in Settings.'),
     'properties_by_group': ('Track group means against names or a variable.',
-                            'Plot YS, UTS and EL against sample group names or a numeric custom variable. Add separate plot variants and choose the properties shown in Settings.'),
+                            'Plot YS, UTS, EL and measured reduction in area (RA) against sample group names or a numeric custom variable. Add separate plot variants and choose the properties shown in Settings.'),
     'properties_by_specimen': ('Inspect specimen locations, one group per plot.',
                                'Show individual properties as grouped bars with optional trendlines. Choose sample groups and variants in Settings; untested locations remain visible.'),
 }

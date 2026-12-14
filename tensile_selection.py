@@ -44,6 +44,8 @@ def property_allowed(mode, field, *, calculated=False):
         return False
     if mode == 'exclude_shape':
         return True  # Properties stay valid; only curve contributions are excluded.
+    if field in ('Reduction in area (%)', 'Reduction in area', 'ra'):
+        return True  # Independent microscope measurement, not a strain-derived property.
     if field in ('UTS (MPa)', 'uts', 'UTS'):
         return not calculated or mode in ('all', 'after_uts')
     if field in ('Yield (MPa)', 'Yield strain (%)', 'Fitted E (GPa)', 'ys', 'e',
@@ -61,7 +63,7 @@ def curve_allowed(record, prepeak=False):
 def data_mode_effects():
     """Explain the same eligibility rules used by statistics and curve averaging."""
     properties = [('ys', 'YS'), ('uts', 'UTS'), ('e', 'E'), ('uniform', 'uniform EL'),
-                  ('el', 'failure EL'), ('toughness', 'toughness')]
+                  ('el', 'failure EL'), ('ra', 'RA'), ('toughness', 'toughness')]
     effects = {}
     for mode in DATA_MODES:
         kept = [label for field, label in properties if property_allowed(mode, field)]
@@ -84,7 +86,7 @@ def data_mode_effects():
 def analysis_properties(record, properties):
     result = dict(properties)
     for field in ('Yield (MPa)', 'Yield strain (%)', 'UTS (MPa)', 'Uniform elongation (%)',
-                  'Failure elongation (%)', 'Toughness (MJ/m^3)', 'Fitted E (GPa)',
+                  'Failure elongation (%)', 'Reduction in area (%)', 'Toughness (MJ/m^3)', 'Fitted E (GPa)',
                   'Measured failure elongation (%)', 'Measured toughness (MJ/m^3)',
                   'Estimated failure elongation (%)', 'Estimated toughness (MJ/m^3)'):
         if field in result and not property_allowed(record_mode(record), field, calculated=True):

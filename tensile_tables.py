@@ -15,6 +15,7 @@ from tensile_properties import EL_SOURCE_FIELDS, elongation_report
 from tensile_fit import fit_display_places
 from tensile_order import sort_group_frame
 from tensile_colors import group_badge
+from tensile_measured_properties import RA_FIELD, RA_METRIC, reduction_area_values
 
 GROUP_COUNTS = (
     ('Tensile shape n', 'Tensile shape'),
@@ -106,6 +107,15 @@ METRICS = [
     ('Fitted elastic modulus', 'GPa', 'Fitted E (GPa)', 'e'),
 ]
 
+def table_metrics(frame=None, *, include_ra=False):
+    """Insert measured RA after failure elongation only when this table has it."""
+    if frame is not None:
+        include_ra = (RA_FIELD in frame or
+                      ('Property' in frame and frame['Property'].eq(RA_METRIC[0]).any()) or
+                      any(str(column).startswith(RA_FIELD + ' ·') for column in frame.columns))
+    return [*METRICS[:4], RA_METRIC, *METRICS[4:]] if include_ra else METRICS
+
+
 # The specimen view shares the summary's property order, not the internal
 # acquisition/audit dictionary. New diagnostic fields must not leak into it.
 SPECIMEN_METRIC_FIELDS = {
@@ -123,6 +133,8 @@ SPECIMEN_DETAIL_FIELDS = [
 
 
 def property_table_sources(label):
+    if label == RA_METRIC[0]:
+        return (('Measured', 'Measured'),)
     if label == 'Failure elongation':
         return tuple((label, label) for label, _ in EL_SOURCE_FIELDS)
     return (('Calculated', 'Calc'), ('Instron', 'Instron'))
@@ -145,7 +157,7 @@ def specimen_label(row):
 def specimen_display_frame(samples, comparisons):
     """One numeric column definition shared by the specimen UI and Excel."""
     columns = ['Checks']
-    for label, unit, _, _ in METRICS:
+    for label, unit, _, _ in table_metrics(samples):
         columns.extend(property_column(label, unit, short) for _, short in property_table_sources(label))
     columns.extend(label for label, _ in SPECIMEN_DETAIL_FIELDS)
     reported = {(row['Specimen ID'], row['Property']): row['Instron']
@@ -153,13 +165,13 @@ def specimen_display_frame(samples, comparisons):
     rows = []
     for _, row in samples.iterrows():
         values = [row['Checks']]
-        for label, _, field, _ in METRICS:
+        for label, _, field, _ in table_metrics(samples):
             if label == 'Failure elongation':
                 values.extend(row.get(field, np.nan) for _, field in EL_SOURCE_FIELDS)
             else:
                 calculated = row.get(SPECIMEN_METRIC_FIELDS.get(field, field), np.nan)
                 instron = reported.get((row['Specimen ID'], label), np.nan)
-                values.extend(calculated if source == 'Calculated' else instron
+                values.extend(calculated if source in ('Calculated', 'Measured') else instron
                               for source, _ in property_table_sources(label))
         values.extend(row.get(field, np.nan) for _, field in SPECIMEN_DETAIL_FIELDS)
         rows.append(values)
@@ -178,7 +190,7 @@ def specimen_export_frame(samples, comparisons, *, eligible=True):
     ], columns=['Include', 'Group', 'Specimen', 'CSV file', 'Instron row', 'Applies to', 'Data use', 'Exclusion reason', 'Excluded properties'], index=samples.index)
     result = pd.concat([identity, specimen_display_frame(samples, comparisons)], axis=1)
     if eligible and not samples.empty:
-        for label, unit, field, _ in METRICS:
+        for label, unit, field, _ in table_metrics(samples):
             for source, short in property_table_sources(label):
                 allowed = samples['Included'] & samples['Data use mode'].map(
                     lambda mode: property_allowed(mode, field, calculated=source != 'Instron'))
@@ -191,7 +203,7 @@ def specimen_export_frame(samples, comparisons, *, eligible=True):
 def specimen_table_data(samples, comparisons):
     """Shared property/source columns; reconstructed EL is blank unless available."""
     columns, groups = ['Checks'], [{'label': 'Checks', 'span': 1}]
-    for label, unit, _, _ in METRICS:
+    for label, unit, _, _ in table_metrics(samples):
         title = property_title(label)
         groups.append({'label': f'{title} ({unit})', 'span': len(property_table_sources(label))})
         columns.extend(short for _, short in property_table_sources(label))
@@ -209,12 +221,13 @@ def specimen_table_data(samples, comparisons):
     for position, (_, row) in enumerate(samples.iterrows()):
         mode = row.get('Data use mode', 'all')
         excluded_values, offset = [], 1
-        for label, _, field, _ in METRICS:
+        for label, _, field, _ in table_metrics(samples):
             for source, _ in property_table_sources(label):
                 if not property_allowed(mode, field, calculated=source != 'Instron'):
                     excluded_values.append(offset)
                 offset += 1
-        values = [('' if name == property_column('Failure elongation', '%', 'Reconstruct') and pd.isna(value) else
+        values = [('' if name in (property_column('Failure elongation', '%', 'Reconstruct'),
+                                     property_column(*RA_METRIC[:2], 'Measured')) and pd.isna(value) else
                    text_value(value, fit_display_places(name)))
                   for name, value in display.iloc[position].items()]
         rows.append({'id': row['Specimen ID'], 'included': bool(row['Included']), 'group': str(row['Group']),
@@ -311,12 +324,17 @@ def specimen_check_failures(properties, reference, gauge=None, mode='all'):
 def property_tables(records, spec, engine, instron, project=None):
     samples, diagnostics, comparison, summaries, uniform = [], [], [], [], []
     fractions = spec.get('landmark_yield_fit_fractions', engine.LANDMARK_YIELD_FIT_FRACTIONS)
+    ra = reduction_area_values(project)
+    has_ra = any(specimen_id(row) in ra for rows in records.values() for row in rows)
+    metrics = table_metrics(include_ra=has_ra)
     for group, rows in records.items():
         properties, references = [], []
         elongations = []
         group_counts = dict.fromkeys((key for key, _ in GROUP_COUNTS), 0)
         for row in rows:
             p = engine.specimen_properties(row, fractions, engine.LANDMARK_YIELD_R2_WARNING, apply_policy=False)
+            if has_ra:
+                p = {**p, RA_FIELD: ra.get(specimen_id(row), np.nan)}
             measured = engine.specimen_properties(row.get('_measured_record', row), fractions, engine.LANDMARK_YIELD_R2_WARNING, apply_policy=False)
             reference = instron.match(group, row)
             selection = selection_state(row, spec, project)
@@ -337,7 +355,7 @@ def property_tables(records, spec, engine, instron, project=None):
                         'Global data use mode': selection['global_mode'],
                         'Excluded properties': ', '.join(
                             label if not property_allowed(mode, field) else label + ' (Calc)'
-                            for label, _, field, _ in METRICS if not property_allowed(mode, field, calculated=True)),
+                            for label, _, field, _ in metrics if not property_allowed(mode, field, calculated=True)),
                         'Specimen ID': specimen_id(row),
                         'Exclusion Reason': selection['reason'], 'Inclusion Scope': selection['scope'],
                         'Global Included': selection['global_included'], 'Global Exclusion Reason': selection['global_reason']}
@@ -363,6 +381,8 @@ def property_tables(records, spec, engine, instron, project=None):
                             'Toughness (MJ/m^3)': p['Toughness (MJ/m^3)'], 'Fitted E (GPa)': p['Fitted E (GPa)'],
                             'Yield Strain (%)': p['Yield strain (%)'], 'Elastic Fit R2': p['Elastic fit R2'],
                             'Yield Status': p['Yield status'], 'Yield Notes': p['Notes'], 'Source File': row['source_file']})
+            if has_ra:
+                samples[-1][RA_FIELD] = p[RA_FIELD]
             samples[-1].update(row.get('_gauge', {}))
             samples[-1].pop('Estimated failure elongation (%)', None)
             samples[-1].update(el_report)
@@ -411,7 +431,7 @@ def property_tables(records, spec, engine, instron, project=None):
                                 'Instron Thickness (mm)': reference['values'].get('thickness', np.nan),
                                 'Instron Width (mm)': reference['values'].get('width', np.nan),
                                 'Instron Gauge Length (mm)': reference['values'].get('gauge', np.nan)})
-            for label, unit, field, ref_key in METRICS:
+            for label, unit, field, ref_key in metrics:
                 if (ref_key is None or label == 'Failure elongation' or
                         not any(source == 'Instron' for source, _ in property_table_sources(label))):
                     continue
@@ -428,10 +448,10 @@ def property_tables(records, spec, engine, instron, project=None):
                                    'Notes': ' '.join(filter(None, [p['Notes'] if ref_key in ('ys', 'e') else '', reference['notes']])),
                                    'Source File': row['source_file'], 'Instron Summary File': reference['source'],
                                    'Instron Summary Format': reference.get('source_format', 'CSV')})
-        for label, unit, field, ref_key in METRICS:
+        for label, unit, field, ref_key in metrics:
             sources = ([(source, [report[key] for report in elongations]) for source, key in EL_SOURCE_FIELDS]
                        if label == 'Failure elongation' else
-                       [(source, [p[field] for p in properties] if source == 'Calculated' else
+                       [(source, [p[field] for p in properties] if source in ('Calculated', 'Measured') else
                          [r['values'].get(ref_key, np.nan) for r in references])
                         for source, _ in property_table_sources(label)])
             for source, values in sources:
@@ -480,7 +500,7 @@ def summary_wide(details):
         row = {'Group': group, 'Included n': int(data.iloc[0]['Selected Specimens']),
                'Available n': int(data.iloc[0]['Available Specimens'])}
         row.update({key: int(data.iloc[0][key]) for key, _ in GROUP_COUNTS if key in data})
-        for label, unit, _, _ in METRICS:
+        for label, unit, _, _ in table_metrics(details):
             for source, short in property_table_sources(label):
                 item = data[(data.Property == label) & (data.Source == source)].iloc[0]
                 for statistic in ('Mean', 'SD', 'n'):
@@ -499,16 +519,18 @@ def summary_copy_frame(summary, *, source='calc', statistics='mean', properties=
                'both': ('Calc', 'Instron')}[source]
     stats = {'mean': ('Mean',), 'sd': ('Mean', 'SD'),
              'all': ('Mean', 'SD', 'n')}[statistics]
-    core = {'0.2% yield strength', 'UTS', 'Failure elongation'}
+    core = {'0.2% yield strength', 'UTS', 'Failure elongation', RA_METRIC[0]}
     columns = ['Group']
     if group_counts:
         columns.extend(('Included n', 'Available n'))
         columns.extend(key for key, _ in GROUP_COUNTS if key in summary)
-    for label, unit, _, _ in METRICS:
+    for label, unit, _, _ in table_metrics(summary):
         if properties == 'core' and label not in core:
             continue
         available = {short for _, short in property_table_sources(label)}
         selected_sources = ('Reconstruct',) if reconstruct and label == 'Failure elongation' else sources
+        if label == RA_METRIC[0]:
+            selected_sources = ('Measured',)
         for short in selected_sources:
             if short not in available:
                 continue
@@ -568,10 +590,10 @@ def summary_html(details, color_map=None, group_labels=None):
         result.append('<label class="tw-count-toggle" title="Show shape and per-property source counts">'
                       '<input type="checkbox" aria-label="Show detailed specimen inclusion counts" /> Details</label>')
     result.append('</th>')
-    for label, unit, _, _ in METRICS:
+    for label, unit, _, _ in table_metrics(details):
         result.append(f'<th colspan="{len(property_table_sources(label))}" scope="colgroup" class="property-start">{escape(property_title(label))} ({escape(unit)})</th>')
     result.append('</tr><tr>')
-    for label, _, _, _ in METRICS:
+    for label, _, _, _ in table_metrics(details):
         for index, (_, short) in enumerate(property_table_sources(label)):
             css = ' class="property-start"' if index == 0 else ''
             result.append(f'<th{css} scope="col">{escape(short)}</th>')
@@ -581,6 +603,8 @@ def summary_html(details, color_map=None, group_labels=None):
         available = int(data.iloc[0]['Available Specimens'])
         badge = group_badge(group, (color_map or {}).get(group), (group_labels or {}).get(group))
         count_lines = [(label, int(data.iloc[0][key])) for key, label in GROUP_COUNTS if key in data]
+        if data.Property.eq(RA_METRIC[0]).any():
+            count_lines.append(('Measured RA', int(data.loc[data.Property == RA_METRIC[0], 'n'].iloc[0])))
         compact = f'<div class="tw-count-compact">{included}<small>of {available}</small></div>'
         if has_inclusion_details:
             counts = ''.join(f'<span class="tw-count-label">{label}</span><span>{n} / {available}</span>'
@@ -606,12 +630,12 @@ def summary_html(details, color_map=None, group_labels=None):
         else:
             count_cell = compact
         result.append(f'<tr><td>{badge}</td><td>{count_cell}</td>')
-        for label, unit, _, _ in METRICS:
+        for label, unit, _, _ in table_metrics(details):
             for index, (source, _) in enumerate(property_table_sources(label)):
                 item = data[(data.Property == label) & (data.Source == source)].iloc[0]
                 n = int(item['n'])
                 css = ' class="property-start"' if index == 0 else ''
-                if source == 'Reconstruct' and n == 0:
+                if source in ('Reconstruct', 'Measured') and n == 0:
                     result.append(f'<td{css}></td>')
                     continue
                 mean = _display_cell(item['Mean'])
@@ -706,8 +730,8 @@ class PropertyTablesView:
             value='mean', tooltips=['Means only', 'Means and sample standard deviations',
                                      'Means, sample standard deviations and property-specific counts'],
             layout=w.Layout(width='auto'))
-        self.summary_properties = w.ToggleButtons(options=[('YS · UTS · EL', 'core'), ('All properties', 'all')],
-            value='core', tooltips=['Yield strength, ultimate strength and failure elongation',
+        self.summary_properties = w.ToggleButtons(options=[('Core properties', 'core'), ('All properties', 'all')],
+            value='core', tooltips=['Yield strength, ultimate strength, failure elongation and measured RA when available',
                                     'All summary properties'],
             layout=w.Layout(width='auto'))
         self.summary_reconstruct = w.ToggleButton(description='Use reconstructed EL', value=False,
@@ -723,7 +747,8 @@ class PropertyTablesView:
         self.summary_copy_help = help_widget(w, 'Copying summary cells',
             'Drag column headers to reorder them, or drag across cells to select a rectangle. '
             'Ctrl/Cmd+C copies selected cells as TSV; the buttons copy '
-            'the selection or all visible columns as CSV/TSV. Missing values stay blank and numbers retain full precision.')
+            'the selection or all visible columns as CSV/TSV. Missing values stay blank and numbers retain full precision. '
+            'Measured reduction in area is included with either source selection when available.')
         self.summary_copy_controls = w.VBox([
             control_row(w, [w.HTML('<b>Source</b>'), self.summary_source,
                             w.HTML('<b>Statistics</b>'), self.summary_statistics]),

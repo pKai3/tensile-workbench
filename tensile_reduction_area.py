@@ -11,10 +11,10 @@ import uuid
 
 from PIL import Image, ImageOps
 from tensile_selection import valid_specimen_id
+from tensile_measured_properties import RA_VARIABLE as VARIABLE
 from workbench_backups import atomic_bytes
 
 KEY = 'reduction_in_area'
-VARIABLE = 'microscope_reduction_in_area'
 FORMATS = {'JPEG': '.jpg', 'PNG': '.png', 'TIFF': '.tif', 'BMP': '.bmp', 'WEBP': '.webp'}
 EXTENSIONS = {'.jpg', '.jpeg', '.png', '.tif', '.tiff', '.bmp', '.webp'}
 MATCH_OPTIONS = [('Operator specimen number', 'operator_number'),

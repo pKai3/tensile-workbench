@@ -1,5 +1,8 @@
 # Tensile Workbench 1.0.27
 
+- **RA in Properties & trends:** choose Reduction in area alongside YS, UTS and EL in group and specimen chart settings. RA uses its own available specimen measurements and shares the percentage axis with EL. Group means use sample SD; specimen trendlines fit measured values only.
+- **RA in Summary and Specimens:** measured reduction in area appears immediately after elongation when available, including selectable/copyable tables and Excel exports. Measurement edits refresh the tables automatically. Missing values stay blank, and independent microscope RA remains eligible when strain data is partially excluded.
+
 - **Reduction in area** adds a large microscope measurement popup beside Gauge reconstruction. Import a folder or one image, retain original copies, match specimen names and save calibrated RA in the project. Choose four-click free outlines (default), three-click rectangles, automatic three/four-click outlines, or unlimited polygons closed with double-click or Escape. Includes a 4× corner magnifier, offset handles and Undo.
 
 - Microscope folder imports now let you assign each folder/subfolder to a group in the current analysis. Choose operator specimen numbers (default), CSV/export row numbers, specimen labels or manual assignment from a dropdown. Specimen choices stay within the current analysis. **Remove image** and **Undo remove** preserve saved outlines and original copies.

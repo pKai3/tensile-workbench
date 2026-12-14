@@ -70,6 +70,19 @@ Long folder and measurement lists have page controls so every entry stays access
    withdraw their value until valid again. Existing ready measurements are also
    applied when the popup opens. Measurement changes do not recalculate tensile curves.
 
+Results also appear in the main **Summary** and **Specimens** tables, directly after
+elongation, when the selected groups have RA measurements. Summary gives the mean,
+sample SD and actual measured specimen count; missing measurements remain blank.
+The selectable summary and Excel export include the same measured RA column.
+
+Under **Properties & trends**, open **Settings → Edit plot** for **YS/UTS/EL/RA by
+sample group & custom variable** or **YS/UTS/EL/RA by specimen**, then enable **RA**.
+Group plots show mean ± sample SD; specimen plots show individual RA with the
+selected trendline. RA and EL share the percentage axis, using the right axis
+when strength is also shown. The RA switch starts off for existing plots.
+Partial strain-data exclusions do not exclude independent microscope RA; excluding
+a whole specimen removes its RA from group statistics and charts.
+
 The image dropdown shows **Annotated / Not annotated** and a two-decimal **RA**
 value whenever calibration and geometry produce a valid result.
 
