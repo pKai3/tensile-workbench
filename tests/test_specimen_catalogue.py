@@ -107,6 +107,9 @@ class SpecimenCatalogueTests(unittest.TestCase):
         refreshed = app.session.specimen_variable_catalogue(['Unselected'])[0]
         self.assertIn('705_AB_#08', refreshed['label'])
         self.assertIsNone(refreshed['number'])
+        self.assertEqual(refreshed['group'],'Unselected')
+        self.assertEqual(refreshed['operator_label'],'705_AB_#08')
+        self.assertEqual(refreshed['export_number'],1)
 
     def test_large_table_browses_all_specimens_without_losing_hidden_drafts(self):
         ids = [f'Group/specimen_{i:04}.csv' for i in range(1000)]

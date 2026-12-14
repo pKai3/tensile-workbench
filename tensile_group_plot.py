@@ -2,6 +2,7 @@
 import textwrap
 import numpy as np
 from tensile_order import ordered_groups
+from tensile_measured_properties import RA_FIELD, measured_properties, percentage_axis_label
 from tensile_variables import variable_axis, property_chart_title, plot_text
 from tensile_settings import GROUP_FAMILY, GROUP_LINE_STYLES, GROUP_DEFAULTS, validate_group_display
 
@@ -34,7 +35,7 @@ def fit_group_tick_labels(figure, axis, labels):
 
 def render_group_properties(engine, records, state, *, out_path, show_individual=False,
                             ylim=None, name_overrides=None, title=None, preview=False,
-                            fit_fractions=None, variables=None, xlim=None, **_):
+                            fit_fractions=None, variables=None, xlim=None, reduction_area_values=None, **_):
     """One mean per metric/group, independently counted; missing values leave gaps."""
     e = engine
     if fit_fractions is None:
@@ -51,19 +52,21 @@ def render_group_properties(engine, records, state, *, out_path, show_individual
     overrides = state.get('properties_by_group_labels', {})
     labels = [overrides.get(group, '').strip() or full for group, full in zip(groups, full_labels)]
     style = GROUP_LINE_STYLES[state.get('properties_by_group_line_style', 'solid')]
-    show = {key: state.get(f'properties_by_group_show_{key}', True) for key in ('ys', 'uts', 'el')}
+    show = {key: state.get(f'properties_by_group_show_{key}', GROUP_DEFAULTS[f'properties_by_group_show_{key}']) for key in ('ys', 'uts', 'el', 'ra')}
     if not any(show.values()):
-        raise ValueError('Turn on at least one property: YS, UTS or EL.')
+        raise ValueError('Turn on at least one property: YS, UTS, EL or RA.')
     strength = show['ys'] or show['uts']
+    percentage = show['el'] or show['ra']
     figure, left = e.plt.subplots(figsize=e.PLOT_FIGSIZE)
-    right = left.twinx() if strength and show['el'] else left
+    right = left.twinx() if strength and percentage else left
     figure._tensile_group_plot = True
     figure._tensile_variable_warning = warning
-    stats = {g: [(r, e.specimen_properties(r, fit_fractions)) for r in records.get(g, [])]
+    stats = {g: [(r, measured_properties(r, e.specimen_properties(r, fit_fractions), reduction_area_values or {})) for r in records.get(g, [])]
              for g in groups}
     metrics = [('Yield (MPa)', '0.2% YS', 'o', left, 'ys'),
                ('UTS (MPa)', 'UTS', '^', left, 'uts'),
-               ('Failure elongation (%)', 'EL', 's', right, 'el')]
+               ('Failure elongation (%)', 'EL', 's', right, 'el'),
+               (RA_FIELD, 'RA', 'D', right, 'ra')]
     handles, plotted = [], False
     errors = state.get('properties_by_group_error_bars', True)
     for field, label, marker, ax, key in metrics:
@@ -123,19 +126,19 @@ def render_group_properties(engine, records, state, *, out_path, show_individual
         left.set_xlim(-.5, len(groups) - .5)
     default_title = property_chart_title((variables or {}).get(variable), [key for key in show if show[key]])
     left.set(title=plot_text(title) if title else default_title,
-             xlabel=xlabel, ylabel='Strength (MPa)' if strength else 'Elongation at failure (%)')
-    if show['el']:
-        right.set_ylabel('Elongation at failure (%)')
+             xlabel=xlabel, ylabel='Strength (MPa)' if strength else percentage_axis_label(show))
+    if percentage:
+        right.set_ylabel(percentage_axis_label(show))
     if strength and ylim is not None:
         left.set_ylim(ylim)
-    if show['el'] and state.get('properties_by_group_el_ylim') is not None:
+    if percentage and state.get('properties_by_group_el_ylim') is not None:
         right.set_ylim(state['properties_by_group_el_ylim'])
     left.grid(True, linestyle='--', alpha=.4)
     if right is not left:
         right.grid(False)
     # A single compact legend outside the data, with room for the title.
     left.legend(handles, [line.get_label() for line in handles], loc='lower center',
-                bbox_to_anchor=(.5, 1.01), ncol=3)
+                bbox_to_anchor=(.5, 1.01), ncol=min(4, len(handles)))
     left.set_title(left.get_title(), pad=38)
     if variable:
         figure.tight_layout()
@@ -145,5 +148,5 @@ def render_group_properties(engine, records, state, *, out_path, show_individual
         print('[GROUP VARIABLE] ' + warning)
     print('[PLOT INFO] Lines join group means, not fitted trends. '
           'Each metric uses its available included specimens independently. '
-          'EL uses Calc or the enabled gauge reconstruction; bars are ±1 sample SD.')
+          'EL uses Calc or the enabled gauge reconstruction; RA uses measured microscope results; bars are ±1 sample SD.')
     return e.finish_plot(figure, out_path, preview)

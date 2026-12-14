@@ -65,6 +65,7 @@ GROUP_DEFAULTS = {
     'properties_by_group_show_ys': True,
     'properties_by_group_show_uts': True,
     'properties_by_group_show_el': True,
+    'properties_by_group_show_ra': False,
     'properties_by_group_line_style': 'solid',
     'properties_by_group_labels': {},
     'properties_by_group_ylim': None,
@@ -73,6 +74,7 @@ GROUP_DEFAULTS = {
     'properties_by_group_ys_color': '#1f77b4',
     'properties_by_group_uts_color': '#d95f02',
     'properties_by_group_el_color': '#2ca02c',
+    'properties_by_group_ra_color': '#9467bd',
 }
 
 
@@ -117,14 +119,14 @@ def validate_group_display(settings):
                 or any(isinstance(v, bool) or not isinstance(v, (float, int)) or not math.isfinite(v) for v in limits)
                 or limits[0] >= limits[1]):
             raise ValueError('Property plot limits must be finite and increase from min to max.')
-    for key in ('ys', 'uts', 'el'):
+    for key in ('ys', 'uts', 'el', 'ra'):
         color = settings.get(f'properties_by_group_{key}_color', GROUP_DEFAULTS[f'properties_by_group_{key}_color'])
         if not isinstance(color, str) or not re.fullmatch(r'#[0-9a-fA-F]{6}', color):
             raise ValueError('Property-plot colours must be six-digit hex colours.')
     if not isinstance(settings.get('properties_by_group_x_variable', ''), str):
         raise ValueError('The property-plot x-variable must be a saved variable ID.')
-    for key in ('ys', 'uts', 'el'):
-        if not isinstance(settings.get(f'properties_by_group_show_{key}', True), bool):
+    for key in ('ys', 'uts', 'el', 'ra'):
+        if not isinstance(settings.get(f'properties_by_group_show_{key}', GROUP_DEFAULTS[f'properties_by_group_show_{key}']), bool):
             raise ValueError('Property visibility must be on or off.')
     style = settings.get('properties_by_group_line_style', 'solid')
     if not isinstance(style, str) or style not in GROUP_LINE_STYLES:

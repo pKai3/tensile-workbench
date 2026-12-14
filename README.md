@@ -136,10 +136,10 @@ After inspecting a flagged specimen, use **Mark checks reviewed** above its insp
 | Representative tensile curves | Showing one measured specimen per group, with an optional selection override |
 | Work-hardening views | Comparing the pre-necking hardening response |
 | YS or UTS vs elongation | Comparing strength and ductility, with optional individual points |
-| YS/UTS/EL by sample group & custom variable | Comparing group means by name or against a numeric variable, with multiple plot variants |
-| YS/UTS/EL by specimen | One plot per group, comparing individual properties against Location or another specimen variable |
+| YS/UTS/EL/RA by sample group & custom variable | Comparing group means by name or against a numeric variable, with multiple plot variants |
+| YS/UTS/EL/RA by specimen | One plot per group, comparing individual properties against Location or another specimen variable |
 
-In either YS/UTS/EL section, **Settings → Add plot variant** creates another independently configured plot within the saved analysis. Select **Edit plot** to configure its title, X-axis, property switches, colours and axis limits. Group plots also offer connecting lines (**Straight / solid**, **Dash**, **Dot**, **None**) and SD bars. Specimen plots use grouped bars with trendlines and create one figure per chosen group. All variants render and export together. An EL-only plot uses a single axis; with strength enabled, EL uses the right axis. Adding a variant copies its settings; removing it leaves the others untouched.
+In either YS/UTS/EL/RA section, **Settings → Add plot variant** creates another independently configured plot within the saved analysis. Select **Edit plot** to configure its title, X-axis, property switches, colours and axis limits. Group plots also offer connecting lines (**Straight / solid**, **Dash**, **Dot**, **None**) and SD bars. Specimen plots use grouped bars with trendlines and create one figure per chosen group. All variants render and export together. EL and measured reduction in area (RA) share the percentage axis; with strength enabled they use the right axis. RA is an optional property switch and uses only specimens with saved microscope results. Adding a variant copies its settings; removing it leaves the others untouched.
 
 To plot against a numeric variable, such as shielding-gas CO₂ concentration:
 
@@ -158,7 +158,7 @@ For variable-based plots, leave **Title** empty to use the grey automatic title,
 
 Variables and plot variants are stored in the ignored personal project file, not deployed to colleagues. Values follow an approved sample-folder move. Exports include the plot settings and variable values; table exports add a numeric **Group variables** sheet when variables exist.
 
-To check properties against **specimen extraction location**, enable the separate **YS/UTS/EL by specimen** section:
+To check properties against **specimen extraction location**, enable the separate **YS/UTS/EL/RA by specimen** section:
 
 - Each chosen group gets its own grouped bar plot with a simple YS/UTS/EL legend: strength on the left axis and EL on the right. It does not create duplicate with/without-individuals versions. In **Settings**, use **All sample groups** to select/clear the workspace groups, or tick groups individually. This choice is saved per plot variant and only controls which location plots appear; it does not change the workspace selection, property tables or specimen exclusions.
 - **Location** is the default X-axis and a permanent specimen variable. It uses the operator's specimen number, not the CSV export row: `Wall_04`, `Wall-04`, `Wall 4`, `Wall#4` and `705_AB_#4` all plot at 4; a number by itself is also accepted. In **Custom variables → Individual specimens**, enter a whole-number override or clear a cell to restore its default. Missing or ambiguous numbers remain blank until you supply a location. Numbers display without decimals. You can also create separate custom variables such as extraction height (mm).
@@ -210,6 +210,8 @@ Use **Exclude from shape** when the curve shape is unsuitable but its property v
 - Yield strength uses a 0.2% offset fit. Automatic fit and fracture detection can need manual review; check messages and the inspector expose the selections.
 - SD bars show specimen scatter, not confidence intervals. Summary comparison error bars specifically show scatter in paired percentage differences.
 - Excel retains full numerical precision; ordinary displayed results use two decimals. Fit diagnostics use additional precision.
+
+Use **Reduction in area** beside **Gauge reconstruction** to measure microscope images, calibrate pixel areas and save RA per specimen. It supports folder-to-group assignments within the current analysis, selectable filename matching (operator specimen numbers by default), four-click free outlines by default, rectangle/auto modes and unlimited polygons, a fixed corner magnifier, saved crops (C), automatic RA results, and recoverable image removal. Image choices show annotation status and calibrated RA. RA appears directly after elongation in Summary and Specimens when the selected groups have measurements, including numeric table exports. In **Properties & trends**, open the group or specimen chart settings and enable **RA**. See the [microscope measurement guide](docs/reduction-in-area.md).
 
 See the [Workbench Guide](WORKBENCH_GUIDE.md) for methods, overrides, endpoint selection, gauge reconstruction and export definitions.
 

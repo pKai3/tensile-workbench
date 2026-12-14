@@ -5,6 +5,7 @@ import numpy as np
 
 from tensile_selection import specimen_id
 from tensile_order import ordered_groups
+from tensile_measured_properties import RA_FIELD, measured_properties, percentage_axis_label
 from tensile_variables import variable_label, property_chart_title, plot_text, validate_variables
 from tensile_group_plot import fit_group_tick_labels, wrap_group_label
 from tensile_settings import GROUP_DEFAULTS, validate_group_display, planned_positions, specimen_trend
@@ -22,7 +23,7 @@ def specimen_sort_key(record):
 
 def render_specimen_properties(engine, records, state, *, out_path, variables=None,
                                color_map=None, name_overrides=None, title=None,
-                               preview=False, fit_fractions=None, xlim=None, ylim=None, specimen_counts=None, **_):
+                               preview=False, fit_fractions=None, xlim=None, ylim=None, specimen_counts=None, reduction_area_values=None, **_):
     """Grouped specimen bars and trends fitted to actual, unshifted locations."""
     e = engine
     validate_group_display(state)
@@ -68,10 +69,11 @@ def render_specimen_properties(engine, records, state, *, out_path, variables=No
                          'specimen numbers are taken only from unambiguous operator names, never CSV row numbers.')
     if any(len({values[specimen_id(r)] for r in specimens}) < len(specimens) for specimens in plotted_rows.values()):
         warnings.append('Some specimens share a location. They remain separate, with adjacent bars.')
-    show = {k: state.get('properties_by_group_show_' + k, True) for k in ('ys', 'uts', 'el')}
+    show = {k: state.get('properties_by_group_show_' + k, GROUP_DEFAULTS['properties_by_group_show_' + k]) for k in ('ys', 'uts', 'el', 'ra')}
     if not any(show.values()):
-        raise ValueError('Turn on at least one property: YS, UTS or EL.')
+        raise ValueError('Turn on at least one property: YS, UTS, EL or RA.')
     strength = show['ys'] or show['uts']
+    percentage = show['el'] or show['ra']
     # Side-by-side slots across both axes. Empty properties retain their slot;
     # duplicate locations get additional slots, never pooled observations.
     gaps = np.diff(sorted(set(domain)))
@@ -82,7 +84,7 @@ def render_specimen_properties(engine, records, state, *, out_path, variables=No
     slots = {key: i for i, key in enumerate(k for k, visible in show.items() if visible)}
     trend = specimen_trend(state)
     figure, left = e.plt.subplots(figsize=e.PLOT_FIGSIZE)
-    right = left.twinx() if strength and show['el'] else left
+    right = left.twinx() if strength and percentage else left
     if variable_id in (SPECIMEN_NUMBER, LOCATION):
         for axis in (left, right):
             axis._tensile_x_places = 0
@@ -91,11 +93,12 @@ def render_specimen_properties(engine, records, state, *, out_path, variables=No
     multiple = sum(bool(v) for v in plotted_rows.values()) > 1
     metrics = [('Yield (MPa)', '0.2% YS', 'o', left, 'ys'),
                ('UTS (MPa)', 'UTS', '^', left, 'uts'),
-               ('Failure elongation (%)', 'EL', 's', right, 'el')]
+               ('Failure elongation (%)', 'EL', 's', right, 'el'),
+               (RA_FIELD, 'RA', 'D', right, 'ra')]
     for group, specimens in plotted_rows.items():
         if not specimens:
             continue
-        properties = [e.specimen_properties(r, fit_fractions) for r in specimens]
+        properties = [measured_properties(r, e.specimen_properties(r, fit_fractions), reduction_area_values or {}) for r in specimens]
         x = np.asarray([values[specimen_id(r)] for r in specimens], dtype=float)
         duplicates = Counter(x)
         occurrences = Counter()
@@ -165,10 +168,10 @@ def render_specimen_properties(engine, records, state, *, out_path, variables=No
     if state.get('family') == SPECIMEN_FAMILY:
         heading = plot_text(e.get_display_name(groups[0], name_overrides)) + ' · ' + heading
     left.set(xlabel=variable_label(variable, for_plot=True) if variable else 'Specimen',
-             ylabel='Strength (MPa)' if strength else 'Elongation at failure (%)',
+             ylabel='Strength (MPa)' if strength else percentage_axis_label(show),
              title=heading)
-    if show['el']:
-        right.set_ylabel('Elongation at failure (%)')
+    if percentage:
+        right.set_ylabel(percentage_axis_label(show))
         if state.get('properties_by_group_el_ylim') is not None:
             right.set_ylim(state['properties_by_group_el_ylim'])
     if strength and ylim is not None:
@@ -200,7 +203,7 @@ def render_specimen_properties(engine, records, state, *, out_path, variables=No
     left.set_axisbelow(True)
     if right is not left:
         right.grid(False)
-    left.legend(handles, [h.get_label() for h in handles], loc='lower center', bbox_to_anchor=(.5, 1.01), ncol=3)
+    left.legend(handles, [h.get_label() for h in handles], loc='lower center', bbox_to_anchor=(.5, 1.01), ncol=min(4, len(handles)))
     left.set_title(left.get_title(), pad=38)
     if variable_id:
         figure.tight_layout()
@@ -208,5 +211,5 @@ def render_specimen_properties(engine, records, state, *, out_path, variables=No
         fit_group_tick_labels(figure, left, list(labels.values()))
     print('[SPECIMEN PROPERTIES] Individual eligible values; no averaging, inferred missing tests or SD bars. '
           'Bars show measurements; trendlines fit actual locations, not the visual bar offsets. '
-          'EL follows the group reconstruction setting.')
+          'EL follows the group reconstruction setting; RA uses measured microscope results.')
     return e.finish_plot(figure, out_path, preview)

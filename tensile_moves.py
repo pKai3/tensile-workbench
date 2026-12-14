@@ -39,7 +39,10 @@ def references(project):
     for ident, variable in project.get('group_variables', {}).items():
         groups.update(g for g, value in variable.get('values', {}).items()
                       if ident != SPECIMEN_COUNT or value > variable.get('minimums', {}).get(g, 0))
-    specimens = set()
+    area = project.get('reduction_in_area', {})
+    groups.update(group for group in area.get('folder_groups', {}).values() if group)
+    groups.update(entry['sample_group'] for entry in area.get('images', {}).values() if entry.get('sample_group'))
+    specimens = {entry['specimen_id'] for entry in area.get('images', {}).values() if entry.get('specimen_id')}
     for variable in project.get('specimen_variables', {}).values():
         specimens.update(variable.get('values', {}))
     for block in [project, *(g.get('definition', {}) for g in graph_blocks(project))]:
@@ -293,6 +296,13 @@ def migrate_settings(project, proposal, *, audit=True):
             remap_keys(variable, 'values', groups)
     for variable in result.get('specimen_variables', {}).values():
         remap_keys(variable, 'values', specimens)
+    area = result.get('reduction_in_area', {})
+    remap_keys(area, 'selected', specimens)
+    for folder,group in area.get('folder_groups',{}).items():
+        area['folder_groups'][folder] = groups.get(group,group)
+    for entry in area.get('images', {}).values():
+        if entry.get('sample_group') in groups:entry['sample_group']=groups[entry['sample_group']]
+        entry['specimen_id'] = specimens.get(entry.get('specimen_id'), entry.get('specimen_id', ''))
     for key in SPECIMEN_MAPS:
         remap_keys(result, key, specimens)
         remap_keys(result.get(DISABLED, {}), key, specimens)
@@ -354,6 +364,16 @@ def forget_group(project, group, *, live_groups=()):
     result = deepcopy(project)
     def owned(ident):
         return under(ident, group) and not any(under(ident, live) for live in live_groups)
+    area = result.get('reduction_in_area', {})
+    for folder,assigned in area.get('folder_groups',{}).items():
+        if assigned==group:area['folder_groups'][folder]=''
+    for entry in area.get('images', {}).values():
+        if entry.get('sample_group')==group:entry['sample_group']=''
+        if owned(entry.get('specimen_id', '')):
+            entry['specimen_id'] = ''
+            entry['match_note'] = 'Previous specimen group was forgotten; choose a specimen.'
+    if 'selected' in area:
+        area['selected'] = {ident: value for ident, value in area['selected'].items() if not owned(ident)}
     result.get('display_names', {}).pop(group, None)
     result.get('uts_processing_group_overrides', {}).pop(group, None)
     for variable in result.get('group_variables', {}).values():

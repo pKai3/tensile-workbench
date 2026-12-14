@@ -24,11 +24,12 @@ class SpecimenChartsView:
         prefix = 'properties_by_group_'
         self.controls[prefix + 'x_variable'] = w.Dropdown(description='X-axis:',
             options=[('Location', LOCATION)], layout=w.Layout(width='500px', max_width='100%'))
-        for key in ('ys', 'uts', 'el'):
-            self.controls[prefix + 'show_' + key] = w.Checkbox(value=True, description=key.upper(),
+        for key in ('ys', 'uts', 'el', 'ra'):
+            self.controls[prefix + 'show_' + key] = w.Checkbox(value=SPECIMEN_DEFAULTS[prefix + 'show_' + key], description=key.upper(),
                 indent=False, layout=w.Layout(width='auto'))
             self.controls[prefix + key + '_color'] = w.ColorPicker(description=key.upper() + ' colour',
                 value=SPECIMEN_DEFAULTS[prefix + key + '_color'])
+        self.controls[prefix + 'show_ra'].tooltip = 'Reduction in area (%) from saved microscope measurements.'
         self.controls[SPECIMEN_TREND_KEY] = w.Dropdown(description='Trendline:',
             options=[('None', 'none'), ('Linear', 'linear'), ('Quadratic · order 2', 'quadratic')], value='quadratic',
             layout=w.Layout(width='350px', max_width='100%'))
@@ -37,7 +38,7 @@ class SpecimenChartsView:
         self.controls[SPECIMEN_TREND_KEY].tooltip = 'Fit eligible measured values only. Dotted continuation into untested locations is extrapolation.'
         for suffix, caption, bounds in (('xlim', 'Location / custom variable', (0, 10)),
                                         ('ylim', 'Strength (MPa)', (0, 1000)),
-                                        ('el_ylim', 'Elongation (%)', (0, 30))):
+                                        ('el_ylim', 'Elongation / reduction in area (%)', (0, 100))):
             auto = w.Checkbox(description='Automatic', value=True, indent=False)
             low = w.FloatText(description='Min:', value=bounds[0], continuous_update=False)
             high = w.FloatText(description='Max:', value=bounds[1], continuous_update=False)
@@ -49,20 +50,21 @@ class SpecimenChartsView:
         axis_panel = w.Accordion(children=[w.VBox([a[3] for a in self.axes.values()])], selected_index=None)
         axis_panel.set_title(0, 'Axes · this plot')
         self.variants = PropertyVariantsView(w, self.capture, self.apply, self._changed)
-        location_help = help_widget(w, 'Specimen locations', 'One grouped bar plot per chosen sample group, with individual YS/UTS/EL values. '
+        location_help = help_widget(w, 'Specimen locations', 'One grouped bar plot per chosen sample group, with individual YS/UTS/EL/RA values. '
                    '<b>Location</b> defaults to the operator specimen number; edit overrides in '
                    '<b>Custom variables → Individual specimens</b>. Set the tested + untested total in '
                    '<b>Custom variables → Sample groups → Specimen count</b>.')
         trend_help = help_widget(w, 'Trendlines and excluded values', 'No group averages or SD bars. Excluded properties stay omitted; EL follows gauge reconstruction. '
+                   'RA uses available microscope measurements independently of strain-data exclusions. '
                    'Specimen count keeps untested locations visible without adding measurements. '
                    'Quadratic (order 2) trendlines need at least three distinct locations. '
                    'Trendlines use measured eligible values only: dashed within the measured range, dotted beyond it. '
                    'Extrapolation is not a measured result or a validated prediction.')
         self.ui = w.VBox([
             self.variants.ui, self.group_ui, control_row(w, [self.controls[prefix + 'x_variable'], location_help]),
-            w.HBox([self.controls[prefix + 'show_' + key] for key in ('ys', 'uts', 'el')]),
+            w.HBox([self.controls[prefix + 'show_' + key] for key in ('ys', 'uts', 'el', 'ra')]),
             title, axis_panel, control_row(w, [self.controls[SPECIMEN_TREND_KEY], trend_help]),
-            w.HBox([self.controls[prefix + key + '_color'] for key in ('ys', 'uts', 'el')],
+            w.HBox([self.controls[prefix + key + '_color'] for key in ('ys', 'uts', 'el', 'ra')],
                    layout=w.Layout(flex_flow='row wrap'))])
         for control in self.controls.values():
             control.observe(self._changed, names='value')
@@ -131,7 +133,7 @@ class SpecimenChartsView:
     def _sync(self):
         ident = self.controls['properties_by_group_x_variable'].value
         variable = self.get_variables().get(ident)
-        properties = [key for key in ('ys', 'uts', 'el') if self.controls['properties_by_group_show_' + key].value]
+        properties = [key for key in ('ys', 'uts', 'el', 'ra') if self.controls['properties_by_group_show_' + key].value]
         self.title.placeholder = ('Choose an available custom variable' if ident and variable is None else
                                   property_chart_title(variable, properties, scope='specimen'))
         for auto, low, high, _ in self.axes.values():

@@ -136,8 +136,8 @@ FAMILIES = [
     ("Representative tensile curves", "representative"),
     ("0.2% YS vs elongation", "ys_vs_el"),
     ("UTS vs elongation", "uts_vs_el"),
-    ("YS/UTS/EL by sample group & custom variable", GROUP_FAMILY),
-    ("YS/UTS/EL by specimen", SPECIMEN_FAMILY),
+    ("YS/UTS/EL/RA by sample group & custom variable", GROUP_FAMILY),
+    ("YS/UTS/EL/RA by specimen", SPECIMEN_FAMILY),
 ]
 
 INDIVIDUAL_PLOT_FAMILIES = ('landmark', 'work_hardening_landmark')
@@ -569,6 +569,8 @@ class PreviewSession:
         """Only inputs to table values/checks; plot presentation is independent."""
         groups = state['groups']
         ids = self._group_specimen_ids(groups)
+        from tensile_measured_properties import reduction_area_values
+        ra = reduction_area_values(self.project)
         locations = self.project.get('specimen_variables', {}).get(LOCATION, {}).get('values', {})
         counts = self.project.get('group_variables', {}).get(SPECIMEN_COUNT, {}).get('values', {})
         return json.dumps({'groups': groups,
@@ -576,6 +578,7 @@ class PreviewSession:
             'selection': self.selection_signature(groups, spec), 'fit': self.fit_signature(groups),
             'gauge': {g: group_policy(state, spec, g) for g in groups},
             'locations': {ident: value for ident, value in locations.items() if ident in ids},
+            'reduction_area': {ident: value for ident, value in ra.items() if ident in ids},
             'reviewed': {ident: value for ident, value in self.project.get('specimen_review_acknowledgements', {}).items() if ident in ids},
             'counts': {g: counts.get(g) for g in groups}}, sort_keys=True)
 
@@ -691,7 +694,9 @@ class PreviewSession:
             rows = sorted(rows, key=specimen_sort_key)
             for record, label in zip(rows, self.engine.scatter_specimen_labels(rows)):
                 result.append({'id': specimen_id(record), 'label': group + ' · ' + label,
-                               'number': specimen_number(record)})
+                               'number': specimen_number(record), 'group': group,
+                               'operator_label': str(record.get('specimen_label') or ''),
+                               'export_number': record['_export_test_key'][2] if len(record.get('_export_test_key',()))==3 else None})
         return result
 
     def variable_provenance(self, state, *, scope='group'):
@@ -872,7 +877,11 @@ class PreviewSession:
         ident = state.get('properties_by_group_x_variable')
         scope = 'specimen' if state.get('family') == SPECIMEN_FAMILY else state.get('properties_by_group_level', 'group')
         counts = self.project.get('group_variables', {}).get(SPECIMEN_COUNT, {}).get('values', {})
+        from tensile_measured_properties import reduction_area_values
+        ids = self._group_specimen_ids(state['groups'])
+        ra = {key: value for key, value in reduction_area_values(self.project).items() if key in ids}
         return json.dumps([self.variables_for(state).get(ident),
+            ra if state.get('properties_by_group_show_ra') else None,
             {g: counts.get(g) for g in state['groups']} if scope == 'specimen' else None], sort_keys=True)
 
     def _render_uncached(self, state):
@@ -989,7 +998,9 @@ class PreviewSession:
                       'specimen_labels': {g: e.scatter_specimen_labels(rows) for g, rows in shape_records.items()}}
                 if family in (GROUP_FAMILY, SPECIMEN_FAMILY):
                     renderer = render_specimen_properties if family == SPECIMEN_FAMILY or state.get('properties_by_group_level') == 'specimen' else render_group_properties
+                    from tensile_measured_properties import reduction_area_values
                     fig = renderer(e, records, state,
+                        reduction_area_values=reduction_area_values(self.project),
                         variables=self.variables_for(state),
                         specimen_counts=self.project.get('group_variables', {}).get(SPECIMEN_COUNT, {}).get('values', {}),
                         fit_fractions=spec.get('landmark_yield_fit_fractions', e.LANDMARK_YIELD_FIT_FRACTIONS),
@@ -1361,13 +1372,14 @@ class TensileWorkbench:
         self.controls['properties_by_group_x_variable'] = w.Dropdown(
             description='X-axis:', options=[('Sample names', '')],
             layout=w.Layout(width='500px', max_width='100%'))
-        for key, label in (('ys', 'YS'), ('uts', 'UTS'), ('el', 'EL')):
+        for key, label in (('ys', 'YS'), ('uts', 'UTS'), ('el', 'EL'), ('ra', 'RA')):
             self._check('properties_by_group_show_' + key, label)
+        self.controls['properties_by_group_show_ra'].tooltip = 'Reduction in area (%) from saved microscope measurements.'
         self.controls['properties_by_group_line_style'] = w.Dropdown(
             description='Connecting lines:', options=[('Straight / solid', 'solid'), ('Dash', 'dash'),
                                                        ('Dot', 'dot'), ('None · markers only', 'none')],
             value='solid', style={'description_width': 'initial'}, layout=w.Layout(width='330px'))
-        for key, label in (('ys', 'YS colour'), ('uts', 'UTS colour'), ('el', 'EL colour')):
+        for key, label in (('ys', 'YS colour'), ('uts', 'UTS colour'), ('el', 'EL colour'), ('ra', 'RA colour')):
             name = f'properties_by_group_{key}_color'
             self.controls[name] = w.ColorPicker(description=label, value=GROUP_DEFAULTS[name])
         self._group_labels, self.group_label_fields = {}, {}
@@ -1502,7 +1514,7 @@ class TensileWorkbench:
                            ("uts_vs_el_xlim", "Elongation at failure (%)"), ("uts_vs_el_ylim", "UTS (MPa)"),
                            ('properties_by_group_xlim', 'X-axis · numeric variables only'),
                            ('properties_by_group_ylim', 'Left axis · strength (MPa)'),
-                           ('properties_by_group_el_ylim', 'Elongation at failure (%) · right axis when strength is shown')):
+                           ('properties_by_group_el_ylim', 'Elongation / reduction in area (%) · right axis when strength is shown')):
             auto = w.Checkbox(description="Automatic", indent=False)
             lo, hi = w.FloatText(description="Min:", continuous_update=False), w.FloatText(description="Max:", continuous_update=False)
             row = w.VBox([w.HTML("<b>" + title + "</b>"), auto, self._row([lo, hi])])
@@ -1633,11 +1645,16 @@ class TensileWorkbench:
             button = w.Button(description=label, tooltip=tooltip, layout=w.Layout(width='auto', flex='0 1 auto'))
             button.on_click(lambda _, key=key: self._open_workspace_settings(key))
             self.workspace_tool_buttons[key] = button
+        self.reduction_area = None
+        self.reduction_area_host = w.VBox()
+        area_button = w.Button(description='Reduction in area', tooltip='Measure microscope images and calculate calibrated fracture areas.', layout=w.Layout(width='auto', flex='0 1 auto'))
+        area_button.on_click(lambda _: self._open_reduction_area())
+        self.workspace_tool_buttons['area'] = area_button
         actions = self._row(list(self.workspace_tool_buttons.values()))
         actions.add_class('tw-workspace-actions')
         self.workspace_tools = w.VBox([w.HTML(review_selector_css('tw-workspace-actions',
-            ('workspace_order', 'workspace_colours', 'workspace_variables', 'workspace_gauge'))
-            + compact_button_css('tw-labels-shortcut', 'workspace_colours')), actions, self.workspace_popup.ui],
+            ('workspace_order', 'workspace_colours', 'workspace_variables', 'workspace_gauge', 'workspace_area'))
+            + compact_button_css('tw-labels-shortcut', 'workspace_colours')), actions, self.workspace_popup.ui, self.reduction_area_host],
             layout=w.Layout(width='100%', min_width='0', margin='8px 0 12px'))
         self.plot_labels_button = w.Button(description='Labels and colours',
             tooltip=self.workspace_tool_buttons['colours'].tooltip, layout=w.Layout(width='auto', flex='0 1 auto'))
@@ -1692,11 +1709,12 @@ class TensileWorkbench:
                     help_widget(w, 'X-axis values', 'Sample names follow the shared <b>Sample group order</b>. Numeric variables use increasing X values '
                         'with their actual spacing. Missing values omit that group from this plot only. '
                         'Edit values in <b>Custom variables</b> below the sample selector.')]))
-                local.insert(2, control_row(w, [*[self.controls['properties_by_group_show_' + key] for key in ('ys', 'uts', 'el')],
-                    help_widget(w, 'Properties and axes', 'Connecting lines join values, not a fitted trend. YS and UTS use the left axis; EL uses the right '
+                local.insert(2, control_row(w, [*[self.controls['properties_by_group_show_' + key] for key in ('ys', 'uts', 'el', 'ra')],
+                    help_widget(w, 'Properties and axes', 'Connecting lines join values, not a fitted trend. YS and UTS use the left axis; EL and RA use the right '
                         '(or the only axis when shown alone). Each property uses its available included specimens. '
-                        'EL follows the group’s gauge reconstruction setting. Show individuals adds faint specimen points. '
-                        'For individual locations, use the separate YS/UTS/EL by specimen section.')]))
+                        'EL follows the group’s gauge reconstruction setting. RA uses available microscope measurements. '
+                        'Show individuals adds faint specimen points. '
+                        'For individual locations, use the separate YS/UTS/EL/RA by specimen section.')]))
                 label_settings = w.Accordion(children=[w.VBox([
                     w.HTML(help_html('Short labels', 'Short x-axis labels for this plot only. Leave blank to use the usual display name. '
                            'Line breaks are allowed. Other plots and tables keep their existing names.')),
@@ -1705,7 +1723,7 @@ class TensileWorkbench:
                 self.group_plot_label_settings = label_settings
                 local += [self.controls['properties_by_group_line_style'], label_settings,
                           self.controls['properties_by_group_error_bars'],
-                          self._row([self.controls[f'properties_by_group_{key}_color'] for key in ('ys', 'uts', 'el')])]
+                          self._row([self.controls[f'properties_by_group_{key}_color'] for key in ('ys', 'uts', 'el', 'ra')])]
             if property_plot:
                 local += [self.controls[family + '_mean_population'], control_row(w, [self.controls['property_error_bars'],
                           help_widget(w, 'Means and error bars', 'EL uses Calc (CSV-detected fracture) or Reconstruct when gauge reconstruction is enabled. '
@@ -2003,7 +2021,7 @@ class TensileWorkbench:
     def _sync_property_title(self):
         ident = self.controls['properties_by_group_x_variable'].value
         variable = self.store.data.get('group_variables', {}).get(ident)
-        properties = [key for key in ('ys', 'uts', 'el') if self.controls['properties_by_group_show_' + key].value]
+        properties = [key for key in ('ys', 'uts', 'el', 'ra') if self.controls['properties_by_group_show_' + key].value]
         self.title_inputs[GROUP_FAMILY].placeholder = ('Choose an available custom variable'
             if ident and variable is None else property_chart_title(variable, properties))
 
@@ -2062,6 +2080,28 @@ class TensileWorkbench:
         finally:
             self._paused = old
         self._changed()
+
+    def _open_reduction_area(self):
+        if self.workspace_popup.close() is False:
+            return
+        from tensile_reduction_area_view import ReductionAreaView
+        if self.reduction_area is None:
+            self.reduction_area = ReductionAreaView(self.w, self.store,
+                lambda: self.session.specimen_variable_catalogue(self.controls['groups'].value),
+                on_saved=self._reduction_area_saved, groups=lambda: list(self.controls['groups'].value))
+            self.reduction_area_host.children = (self.reduction_area.popup.ui,)
+        try:
+            self.reduction_area.open()
+        except Exception as error:
+            self.save_status.value = '<b>Could not open reduction in area:</b> ' + escape(str(error))
+
+    def _reduction_area_saved(self):
+        self.session.set_project(self.store.data)
+        self._variable_options()
+        self.specimen_charts.refresh_variables()
+        self._specimen_variables_force = True
+        self._refresh_properties()
+        self._show_saved()
 
     def _open_workspace_settings(self, key):
         if self.workspace_popup.close() is False:

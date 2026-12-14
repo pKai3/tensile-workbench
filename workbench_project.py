@@ -24,6 +24,8 @@ from workbench_backups import (BackupVault, ProjectConflict, RecoveryRequired,
 def validate_project(project):
     if project.get('schema_version') != 1:
         raise ValueError('Unsupported workbench project schema; the existing file was not changed.')
+    from tensile_reduction_area import validate_state, KEY as REDUCTION_AREA_KEY
+    validate_state(project.get(REDUCTION_AREA_KEY))
     validate_tracking(project)
     validate_disabled(project)
     validate_threshold(project.get('yield_r2_warning', .98))
