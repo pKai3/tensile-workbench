@@ -644,7 +644,7 @@ def summary_html(details, color_map=None, group_labels=None):
                          f'<span class="tw-summary-mean">{mean}</span> '
                          f'<span class="tw-summary-pm">{pm}</span> '
                          f'<span class="tw-summary-sd">{sd}</span></span>')
-                if n != included:
+                if n != included or label == RA_METRIC[0]:
                     value += f'<small>n = {n}</small>'
                 result.append(f'<td{css}>{value}</td>')
         result.append('</tr>')
@@ -807,11 +807,11 @@ class PropertyTablesView:
         self.significance = GroupSignificanceView(w, {
             label: (unit, [(significance_sources.get(source, source), source)
                            for source, _ in property_table_sources(label)])
-            for label, unit, _, _ in METRICS})
+            for label, unit, _, _ in table_metrics(include_ra=True)})
         self.exclusion_impact = ExclusionImpactView(w, {
             label: (unit, [(significance_sources.get(source, source), source, short)
                            for source, short in property_table_sources(label)])
-            for label, unit, _, _ in METRICS}, self._html)
+            for label, unit, _, _ in table_metrics(include_ra=True)}, self._html)
         self.tabs = w.Tab(children=[summary_panel, specimen_panel, self.group_review.ui,
                                    self.yield_review.ui, self.uts_review.ui, self.inspector.ui,
                                    self.exclusion_impact.ui, self.significance.ui],

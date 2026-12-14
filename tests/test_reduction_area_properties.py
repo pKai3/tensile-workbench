@@ -81,6 +81,9 @@ class ReductionAreaPropertiesTests(unittest.TestCase):
         self.assertLess(html.index('Elongation (%)'), html.index('Reduction in area (%)'))
         self.assertLess(html.index('Reduction in area (%)'), html.index('Tensile toughness'))
         self.assertIn('Measured RA', html)
+        all_measured = frames['tensile_summary_details'].copy()
+        all_measured.loc[all_measured.Property.eq('Reduction in area') & all_measured.Group.eq('Alloy A'),'n'] = 3
+        self.assertIn('n = 3', summary_html(all_measured))
         path = self.root/'synthetic-ra.xlsx'
         export_results(frames, path, {})
         book = load_workbook(path)
@@ -161,6 +164,48 @@ class ReductionAreaPropertiesTests(unittest.TestCase):
         # A measurement outside the selected groups must not add a blank RA column.
         self.set_ra({'Alloy B/coupon_1.csv':50.})
         self.assertNotIn(RA_FIELD,self.frames({**self.state,'groups':['Alloy A']})['tensile_samples'])
+
+    def test_significance_and_exclusion_tools_offer_measured_ra_and_export_it(self):
+        import ipywidgets as w
+        from tensile_tables import PropertyTablesView
+        from tensile_group_significance import compare_groups, significance_export_frame
+        from tensile_exclusion_impact import exclusion_impact
+        self.set_ra({'Alloy A/coupon_1.csv':40.,'Alloy A/coupon_2.csv':60.,
+                     'Alloy B/coupon_1.csv':10.,'Alloy B/coupon_2.csv':30.})
+        frames = self.frames()
+        details = frames['tensile_summary_details']
+        pair, = compare_groups(details,'Reduction in area','Measured')
+        self.assertEqual((pair.n_a,pair.n_b,pair.difference),(2,2,30.))
+        self.assertAlmostEqual(pair.p,1-3/np.sqrt(13),places=12)
+        self.assertEqual(pair.p_adjusted,pair.p)
+        view = PropertyTablesView(w)
+        view.set_frames(frames)
+        view.significance.property.value = 'Reduction in area'
+        self.assertEqual(view.significance.source.value,'Measured')
+        view.significance.set_active(True)
+        self.assertEqual(set(view.significance.figures),{'matrix','difference'})
+        self.assertIn('(pp)',view.significance.figures['difference'].layout.xaxis.title.text)
+        view.significance.set_active(False)
+        view.exclusion_impact.property.value = 'Reduction in area'
+        self.assertEqual(view.exclusion_impact.source.value,('Measured','Measured'))
+        impact = exclusion_impact(frames,'Reduction in area','Measured','Measured','%')
+        self.assertEqual(impact['After n'].tolist(),[2,2])
+        exported = significance_export_frame(details)
+        ra = exported.loc[exported.Property.eq('Reduction in area')].iloc[0]
+        self.assertEqual(ra['Source'],'Measured')
+        self.assertEqual(ra['Difference unit'],'percentage points')
+        self.assertAlmostEqual(ra['Holm p'],pair.p_adjusted)
+        self.set_ra({'Alloy A/coupon_1.csv':40.})
+        pair, = compare_groups(self.frames()['tensile_summary_details'],'Reduction in area','Measured')
+        self.assertIsNone(pair.p)
+        self.assertIn('n ≥ 2',pair.unavailable)
+        self.set_ra({})
+        empty = self.frames()
+        view.set_frames(empty)
+        view.significance.set_active(True)
+        self.assertFalse(view.significance.figures)
+        view.significance.set_active(False)
+        self.assertTrue(exclusion_impact(empty,'Reduction in area','Measured','Measured','%').empty)
 
     def test_invalid_values_ignored_zero_is_valid(self):
         values = {str(i):value for i,value in enumerate((None,True,float('nan'),-1,101,0,100))}

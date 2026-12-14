@@ -212,7 +212,10 @@ class ReductionAreaView:
             self.sample_group.options=[('Choose group','')]+[(group,group) for group in groups]
             group=entry.get('sample_group','') if entry else ''
             self.sample_group.value=group if group in groups else ''
-            rows=[row for row in self._catalogue if not group or catalogue_group(row)==group]
+            occupied={item['specimen_id'] for key,item in images.items()
+                      if key!=ident and item['role']=='fracture' and item.get('specimen_id')}
+            rows=[row for row in self._catalogue if (not group or catalogue_group(row)==group)
+                  and row['id'] not in occupied]
             self.specimen.options=[('Unassigned','')]+[(row['label'],row['id']) for row in rows]
             self.remove_image.disabled=not ident
             self.undo_remove.disabled=not state.get('removal_history')
@@ -227,13 +230,15 @@ class ReductionAreaView:
             self.next.disabled=not ident or list(images).index(ident)==len(images)-1
             if entry:
                 self.role.value=entry['role']
+                self.specimen.layout.display='' if entry['role']=='fracture' else 'none'
                 pending=entry['role']=='calibration' and not is_declared_calibration(entry)
                 self.confirm_calibration.layout.display='' if pending else 'none'
                 self.calibration_notice.value=('<small>An older version marked this image as calibration without recording an explicit choice. Confirm its role to use it.</small>' if pending else '')
                 self.specimen.value=entry['specimen_id'] if entry['specimen_id'] in {row['id'] for row in rows} else ''
                 self.calibration.value=entry.get('calibration_id','') if entry.get('calibration_id','') in dict((value,label) for label,value in calibration_options) else ''
                 for key,field in self._dimension_fields().items():field.value=entry[key]
-                note=entry.get('match_note','')
+                note=(entry.get('match_note','') if entry['role']=='fracture' else
+                      'Calibration reference; available across sample groups.')
                 if entry['specimen_id'] and entry['specimen_id'] not in {row['id'] for row in rows}:
                     note='Saved assignment is outside this analysis: '+entry['specimen_id']
                 self.match_note.value='<small>'+escape(note)+'</small>'
@@ -294,7 +299,9 @@ class ReductionAreaView:
                 changes={key:field.value for key,field in fields.items() if field is owner}
             if changes:self.repo.update(self.images.value,**changes)
             self._after_save();self._message('Saved.')
-        except Exception as error:self._message(error,True)
+        except Exception as error:
+            self.refresh(self.images.value,reload_image=False)
+            self._message(error,True)
 
     def _draw_folder_assignments(self,state,groups):
         folders={}

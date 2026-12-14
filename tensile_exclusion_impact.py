@@ -31,6 +31,8 @@ def exclusion_impact(frames, property_name, source, source_short, unit, order=()
               if 'Duplicate review' in samples else samples)
     display = specimen_display_frame(before, frames['instron_comparison'])
     key = property_column(property_name, unit, source_short)
+    if key not in display:
+        return pd.DataFrame()
     grouped = display[key].groupby(before['Group'], sort=False).agg(list).to_dict()
     rows = []
     for group in samples['Group'].drop_duplicates():

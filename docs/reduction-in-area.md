@@ -64,15 +64,18 @@ Long folder and measurement lists have page controls so every entry stays access
    No perspective or obliquity correction is applied.
 6. Valid measurements apply **automatically** to the assigned specimen as
    **Reduction in area (%)**. No extra confirmation button is required. One image
-   supplies each specimen result; editing another valid image for that specimen
-   replaces the source. Opening or cropping an image alone does not replace it.
+   supplies each specimen result. A specimen can be assigned to only one active
+   fracture image; occupied specimens are unavailable for another image. To replace
+   an image, unassign or remove the old one first. Duplicate automatic matches stay
+   unassigned, with an explanation. Calibration references remain reusable and have
+   no specimen assignment. Opening or cropping an image alone does not replace it.
    Outline/calibration edits update the result; incomplete or invalid measurements
    withdraw their value until valid again. Existing ready measurements are also
    applied when the popup opens. Measurement changes do not recalculate tensile curves.
 
 Results also appear in the main **Summary** and **Specimens** tables, directly after
 elongation, when the selected groups have RA measurements. Summary gives the mean,
-sample SD and actual measured specimen count; missing measurements remain blank.
+sample SD and actual measured specimen count (always shown as n); missing measurements remain blank.
 The selectable summary and Excel export include the same measured RA column.
 
 Under **Properties & trends**, open **Settings → Edit plot** for **YS/UTS/EL/RA by
@@ -80,6 +83,10 @@ sample group & custom variable** or **YS/UTS/EL/RA by specimen**, then enable **
 Group plots show mean ± sample SD; specimen plots show individual RA with the
 selected trendline. RA and EL share the percentage axis, using the right axis
 when strength is also shown. The RA switch starts off for existing plots.
+In **Group significance**, choose **Reduction in area → Measured** for Welch
+comparisons with Holm adjustment, using the same eligible specimen means, SDs
+and counts as Summary. At least two measured specimens per group are needed.
+RA is also available in **Exclusion impact** and the Group significance export.
 Partial strain-data exclusions do not exclude independent microscope RA; excluding
 a whole specimen removes its RA from group statistics and charts.
 

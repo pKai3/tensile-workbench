@@ -31,8 +31,8 @@ class ReductionAreaTests(unittest.TestCase):
 
     def prepared(self):
         cal=self.repo.import_bytes('AB-1-c2.png',photo())
-        sample=self.repo.import_bytes('AB-1.png',photo('silver'))
         self.repo.update(cal,role='calibration',shape=rectangle(908.51,492.01))
+        sample=self.repo.import_bytes('AB-1.png',photo('silver'))
         self.repo.update(sample,shape=rectangle(285,305),calibration_id=cal)
         return cal,sample
 
@@ -102,6 +102,12 @@ class ReductionAreaTests(unittest.TestCase):
         self.assertIn(ident,self.store.data['specimen_variables'][VARIABLE]['values'])
         second=self.repo.import_bytes('AB-1-fracture.png',photo('blue'))
         self.repo.update(second,shape=rectangle(260,280),calibration_id=cal)
+        self.assertEqual(self.repo.state['images'][second]['specimen_id'],'')
+        self.assertEqual(self.repo.state['selected'],{ident:sample})
+        with self.assertRaisesRegex(ValueError,'already assigned'):
+            self.repo.update(second,specimen_id=ident,assignment_source='manual')
+        self.repo.update(sample,specimen_id='',assignment_source='manual')
+        self.repo.update(second,specimen_id=ident,assignment_source='manual')
         self.assertEqual(self.repo.state['selected'],{ident:second})
         self.assertEqual(len(self.store.data['specimen_variables'][VARIABLE]['values']),1)
 
@@ -168,7 +174,7 @@ class ReductionAreaTests(unittest.TestCase):
         proposal={'old':'Project/AB','new':'Moved/AB','mapping':{old:new}}
         moved=migrate_settings(self.store.data,proposal,audit=False)
         validate_state(moved[KEY])
-        self.assertEqual(moved[KEY]['images'][cal]['specimen_id'],new)
+        self.assertEqual(moved[KEY]['images'][cal]['specimen_id'],'')
         self.assertEqual(moved[KEY]['images'][sample]['sample_group'],'Moved/AB')
         self.assertEqual(moved[KEY]['folder_groups']['batch:AB'],'Moved/AB')
         self.assertEqual(moved[KEY]['selected'],{new:sample})
@@ -540,6 +546,9 @@ class ReductionAreaTests(unittest.TestCase):
         self.assertFalse(self.repo.prepare_roles())
         second=self.repo.import_bytes('AB-1-fracture.png',photo('blue'))
         self.repo.update(second,shape=rectangle(260,280))
+        self.assertEqual(self.repo.state['selected'],{specimen:sample})
+        self.repo.update(sample,specimen_id='',assignment_source='manual')
+        self.repo.update(second,specimen_id=specimen,assignment_source='manual')
         self.assertEqual(self.repo.state['selected'],{specimen:second})
         self.repo.update(sample,crop=dict(x=100,y=50,width=1000,height=700))
         self.assertEqual(self.repo.state['selected'],{specimen:second})
@@ -580,3 +589,74 @@ class ReductionAreaTests(unittest.TestCase):
         self.assertEqual(view.tabs.selected_index,0)
 
 if __name__=='__main__':unittest.main()
+
+
+class UniqueAssignmentTests(unittest.TestCase):
+    setUp = ReductionAreaTests.setUp
+    prepared = ReductionAreaTests.prepared
+
+    def test_duplicate_import_retains_image_but_not_assignment_and_ui_filters_owner(self):
+        import ipywidgets as w
+        cal, sample = self.prepared()
+        second = self.repo.import_bytes('AB-1-fracture.png', photo('blue'))
+        specimen = self.catalogue[0]['id']
+        state = self.repo.state
+        self.assertEqual(state['images'][cal]['specimen_id'], '')
+        self.assertEqual(state['images'][second]['specimen_id'], '')
+        self.assertIn('already assigned', state['images'][second]['match_note'])
+        self.assertTrue((self.repo.assets/state['images'][second]['asset']).exists())
+        view = ReductionAreaView(w,self.store,lambda:self.catalogue)
+        view.open(); view.refresh(second)
+        self.assertNotIn(specimen, dict((value,label) for label,value in view.specimen.options))
+        view.refresh(sample)
+        self.assertIn(specimen, dict((value,label) for label,value in view.specimen.options))
+        self.assertEqual(view.specimen.value,specimen)
+        view.refresh(cal)
+        self.assertEqual(view.specimen.layout.display,'none')
+        view.popup.close()
+
+    def test_restore_and_reimport_do_not_steal_an_occupied_specimen(self):
+        cal, sample = self.prepared()
+        old_shape = deepcopy(self.repo.state['images'][sample]['shape'])
+        self.repo.remove(sample)
+        replacement = self.repo.import_bytes('AB-1-fracture.png',photo('blue'))
+        self.repo.update(replacement,shape=rectangle(250,300))
+        specimen = self.catalogue[0]['id']
+        self.assertEqual(self.repo.state['selected'],{specimen:replacement})
+        self.repo.restore(sample)
+        self.assertEqual(self.repo.state['images'][sample]['specimen_id'],'')
+        self.assertEqual(self.repo.state['images'][sample]['shape'],old_shape)
+        self.assertEqual(self.repo.state['selected'],{specimen:replacement})
+        self.repo.import_bytes('AB-1.png',photo('silver'),folder='new:AB',folder_name='AB')
+        self.assertEqual(self.repo.state['images'][sample]['specimen_id'],'')
+        self.assertEqual(self.repo.state['selected'],{specimen:replacement})
+
+    def test_legacy_duplicates_keep_applied_image_and_all_outlines(self):
+        cal, sample = self.prepared()
+        second = self.repo.import_bytes('AB-1-fracture.png',photo('blue'))
+        self.repo.update(second,shape=rectangle(250,300))
+        specimen = self.catalogue[0]['id']
+        project = deepcopy(self.store.data)
+        state = project[KEY]
+        state['images'][second]['specimen_id'] = specimen
+        state['images'][cal]['specimen_id'] = specimen
+        state['selected'] = {specimen:second}
+        self.store.save(project)
+        self.assertTrue(self.repo.prepare_roles())
+        state = self.repo.state
+        self.assertEqual(state['selected'],{specimen:second})
+        self.assertEqual(state['images'][second]['specimen_id'],specimen)
+        self.assertEqual(state['images'][sample]['specimen_id'],'')
+        self.assertEqual(state['images'][cal]['specimen_id'],'')
+        self.assertIsNotNone(state['images'][sample]['shape'])
+        self.assertIsNotNone(state['images'][second]['shape'])
+        self.assertFalse(self.repo.prepare_roles())
+
+    def test_folder_rematching_leaves_only_one_assignment(self):
+        first = self.repo.import_bytes('AB-1.png',photo(),folder='batch:AB',folder_name='AB')
+        second = self.repo.import_bytes('AB-1-fracture.png',photo('blue'),folder='batch:AB',folder_name='AB')
+        count = self.repo.assign_folder('batch:AB','Project/AB')
+        assigned = [ident for ident, entry in self.repo.state['images'].items() if entry.get('specimen_id')]
+        self.assertEqual(count,1)
+        self.assertEqual(assigned,[first])
+        self.assertEqual(self.repo.state['images'][second]['specimen_id'],'')

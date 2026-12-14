@@ -314,6 +314,44 @@ class ReductionAreaStore:
         return deepcopy(self.store.data.get(KEY, empty_state()))
 
     @staticmethod
+    def assignment_owner(state, specimen, *, except_image=None):
+        """Calibration references never occupy a specimen's measurement slot."""
+        return next((ident for ident, entry in active_images(state).items()
+                     if ident != except_image and specimen and entry['role'] == 'fracture'
+                     and entry.get('specimen_id') == specimen), None)
+
+    @classmethod
+    def _leave_duplicate_unassigned(cls, state, ident):
+        entry = state['images'][ident]
+        owner = cls.assignment_owner(state, entry.get('specimen_id'), except_image=ident)
+        if entry['role'] == 'fracture' and owner:
+            entry.update(specimen_id='', match_note='Specimen already assigned to ' +
+                         state['images'][owner]['name'] + '. Unassign or remove that image first.')
+
+    @classmethod
+    def _unique_assignments(cls, state):
+        """Repair legacy duplicates without losing images, outlines or the chosen result."""
+        active = active_images(state)
+        for entry in active.values():
+            if entry['role'] == 'calibration':
+                entry['specimen_id'] = ''
+        owners = {}
+        ordered = sorted(active.items(), key=lambda pair: (
+            state['selected'].get(pair[1].get('specimen_id')) != pair[0],
+            pair[1].get('assignment_source') != 'manual',
+            pair[1].get('updated_at', ''), pair[0]))
+        for ident, entry in ordered:
+            specimen = entry.get('specimen_id')
+            if not specimen or entry['role'] != 'fracture':
+                continue
+            if specimen in owners:
+                entry.update(specimen_id='', match_note='Specimen already assigned to ' +
+                    active[owners[specimen]]['name'] + '. Saved outline retained; choose another specimen or unassign the other image first.')
+            else:
+                owners[specimen] = ident
+        cls._drop_stale_selections(state)
+
+    @staticmethod
     def _automatic_results(state, preferred=None):
         available={ident for ident,entry in active_images(state).items() if is_declared_calibration(entry)}
         if len(available)==1:
@@ -323,7 +361,7 @@ class ReductionAreaStore:
                     entry.update(calibration_id=sole,calibration_source='auto')
         ready={ident:entry for ident,entry in active_images(state).items()
                if entry['role']=='fracture' and entry.get('specimen_id') and result_for(entry,state)['status']=='Ready'}
-        # Keep the current source; edits to another valid image deliberately replace it.
+        # Each specimen has a unique image; geometry edits update that source only.
         # A cleared/invalid selected outline stays selected but publishes no value.
         for ident,entry in sorted(ready.items(),key=lambda pair:(pair[1].get('updated_at',''),pair[0]),reverse=True):
             state['selected'].setdefault(entry['specimen_id'],ident)
@@ -332,6 +370,7 @@ class ReductionAreaStore:
 
     def save(self, state, *, preferred=None):
         validate_state(state)
+        self._unique_assignments(state)
         self._automatic_results(state,preferred)
         project = deepcopy(self.store.data)
         project[KEY] = state
@@ -355,6 +394,7 @@ class ReductionAreaStore:
                 if entry.get('assignment_source')!='manual':
                     method=state.get('folder_match_by',{}).get(folder,'operator_number')
                     self._match_folder_entry(entry,group,catalogue,method)
+                self._leave_duplicate_unassigned(state,ident)
                 self._drop_stale_selections(state)
                 self.save(state)
             elif state['images'][ident].get('removed'):
@@ -391,6 +431,7 @@ class ReductionAreaStore:
             'folder': folder, 'folder_name': folder_name, 'assignment_source': 'auto', 'match_by': match_by,
             'calibration_id': '', 'calibration_source': 'default', 'shape': None, 'crop': None, 'undo': [],
             'updated_at': datetime.now(timezone.utc).isoformat()}
+        self._leave_duplicate_unassigned(state,ident)
         self.save(state)
         return ident
 
@@ -427,6 +468,12 @@ class ReductionAreaStore:
     def update(self, ident, **changes):
         state = self.state
         entry = state['images'][ident]
+        role = changes.get('role', entry['role'])
+        specimen = changes.get('specimen_id', entry.get('specimen_id', ''))
+        owner = self.assignment_owner(state, specimen, except_image=ident)
+        if role == 'fracture' and owner and 'specimen_id' in changes and changes.get('assignment_source') != 'auto':
+            raise ValueError('Specimen already assigned to ' + state['images'][owner]['name'] +
+                             '. Unassign or remove that image first.')
         if 'shape' in changes and changes['shape'] != entry.get('shape'):
             entry['undo'] = (entry.get('undo', [])+[deepcopy(entry.get('shape'))])[-50:]
         allowed = {'shape','crop','role','specimen_id','sample_group','match_by','assignment_source','match_note','calibration_id','initial_width_mm','initial_thickness_mm','reference_width_mm','check_thickness_mm'}
@@ -434,6 +481,8 @@ class ReductionAreaStore:
             raise ValueError('Unknown measurement field.')
         entry.update(changes)
         if 'role' in changes:entry['role_source']='manual'
+        if entry['role']=='calibration':entry['specimen_id']=''
+        elif changes.get('assignment_source')=='auto':self._leave_duplicate_unassigned(state,ident)
         if 'calibration_id' in changes:entry['calibration_source']='manual'
         entry['updated_at'] = datetime.now(timezone.utc).isoformat()
         for specimen, selected in list(state['selected'].items()):
@@ -468,12 +517,16 @@ class ReductionAreaStore:
     @staticmethod
     def _match_folder_entry(entry, group, catalogue, method):
         matched,note=image_match(entry['name'],catalogue,group=group,match_by=method) if group else ('','Assign this image folder to a sample group.')
+        if entry['role']=='calibration':
+            matched,note='','Calibration reference; available across sample groups.'
         entry.update(sample_group=group,match_by=method,specimen_id=matched,match_note=note,assignment_source='auto')
 
     @staticmethod
     def _drop_stale_selections(state):
         for specimen,ident in list(state['selected'].items()):
-            if state['images'][ident]['specimen_id']!=specimen:del state['selected'][specimen]
+            entry=state['images'][ident]
+            if entry['specimen_id']!=specimen or entry.get('removed') or entry['role']!='fracture':
+                del state['selected'][specimen]
 
     def prepare_roles(self):
         """Old releases did not record whether a calibration role was user-declared."""
@@ -483,6 +536,7 @@ class ReductionAreaStore:
                 entry['role_source']='legacy' if entry['role']=='calibration' else 'default'
                 changed=True
         before=deepcopy(state)
+        self._unique_assignments(state)
         self._automatic_results(state)
         if changed or state!=before:
             self.save(state)
@@ -533,7 +587,8 @@ class ReductionAreaStore:
             count+=bool(entry['specimen_id'])
         self._drop_stale_selections(state)
         self.save(state)
-        return count
+        return sum(bool(entry.get('specimen_id')) for entry in active_images(state).values()
+                   if entry.get('folder')==folder and entry['role']=='fracture')
 
     def remove(self, ident):
         state=self.state; entry=state['images'][ident]
@@ -547,6 +602,8 @@ class ReductionAreaStore:
         ident=ident or (history[-1] if history else None)
         if not ident or not state['images'][ident].get('removed'):return None
         state['images'][ident]['removed']=False
+        self._leave_duplicate_unassigned(state,ident)
+        self._drop_stale_selections(state)
         state['removal_history']=[item for item in history if item!=ident]
         self.save(state)
         return ident
