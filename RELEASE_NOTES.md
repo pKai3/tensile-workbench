@@ -1,4 +1,4 @@
-# Tensile Workbench 1.0.28
+# Tensile Workbench 1.0.29
 
 - RA measurements save immediately while editing; tables, statistics and plots refresh once when the measurement popup closes (Done, Escape or outside click).
 - Double-click a saved polygon corner or its offset handle to remove it. Undo restores the point; polygons must retain at least three corners.
