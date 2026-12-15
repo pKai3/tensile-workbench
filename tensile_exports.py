@@ -392,8 +392,8 @@ def export_curves(results, engine, path):
             for record in rows:
                 mode, selection = record_mode(record), record.get('_selection', {})
                 included = selection.get('included', mode != 'exclude')
-                duplicate = selection.get('duplicate_review', '')
-                status = 'Withheld pending duplicate review' if duplicate else DATA_MODES[mode]
+                duplicate = selection.get('identity_review', '') or selection.get('duplicate_review', '')
+                status = 'Withheld pending identity review' if selection.get('identity_review') else 'Withheld pending duplicate review' if duplicate else DATA_MODES[mode]
                 tag = f' · {status}' if mode != 'all' or duplicate else ''
                 label = group + ' · ' + record['sample'] + tag
                 info = {'Specimen ID': record['specimen_id'], 'Data use': status, 'Data use mode': mode,

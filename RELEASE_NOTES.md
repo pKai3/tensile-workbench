@@ -1,8 +1,6 @@
-# Tensile Workbench 1.0.29
+# Tensile Workbench
 
-- RA measurements save immediately while editing; tables, statistics and plots refresh once when the measurement popup closes (Done, Escape or outside click).
-- Double-click a saved polygon corner or its offset handle to remove it. Undo restores the point; polygons must retain at least three corners.
-- Specimens now freeze Data use, Group and Specimen during horizontal scrolling. A Show fully excluded specimens toggle filters the list without changing statistics or exports.
-- Exclusion reason edits save as notes without clearing or redrawing plots. Changes to data use still update the analysis.
-- Interactive hover labels keep their text and background together, and use sample-group short names when available.
-- Combined-property titles and percentage axes use “&” instead of ambiguous slashes.
+- Unchanged tensile files now retain fits, exclusions, notes, variables and RA assignments through filename and export-subfolder renames, including filename swaps at existing paths.
+- Complete, unique sample-group renames reconnect automatically with a protected backup and migration history. Transfers into existing groups require review and retain the destination group’s settings.
+- Pending or conflicting file identities are withheld from calculations until resolved, without changing saved inclusion choices. Offline sources retain their identities.
+- Summary CSV labels are verified separately from raw-file identity, so correcting a summary does not break recognition of unchanged specimen data.

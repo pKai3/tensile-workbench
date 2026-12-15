@@ -269,6 +269,16 @@ class PreviewSession:
         # Inventory only: no numerical curves, fits or fracture detection. Count
         # all imported specimens, including globally/partially excluded ones.
         self.imported_counts = counts
+        identity_files = ({g: self.identity_files[g] for g in research} if sample_visibility_only else {})
+        identity_files.update({group: [Path(row['source_file']) for row in instron.catalogue(
+            group, paths, self.engine.STRAIN_COLS, self.engine.STRESS_COLS + self.engine.FORCE_COLS)]
+            for group, paths in files.items() if group not in identity_files})
+        non_specimen_ids = ({ident for ident in self.non_specimen_ids if not ident.startswith(SAMPLE_ID_PREFIX)}
+                            if sample_visibility_only else set())
+        non_specimen_ids.update(self.source_id(group, path) for group, paths in files.items()
+                               if not sample_visibility_only or group not in research
+                               for path in set(paths) - set(identity_files[group]) if instron.read(path))
+        self.identity_files, self.non_specimen_ids = identity_files, non_specimen_ids
         self.project = project
         # Stable allocation order, independent of the display order. Unselected
         # groups never reserve a colour; bundled samples come after research.
@@ -366,6 +376,15 @@ class PreviewSession:
                 return target
         return None
 
+    def source_available(self, ident):
+        """An offline source is not evidence that its specimens were moved."""
+        from tensile_sources import prefix
+        for source in sorted(self.sources, key=lambda s: len(prefix(s)), reverse=True):
+            namespace = prefix(source)
+            if not namespace or ident.startswith(namespace):
+                return Path(source['path']).is_dir()
+        return False
+
     def fit_signature(self, groups=None):
         from tensile_settings import UTS_GROUP_OVERRIDES
         policy = {**fit_policy(self.project)}
@@ -385,10 +404,12 @@ class PreviewSession:
             return json.dumps([{ident: value for ident, value in mapping.items() if ident in ids}
                 for mapping in (self.project.get('specimen_exclusions', {}),
                                 self.project.get('specimen_data_modes', {}),
+                                self.project.get('data_move_tracking', {}).get('review', {}),
                                 (spec or {}).get('specimen_inclusion_overrides', {}),
                                 (spec or {}).get('specimen_exclusions', {}))], sort_keys=True)
         return json.dumps([self.project.get('specimen_exclusions', {}),
             self.project.get('specimen_data_modes', {}),
+            self.project.get('data_move_tracking', {}).get('review', {}),
             {g['id']: g['definition'].get('specimen_inclusion_overrides', {})
              for g in self.project['graphs']}], sort_keys=True)
 
@@ -722,13 +743,13 @@ class PreviewSession:
                     policy = group_policy(state, spec, group)
                     selection = selection_state(record, spec, self.project)
                     from tensile_locations import location_details
-                    extra_checks = [selection.get('duplicate_review', ''),
+                    extra_checks = [selection.get('duplicate_review', ''), selection.get('identity_review', ''),
                         *record.get('_acquisition', {}).get('import_warnings', []),
                         location_details(record, self.project, group)['Location review']]
                     return {'group': group, 'sample': record['sample'], 'specimen_id': ident,
                             'source_file': record['source_file'], 'source_sha256': record.get('source_sha256', ''),
                             'included': selection['included'], 'selection_scope': selection['scope'],
-                            'withheld': bool(selection.get('duplicate_review')), 'additional_checks': extra_checks,
+                            'withheld': bool(selection.get('duplicate_review') or selection.get('identity_review')), 'additional_checks': extra_checks,
                             'data_use': DATA_MODES[selection['mode']], 'data_mode': selection['mode'],
                             'exclusion_reason': selection['reason'],
                             'record': record,
@@ -3000,7 +3021,7 @@ class TensileWorkbench:
         self.labels_editor.close()
         self.ui.close()
 
-    def _move_applied(self, action='Group move approved'):
+    def _move_applied(self, action='File identities updated'):
         """Refresh saved identities after one explicitly approved migration."""
         self.group_picker.display_names = self.store.data.get('display_names', {})
         self._apply_graph(self.store.data['selected_graph'])

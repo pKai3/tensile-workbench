@@ -340,6 +340,8 @@ def property_tables(records, spec, engine, instron, project=None):
             selection = selection_state(row, spec, project)
             included = selection['included']
             mode = selection['mode']
+            if selection.get('identity_review'):
+                p = analysis_properties({'_data_mode': 'exclude'}, p)
             el_report = elongation_report(row, reference, measured)
             if included:
                 properties.append(analysis_properties({'_data_mode': mode}, p))
@@ -362,7 +364,7 @@ def property_tables(records, spec, engine, instron, project=None):
             checks = specimen_check_failures(p, reference, row.get('_gauge'), mode)
             from tensile_locations import location_details
             location = location_details(row, project or {}, group)
-            checks = '\n'.join(filter(None, [checks, selection.get('duplicate_review'),
+            checks = '\n'.join(filter(None, [checks, selection.get('duplicate_review'), selection.get('identity_review'),
                 location['Location review'],
                 *row.get('_measured_record', row).get('_acquisition', {}).get('import_warnings', [])]))
             review = review_fields(checks, row, p, reference, project)
@@ -371,6 +373,7 @@ def property_tables(records, spec, engine, instron, project=None):
             saved_fit = row.get('_fit_override') or {}
             samples.append({**identity, **review, 'Instron Specimen Label': reference['label'],
                             'Duplicate review': selection.get('duplicate_review', ''),
+                            'Identity review': selection.get('identity_review', ''),
                             'Instron Match': reference['status'],
                             'Instron availability': reference.get('availability', 'matched'),
                             'Instron Summary Format': reference.get('source_format', 'CSV'),

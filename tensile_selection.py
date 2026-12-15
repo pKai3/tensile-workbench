@@ -215,6 +215,11 @@ def selection_state(record, spec, project=None):
             'scope': 'graph' if override is not None else 'global',
             'global_included': ident not in excluded,
             'global_reason': excluded.get(ident, partial.get('reason', ''))}
+    result['identity_review'] = (project or {}).get('data_move_tracking', {}).get('review', {}).get(ident, '')
+    if result['identity_review']:
+        # Review quarantine outranks even an explicit analysis include. Keep the
+        # user's underlying choices intact for when identity is resolved.
+        result['included'], result['mode'] = False, 'exclude'
     active = [other for other in record.get('_duplicate_ids', [])
               if selection_state({'specimen_id': other, 'source_file': other}, spec, project)['included']]
     result['duplicate_review'] = ''

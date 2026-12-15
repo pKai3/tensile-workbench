@@ -2,7 +2,7 @@
 from copy import deepcopy
 from html import escape
 
-from tensile_moves import scan_moves, migrate_settings, references, forget_group
+from tensile_moves import scan_moves, migrate_settings, references, forget_group, automatic_move
 from tensile_activity import busy
 from tensile_help import notice_widget
 
@@ -18,7 +18,7 @@ class MoveReview:
         self.message = notice_widget(widgets)
         self.rows = widgets.VBox(layout=widgets.Layout(width='100%'))
         self.check = widgets.Button(description='Check now', icon='refresh',
-            tooltip='Moves are checked automatically at startup and after project-folder changes settle while the page is visible and idle. Check now forces an immediate reload. Review each proposed settings transfer before applying it.', layout=widgets.Layout(width='auto'))
+            tooltip='Moves are checked automatically at startup and after project-folder changes settle while the page is visible and idle. Check now forces an immediate reload. Unchanged same-group renames reconnect automatically. Complete group renames also reconnect automatically; transfers into existing groups require review.', layout=widgets.Layout(width='auto'))
         self.check.on_click(lambda _: reload_data())
         self.forget_message = widgets.HTML()
         self.confirm_forget = widgets.Button(description='Confirm forget', button_style='danger')
@@ -37,22 +37,49 @@ class MoveReview:
         self._cancel_forget()
         self.check.disabled = True
         self.summary.value = 'Checking data-folder identities…'
+        committed = False
         try:
             tracking, proposals, warnings = scan_moves(
-                self.store.data, self.session.data_dir, self.session.files,
+                self.store.data, self.session.data_dir, getattr(self.session, 'identity_files', self.session.files),
                 source_id=getattr(self.session, 'source_id', None),
-                source_path=getattr(self.session, 'source_path', None))
+                source_path=getattr(self.session, 'source_path', None),
+                source_available=getattr(self.session, 'source_available', None),
+                non_specimen_ids=getattr(self.session, 'non_specimen_ids', ()))
+            automatic = [p for p in proposals if automatic_move(p)]
+            if automatic:
+                if not self.before_apply():
+                    raise ValueError('Resolve the analysis-save warning before reconnecting renamed files.')
+                # Re-read every affected group before committing the automatic batch.
+                tracking, proposals, warnings = scan_moves(
+                    self.store.data, self.session.data_dir, getattr(self.session, 'identity_files', self.session.files),
+                    force_groups=[p['new'] for p in automatic],
+                    source_id=getattr(self.session, 'source_id', None),
+                    source_path=getattr(self.session, 'source_path', None),
+                    source_available=getattr(self.session, 'source_available', None),
+                    non_specimen_ids=getattr(self.session, 'non_specimen_ids', ()))
+                automatic = [p for p in proposals if automatic_move(p)]
             project = deepcopy(self.store.data)
             project['data_move_tracking'] = tracking
+            for proposal in automatic:
+                project = migrate_settings(project, proposal, automatic=True)
             if project != self.store.data:
-                self.store.save(project)
+                self.store.save(project, reason='pre-migration' if automatic else 'autosave')
+                committed = bool(automatic)
                 self.session.set_project(self.store.data)
-            self._draw(proposals, warnings)
-            self.message.value = ''
+            if automatic:
+                self.after_apply()
+            self._draw([p for p in proposals if p not in automatic], warnings)
+            if automatic:
+                count = sum(len(p['mapping']) for p in automatic)
+                self.ui.layout.display = ''
+                self.message.value = f'Reconnected {count} unchanged renamed file(s), including any verified group renames. Saved settings preserved.'
+            else:
+                self.message.value = ''
         except Exception as error:
             self.ui.layout.display = ''
             self.summary.value = '<b>Move check unavailable.</b>'
-            self.message.value = escape(str(error)) + ' No relocation settings were applied.'
+            self.message.value = escape(str(error)) + (' Settings were saved; reload the Workbench to refresh the view.'
+                                                     if committed else ' No relocation settings were applied.')
             self._clear_rows()
         finally:
             self.check.disabled = False
@@ -71,7 +98,7 @@ class MoveReview:
         notices = [(warning, next((g for g in missing if warning.startswith(g + ':')), None))
                    for warning in warnings]
         count = len(proposals)
-        self.summary.value = (f'<b>{count} moved group(s) need your OK.</b> No settings migrated yet.' if count
+        self.summary.value = (f'<b>{count} file/group change(s) need your OK.</b> These results are withheld pending review.' if count
                               else '' if not notices
                               else '<b>Move protection: review needed.</b> No settings migrated.')
         self.ui.layout.display = '' if count or notices else 'none'
@@ -83,6 +110,13 @@ class MoveReview:
             detail = (f'<b>{old} → {new}</b><br>{len(proposal["mapping"])} unchanged CSV file(s) matched. '
                       'Review this group before transferring analysis selections, specimen overrides/exclusions, '
                       'data-use modes, labels, colours, gauges and other group settings.')
+            if proposal.get('kind') == 'specimens':
+                detail = (f'<b>{old} → {new}</b><br>{len(proposal["mapping"])} unchanged specimen file(s) moved into another group. '
+                          'Only specimen settings, fits, exclusions and RA assignments follow these files. '
+                          'The destination keeps its group settings; existing analysis group selections stay unchanged. '
+                          'A moved representative is cleared from its former group. Results are withheld until approved.')
+            elif proposal.get('kind') == 'rename':
+                detail = f'<b>{old}</b><br>Unchanged files renamed within this group. Resolve the conflict below to reconnect their settings.'
             if proposal['partial_evidence']:
                 detail += '<br><b>Partial evidence:</b> matched saved override fingerprints; no older full-group inventory exists.'
             if proposal['unresolved']:
@@ -157,10 +191,13 @@ class MoveReview:
             # Rediscover and verify at approval, not just against stale UI/cache.
             self.session.reload_data()
             tracking, proposals, _ = scan_moves(self.store.data, self.session.data_dir,
-                self.session.files, force_groups=(proposal['new'],),
+                getattr(self.session, 'identity_files', self.session.files), force_groups=(proposal['new'],),
                 source_id=getattr(self.session, 'source_id', None),
-                source_path=getattr(self.session, 'source_path', None))
-            fresh = next((p for p in proposals if p['old'] == proposal['old']), None)
+                source_path=getattr(self.session, 'source_path', None),
+                source_available=getattr(self.session, 'source_available', None),
+                non_specimen_ids=getattr(self.session, 'non_specimen_ids', ()))
+            fresh = next((p for p in proposals if p['old'] == proposal['old'] and p['new'] == proposal['new']
+                          and p.get('kind') == proposal.get('kind')), None)
             if (not fresh or fresh['blocked'] or any(fresh[k] != proposal[k]
                     for k in ('new', 'mapping', 'target', 'unresolved', 'partial_evidence'))):
                 raise ValueError('Files or settings changed, or the match is now ambiguous. '

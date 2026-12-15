@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from tensile_moves import scan_moves, migrate_settings, validate_tracking
+from tensile_moves import scan_moves, migrate_settings, validate_tracking, automatic_move
 from tensile_selection import discover_sample_groups
 
 
@@ -124,10 +124,11 @@ class DataMoveTests(unittest.TestCase):
         self.assertFalse(proposals)
         self.assertTrue(warnings)
 
-    def test_filename_rename_needs_review_and_updates_representative(self):
+    def test_filename_rename_is_automatic_and_updates_representative(self):
         self.remember()
         (self.root / 'Alloy/b.csv').rename(self.root / 'Alloy/renamed.csv')
         _, proposals, _ = self.scan()
+        self.assertTrue(automatic_move(proposals[0]))
         self.assertEqual(proposals[0]['mapping'], {'Alloy/b.csv': 'Alloy/renamed.csv'})
         result = migrate_settings(self.project, proposals[0])
         self.assertIn('Alloy/renamed.csv', result['specimen_data_modes'])
@@ -167,6 +168,149 @@ class DataMoveTests(unittest.TestCase):
         self.assertEqual(len(proposals), 2)
         self.assertTrue(all('Multiple missing groups' in p['blocked'] for p in proposals))
 
+    def test_occupied_filename_swap_preserves_every_specimen_scope_atomically(self):
+        ids = ['Alloy/a.csv', 'Alloy/b.csv']
+        self.project['specimen_exclusions'] = dict(zip(ids, ['first reason', 'second reason']))
+        self.project['specimen_variables'] = {'location': {'values': dict(zip(ids, [1, 2]))}}
+        self.project['specimen_fit_overrides'] = {ident: {'source_sha256': hashlib.sha256(
+            (self.root / ident).read_bytes()).hexdigest(), 'range': [i, i + 1]} for i, ident in enumerate(ids)}
+        self.project['reduction_in_area'] = {'selected': dict(zip(ids, ['image-a', 'image-b'])),
+            'images': {image: {'specimen_id': ident, 'sample_group': 'Alloy'}
+                       for image, ident in zip(['image-a', 'image-b'], ids)}}
+        self.project['disabled_specimen_overrides'] = {'specimen_failure_overrides': {ids[0]: {'row': 9}}}
+        self.remember()
+        a, b = [self.root / ident for ident in ids]
+        a.rename(self.root / 'temporary')
+        b.rename(a)
+        (self.root / 'temporary').rename(b)
+        tracking, proposals, warnings = self.scan()
+        self.assertFalse(warnings)
+        self.assertEqual(proposals[0]['mapping'], dict(zip(ids, reversed(ids))))
+        self.assertTrue(automatic_move(proposals[0]), proposals)
+        self.project['data_move_tracking'] = tracking
+        self.assertEqual(proposals, self.scan()[1])  # Occupied paths must not overwrite the old index.
+        before = deepcopy(self.project)
+        self.project = migrate_settings(self.project, proposals[0], automatic=True)
+        self.assertEqual(self.project['specimen_exclusions'][ids[1]], 'first reason')
+        self.assertEqual(self.project['specimen_variables']['location']['values'][ids[1]], 1)
+        self.assertEqual(self.project['specimen_fit_overrides'][ids[1]], before['specimen_fit_overrides'][ids[0]])
+        self.assertEqual(self.project['disabled_specimen_overrides']['specimen_failure_overrides'], {ids[1]: {'row': 9}})
+        self.assertEqual(self.project['reduction_in_area']['selected'][ids[1]], 'image-a')
+        self.assertEqual(self.project['reduction_in_area']['images']['image-a']['specimen_id'], ids[1])
+        self.assertEqual(self.project['graphs'][0]['definition']['representative_overrides']['Alloy'], 'a')
+        self.assertFalse(self.scan()[1])
+        self.assertFalse(self.scan()[0]['review'])
+
+    def test_cross_group_transfer_keeps_group_settings_and_requires_review(self):
+        from tensile_selection import selection_state
+        (self.root / 'Destination').mkdir()
+        (self.root / 'Destination/c.csv').write_text('Another specimen')
+        self.project['display_names']['Destination'] = 'Destination treatment'
+        definition = self.project['graphs'][0]['definition']
+        definition['youngs_modulus_overrides']['Destination'] = 90000
+        definition['representative_overrides']['Destination'] = 'c'
+        self.project['reduction_in_area'] = {'selected': {'Alloy/b.csv': 'image'},
+            'images': {'image': {'specimen_id': 'Alloy/b.csv', 'sample_group': 'Alloy'}}}
+        self.remember()
+        (self.root / 'Alloy/b.csv').rename(self.root / 'Destination/renamed.csv')
+        tracking, proposals, warnings = self.scan()
+        self.assertFalse(warnings)
+        proposal = proposals[0]
+        self.assertEqual(proposal['kind'], 'specimens')
+        self.assertFalse(automatic_move(proposal))
+        self.project['data_move_tracking'] = tracking
+        record = {'source_file': 'Destination/renamed.csv', 'specimen_id': 'Destination/renamed.csv'}
+        included = {'specimen_inclusion_overrides': {record['specimen_id']: {'included': True}}}
+        self.assertFalse(selection_state(record, included, self.project)['included'])
+        self.assertEqual(proposals, self.scan()[1])
+        result = migrate_settings(self.project, proposal)
+        self.assertEqual(result['graphs'][0]['settings']['groups'], ['Alloy'])
+        self.assertEqual(result['display_names'], self.project['display_names'])
+        self.assertEqual(result['graphs'][0]['definition']['youngs_modulus_overrides'],
+                         definition['youngs_modulus_overrides'])
+        self.assertEqual(result['graphs'][0]['definition']['representative_overrides'], {'Destination': 'c'})
+        self.assertEqual(result['reduction_in_area']['images']['image']['sample_group'], 'Destination')
+        self.assertEqual(selection_state(record, {}, result)['mode'], 'exclude_shape')
+        self.project = result
+        self.assertFalse(self.scan()[1])
+        self.assertFalse(self.scan()[0]['review'])
+
+    def test_renamed_identical_copies_are_ambiguous_in_both_directions(self):
+        (self.root / 'Alloy/b.csv').write_bytes((self.root / 'Alloy/a.csv').read_bytes())
+        self.remember()
+        (self.root / 'Alloy/a.csv').rename(self.root / 'Alloy/new.csv')
+        (self.root / 'Alloy/b.csv').unlink()
+        tracking, proposals, warnings = self.scan()
+        self.assertFalse(proposals)
+        self.assertTrue(warnings)
+        self.assertIn('Alloy/new.csv', tracking['review'])
+        self.project['data_move_tracking'] = tracking
+        self.assertFalse(self.scan()[1])
+
+    def test_modified_contents_do_not_overwrite_baseline_and_other_renames_can_recover(self):
+        self.remember()
+        old = self.project['data_move_tracking']['groups']['Alloy']['files']['Alloy/a.csv']
+        (self.root / 'Alloy/a.csv').write_text('Modified raw measurements')
+        (self.root / 'Alloy/b.csv').rename(self.root / 'Alloy/renamed.csv')
+        tracking, proposals, _ = self.scan()
+        self.assertEqual(tracking['groups']['Alloy']['files']['Alloy/a.csv'], old)
+        self.project['data_move_tracking'] = tracking
+        self.project = migrate_settings(self.project, proposals[0], automatic=True)
+        tracking, proposals, warnings = self.scan()
+        self.assertFalse(proposals)
+        self.assertTrue(warnings)
+        self.assertIn('Alloy/a.csv', tracking['review'])
+        self.assertEqual(tracking['groups']['Alloy']['files']['Alloy/a.csv'], old)
+
+    def test_unreadable_group_is_quarantined_without_forgetting_hashes(self):
+        self.remember()
+        old = deepcopy(self.project['data_move_tracking']['groups'])
+        with patch('tensile_moves.fingerprint', side_effect=OSError('Offline')):
+            tracking, proposals, warnings = self.scan()
+        self.assertFalse(proposals)
+        self.assertTrue(warnings)
+        self.assertEqual(tracking['groups'], old)
+        self.assertEqual(set(tracking['review']), {'Alloy/a.csv', 'Alloy/b.csv'})
+
+    def test_existing_unindexed_group_is_not_mistaken_for_new_group_rename(self):
+        shutil.copytree(self.root / 'Alloy', self.root / 'Existing')
+        self.remember()
+        self.assertNotIn('Existing', self.project['data_move_tracking']['groups'])
+        shutil.rmtree(self.root / 'Alloy')
+        _, proposals, _ = self.scan()
+        self.assertEqual(proposals[0]['kind'], 'specimens')
+        self.assertFalse(automatic_move(proposals[0]))
+
+    def test_offline_source_does_not_transfer_settings_to_another_copy(self):
+        self.remember()
+        self.move('Another project/Copy')
+        tracking, proposals, warnings = self.scan(source_available=lambda ident: False)
+        self.assertFalse(proposals)
+        self.assertTrue(any('source folder unavailable' in w for w in warnings))
+        self.assertEqual(tracking['groups'], self.project['data_move_tracking']['groups'])
+
+    def test_ui_automatically_reconnects_complete_group_rename(self):
+        self.remember()
+        new = self.move()
+        store, panel, button, applied = self.review_panel()
+        self.assertIsNone(button)
+        self.assertEqual(store.data['graphs'][0]['settings']['groups'], [new])
+        self.assertEqual(applied, [True])
+        self.assertIn('Reconnected', panel.message.value)
+        self.assertIn('automatic', store.data['data_move_history'][-1]['basis'])
+        panel.refresh()
+        self.assertEqual(applied, [True])
+
+    def test_ui_automatically_reconnects_local_rename(self):
+        self.remember()
+        (self.root / 'Alloy/b.csv').rename(self.root / 'Alloy/renamed.csv')
+        store, panel, button, applied = self.review_panel()
+        self.assertIsNone(button)
+        self.assertIn('Alloy/renamed.csv', store.data['specimen_data_modes'])
+        self.assertEqual(applied, [True])
+        self.assertFalse(store.data['data_move_tracking']['review'])
+
+
     def review_panel(self):
         import ipywidgets as w
         from tensile_move_review import MoveReview
@@ -190,11 +334,12 @@ class DataMoveTests(unittest.TestCase):
         self.addCleanup(lambda: [widget.close() for widget in panel._owned])
         self.addCleanup(panel.ui.close)
         panel.refresh()
-        button = next(widget for widget in panel._owned if isinstance(widget, w.Button))
+        button = next((widget for widget in panel._owned if isinstance(widget, w.Button)), None)
         return store, panel, button, applied
 
-    def test_ui_requires_ok_before_any_reference_is_migrated(self):
+    def test_ui_requires_ok_for_partial_evidence(self):
         self.remember()
+        self.project['data_move_tracking']['groups']['Alloy']['complete'] = False
         new = self.move()
         store, panel, button, applied = self.review_panel()
         self.assertEqual(store.data['graphs'][0]['settings']['groups'], ['Alloy'])
@@ -206,6 +351,7 @@ class DataMoveTests(unittest.TestCase):
 
     def test_ui_rechecks_changed_destination_when_ok_is_clicked(self):
         self.remember()
+        self.project['data_move_tracking']['groups']['Alloy']['complete'] = False
         new = self.move()
         store, panel, button, applied = self.review_panel()
         (self.root / new / 'b.csv').write_text('Changed after proposal was displayed')
