@@ -76,7 +76,7 @@ Long folder and measurement lists have page controls so every entry stays access
    no specimen assignment. Opening or cropping an image alone does not replace it.
    Outline/calibration edits update the result; incomplete or invalid measurements
    withdraw their value until valid again. Existing ready measurements are also
-   applied when the popup opens. Measurement changes do not recalculate tensile curves.
+   applied when the popup opens. Measurement edits save immediately and update RA inside the popup. Summary, specimen tables, statistics and plots refresh once when you click Done or otherwise close the popup.
 
 Results also appear in the main **Summary** and **Specimens** tables, directly after
 elongation, when the selected groups have RA measurements. Summary gives the mean,
@@ -107,7 +107,7 @@ outside the boundary, including concave polygon corners; the magnifier tracks th
 Preview defaults to **4×** and works while hovering before each click. Drag a
 handle to refine or drag inside to move. **Undo** / **Ctrl+Z** / **⌘Z** steps
 back through up to 50 saved outline edits per image, including clear operations;
-during construction it removes the most recent corner. **Copy pixels** copies
+during construction it removes the most recent corner. Double-click a saved polygon corner or its offset handle to remove that point; at least three corners and a valid, non-crossing polygon must remain. Undo restores a removed point. **Copy pixels** copies
 just the two dimensions, separated by a tab, to two decimal places.
 
 **Crop** or **C** enters crop mode; drag around the useful area. **Reset crop**

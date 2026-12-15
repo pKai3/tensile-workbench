@@ -61,7 +61,7 @@ class LicenceAndSpecimenHelpTests(unittest.TestCase):
             view = app.tables
             self.assertIsNone(view.specimen_help.selected_index)
             self.assertEqual(view.specimen_help.children, (view.panels[1],))
-            self.assertEqual(view.tabs.children[1].children, (view.specimen_help, view.specimens))
+            self.assertEqual(view.tabs.children[1].children, (view.show_fully_excluded, view.specimen_help, view.specimens))
             self.assertIn('EL sources by group', view.panels[1].value)
             self.assertIn('Choose <b>This analysis only</b>', view.panels[1].value)
             self.assertTrue(view.specimens.rows)

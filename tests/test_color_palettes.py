@@ -238,6 +238,7 @@ class PaletteWorkbenchTests(unittest.TestCase):
         app._apply_graph(app._current()['id'])
         self.assertEqual(app.labels_editor.rows['Alloy A']['nickname'].value, 'AB')
         app.viewer.set_items([{'key': 'synthetic', 'label': 'Review · AB',
+            'hover_groups': {'Alloy A': ('Annealed material', 'AB')},
             'group_caption': ('Alloy A', 'Annealed material', 'Review · ', ''), 'pending': True,
             'gallery': ('Work hardening', 'Considère', 'Considère')}])
         signature = app._current_signature()
@@ -246,6 +247,7 @@ class PaletteWorkbenchTests(unittest.TestCase):
             app.labels_editor.apply.click()
         self.assertEqual(app._current_signature(), signature)
         self.assertEqual(app.viewer.items[0]['label'], 'Review · Annealed material')
+        self.assertEqual(app.viewer.items[0]['hover_groups'], {})
         self.assertEqual(app._current()['definition']['nickname_overrides'], {})
         self.assertEqual(app.group_picker.boxes['Alloy A'].description, 'Alloy A')
         self.assertIn('Annealed material', app.group_picker.summary.value)

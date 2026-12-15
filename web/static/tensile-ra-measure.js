@@ -60,6 +60,11 @@ export function resize(shape,key,p){
   if(key.includes('w'))l=q.x;if(key.includes('e'))r=q.x;if(key.includes('n'))t=q.y;if(key.includes('s'))b=q.y;
   const c=world((l+r)/2,(t+b)/2,shape);return{...shape,cx:c.x,cy:c.y,w:Math.abs(r-l),h:Math.abs(b-t)};
 }
+export function removePolygonPoint(shape,index){
+  if(shape?.mode!=='polygon'||!Number.isInteger(index)||index<0||index>=shape.points.length||shape.points.length<=3)return null;
+  const result={...structuredClone(shape),points:shape.points.filter((_,i)=>i!==index).map(p=>({...p}))};
+  return measure(result)?result:null;
+}
 export default {render({el,model}){
   el.classList.add('tw-ra-measure');
   el.innerHTML=`<div class="ra-tools"><label>Outline <select data-id="mode" aria-label="Outline mode"><option value="free" selected>4-click free</option><option value="rectangle">3-click rectangle</option><option value="auto">Auto 3/4-click</option><option value="polygon">Polygon (unlimited clicks)</option></select></label><button data-id="undo">Undo</button><button data-id="clear">New outline</button><button data-id="crop" title="Crop useful area (C)">Crop</button><button data-id="resetCrop">Reset crop</button><button data-id="fit">Fit</button><button data-id="one">100%</button><button data-id="minus">−</button><button data-id="plus">+</button><span data-id="zoom"></span><label>Preview <select data-id="mag"><option>1</option><option>2</option><option selected>4</option><option>8</option><option>16</option></select>×</label><button data-id="copy">Copy pixels</button></div><div class="ra-reading" data-id="reading">Choose an image.</div><div class="ra-view" data-id="view"><canvas data-id="canvas" tabindex="0" aria-label="Image measurement canvas"></canvas><div class="ra-loupe" data-id="loupe"><div>Corner preview</div><canvas data-id="lens" width="220" height="220"></canvas><div data-id="coords">Hover over the image.</div></div></div><div class="ra-hint" data-id="hint">Click four corners for a free outline. First side = width. Drag handles to refine or inside to move. ⌘Z / Ctrl+Z undoes.</div>`;
@@ -79,7 +84,7 @@ export default {render({el,model}){
   function path(g,p,mode,closed=true){if(mode==='axes'){for(let i=0;i+1<p.length;i+=2){g.moveTo(p[i].x,p[i].y);g.lineTo(p[i+1].x,p[i+1].y);}return;}poly(g,p,closed);}
   function poly(g,p,closed=true){if(!p.length)return;g.moveTo(p[0].x,p[0].y);for(const v of p.slice(1))g.lineTo(v.x,v.y);if(closed)g.closePath();}
   function inside(p){if(!shape)return false;if(shape.mode==='axes'){for(let i=0;i<4;i+=2){const a=shape.points[i],b=shape.points[i+1],dx=b.x-a.x,dy=b.y-a.y,t=clamp(((p.x-a.x)*dx+(p.y-a.y)*dy)/(dx*dx+dy*dy||1),0,1);if(Math.hypot(p.x-a.x-t*dx,p.y-a.y-t*dy)<6/zoom)return true;}return false;}const v=corners(shape);let yes=false;for(let i=0,j=v.length-1;i<v.length;j=i++)if((v[i].y>p.y)!==(v[j].y>p.y)&&p.x<(v[j].x-v[i].x)*(p.y-v[i].y)/(v[j].y-v[i].y)+v[i].x)yes=!yes;return yes;}
-  function hit(p){if(!shape)return null;for(const h of handles(shape,zoom))if(Math.hypot(h.x-p.x,h.y-p.y)<10/zoom)return h;return inside(p)?{key:'move'}:null;}
+  function hit(p){if(!shape)return null;for(const h of handles(shape,zoom))if(Math.hypot(h.x-p.x,h.y-p.y)<10/zoom)return h;if(shape.mode==='polygon')for(const [i,anchor] of shape.points.entries())if(Math.hypot(anchor.x-p.x,anchor.y-p.y)<10/zoom)return{key:String(i),anchor};return inside(p)?{key:'move'}:null;}
   function draft(p){
     hover=p;
     if(!drawing)return;
@@ -127,7 +132,7 @@ export default {render({el,model}){
     if(!valid(candidate)){$('hint').textContent='The polygon must enclose positive area without crossing itself. Undo the last corner to adjust it.';return;}
     const previous=drawing.previous;shape=candidate;drawing=null;hover=null;commit(previous);draw();
   }
-  function modeHint(){if(calibration())return 'Click two endpoints per axis (four clicks), in either order. Choose the clearest spans. Long/short are inferred; drag endpoints to refine.';return $('mode').value==='polygon'?'Click any number of corners. Double-click or Esc closes the polygon. Bounding spans follow the first edge.':$('mode').value==='free'?'Click four corners in perimeter order. Third corner is free.':$('mode').value==='rectangle'?'Click three corners; the third defines perpendicular thickness.':'Three clicks create a rectangle; optionally click a fourth corner for a free outline.';}
+  function modeHint(){if(calibration())return 'Click two endpoints per axis (four clicks), in either order. Choose the clearest spans. Long/short are inferred; drag endpoints to refine.';return $('mode').value==='polygon'?'Click any number of corners. Double-click or Esc closes the polygon. Double-click a saved corner or its handle to remove it. Bounding spans follow the first edge.':$('mode').value==='free'?'Click four corners in perimeter order. Third corner is free.':$('mode').value==='rectangle'?'Click three corners; the third defines perpendicular thickness.':'Three clicks create a rectangle; optionally click a fourth corner for a free outline.';}
   function commit(previous){
     if(shape&&!valid(shape)){shape=previous;$('hint').textContent=calibration()?'Keep two non-zero axes inside the image.':'Keep a non-crossing outline inside the image.';draw();return;}
     model.send({action:'measure',image_id:imageId,shape:clone(shape)});
@@ -185,7 +190,15 @@ export default {render({el,model}){
     if(!action.moved){shape=action.original;if(action.key==='move'&&shape?.construction&&drawingMode()==='auto')fourth(action.start);else draw();return;}
     commit(action.original);draw();
   };
-  canvas.addEventListener('dblclick',e=>{if(drawing?.mode==='polygon'){e.preventDefault();closePolygon();}});
+  canvas.addEventListener('dblclick',e=>{
+    if(cropping)return;
+    if(drawing?.mode==='polygon'){e.preventDefault();closePolygon();return;}
+    if(shape?.mode!=='polygon')return;
+    const target=hit(point(e));if(!target||target.key==='move')return;
+    e.preventDefault();const previous=clone(shape),next=removePolygonPoint(shape,Number(target.key));
+    if(!next){$('hint').textContent='Keep at least three corners and a non-crossing polygon.';return;}
+    shape=next;active=null;hover=null;commit(previous);draw();
+  });
   canvas.addEventListener('pointerdown',down);canvas.addEventListener('pointermove',move);canvas.addEventListener('pointerup',up);canvas.addEventListener('lostpointercapture',up);
   canvas.addEventListener('pointercancel',()=>{if(cropStart){cropStart=null;cropDraft=null;draw();}if(active){shape=active.original;active=null;hover=null;draw();}});
   canvas.addEventListener('pointerleave',()=>{if(!active){hover=null;lens();}});

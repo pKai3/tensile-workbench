@@ -141,8 +141,31 @@ class ReductionAreaTests(unittest.TestCase):
         self.assertEqual(view.canvas.shape,rectangle(285,305))
         self.assertTrue(view.canvas.can_undo)
         view._canvas_event(None,{'action':'undo','image_id':ident},[])
-        self.assertIsNone(view.canvas.shape);self.assertTrue(saved)
+        self.assertIsNone(view.canvas.shape);self.assertEqual(saved,[])
+        view.popup.done.click()
+        self.assertEqual(saved,[True])
+        view.popup.close()
+        self.assertEqual(saved,[True])
 
+
+    def test_measurement_saves_are_durable_but_external_refresh_waits_for_any_close(self):
+        import ipywidgets as w
+        cal,sample=self.prepared()
+        for close_kind in ('done','dismiss','programmatic'):
+            with self.subTest(close_kind=close_kind):
+                saved=[];view=ReductionAreaView(w,self.store,lambda:self.catalogue,on_saved=lambda:saved.append(True))
+                view.open();view.refresh(sample)
+                for width in (280,290):
+                    view._canvas_event(None,{'action':'measure','image_id':sample,'shape':rectangle(width,305)},[])
+                    self.assertEqual(view.repo.state['images'][sample]['shape'],rectangle(width,305))
+                    self.assertIn('RA:',view.results.value)
+                self.assertEqual(saved,[])
+                if close_kind=='done':view.popup.done.click()
+                elif close_kind=='dismiss':view.popup._handle_event(None,{'action':'close'},[])
+                else:view.popup.close()
+                self.assertEqual(saved,[True])
+                view.popup.close();self.assertEqual(saved,[True])
+                view.open();view.popup.close();self.assertEqual(saved,[True])
 
     def test_native_folder_import_acknowledges_each_binary_image(self):
         from unittest.mock import Mock

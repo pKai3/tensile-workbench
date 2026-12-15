@@ -792,7 +792,11 @@ class PropertyTablesView:
         self.specimen_help = w.Accordion(children=[self.panels[1]], selected_index=None,
                                           layout=w.Layout(width='100%', min_width='0'))
         self.specimen_help.set_title(0, 'About the specimen table · inclusion, checks and data sources')
-        specimen_panel = w.VBox([self.specimen_help, self.specimens], layout=w.Layout(width='100%', min_width='0', overflow='hidden', margin='0'))
+        self.show_fully_excluded = w.Checkbox(value=True, description='Show fully excluded specimens', indent=False,
+            tooltip='Show or hide fully excluded rows in this list only. Statistics and exports are unchanged.',
+            layout=w.Layout(width='auto'))
+        self.show_fully_excluded.observe(lambda _: self._render_specimens(), names='value')
+        specimen_panel = w.VBox([self.show_fully_excluded, self.specimen_help, self.specimens], layout=w.Layout(width='100%', min_width='0', overflow='hidden', margin='0'))
         self.comparison = ComparisonView(w)
         self.group_review = GroupCurveReview(w, loader=group_loader, aligned_loader=aligned_group_loader,
                                            on_selection=on_selection, on_inspect=self.open_inspector)
@@ -1074,6 +1078,15 @@ class PropertyTablesView:
                                'uncertain terminal estimates are flagged for review. '
                                'the last reading is never used unconditionally. '
                                'EL differences do not generate specimen-matching failures.</p>' + basis_note)
+        self._render_specimens()
+        if self.summary_data_popup.overlay.layout.display != 'none':
+            self._populate_summary_data()
+
+    def _render_specimens(self, *, refresh_inspector=True):
+        if not self.frames:return
+        samples = self._filtered(self.frames['tensile_samples'])
+        if not self.show_fully_excluded.value and 'Data use mode' in samples:
+            samples = samples.loc[samples['Data use mode'].ne('exclude')]
         columns, groups, rows = specimen_table_data(samples, self.frames['instron_comparison'])
         self._present_rows(rows)
         with self.specimens.hold_sync():
@@ -1081,9 +1094,18 @@ class PropertyTablesView:
             self.specimens.column_groups = groups
             self.specimens.rows = rows
             self.specimens.context = uuid.uuid4().hex
-        self.inspector.set_rows(rows)
+        if refresh_inspector:self.inspector.set_rows(rows)
         included = int(samples['Included'].sum()) if not samples.empty else 0
         flagged = int(specimen_review_mask(samples).sum())
         self.status.value = f'{len(samples)} displayed specimens · {included} included · {flagged} needing review.'
-        if self.summary_data_popup.overlay.layout.display != 'none':
-            self._populate_summary_data()
+
+    def update_exclusion_reason(self, ident, reason, scope):
+        # Update annotations in existing table frames; numeric values, group
+        # statistics, comparison plots and review plots do not change.
+        for frame in self.frames.values():
+            if 'Specimen ID' not in frame:continue
+            mask = frame['Specimen ID'].eq(ident)
+            if 'Exclusion Reason' in frame:frame.loc[mask, 'Exclusion Reason'] = reason
+            if scope == 'global' and 'Global Exclusion Reason' in frame:
+                frame.loc[mask, 'Global Exclusion Reason'] = reason
+        self._render_specimens(refresh_inspector=False)

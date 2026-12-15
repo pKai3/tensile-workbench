@@ -54,7 +54,7 @@ def variable_label(variable, *, for_plot=False):
 
 
 def property_chart_title(variable=None, properties=('ys', 'uts', 'el'), *, scope='group'):
-    shown = '/'.join(key.upper() for key in properties)
+    shown = ' & '.join(key.upper() for key in properties)
     if variable is None:
         return shown + (' by specimen' if scope == 'specimen' else ' by sample')
     return shown + ' vs. ' + variable_label(variable, for_plot=True)

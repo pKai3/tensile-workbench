@@ -136,8 +136,8 @@ FAMILIES = [
     ("Representative tensile curves", "representative"),
     ("0.2% YS vs elongation", "ys_vs_el"),
     ("UTS vs elongation", "uts_vs_el"),
-    ("YS/UTS/EL/RA by sample group & custom variable", GROUP_FAMILY),
-    ("YS/UTS/EL/RA by specimen", SPECIMEN_FAMILY),
+    ("YS & UTS & EL & RA by sample group & custom variable", GROUP_FAMILY),
+    ("YS & UTS & EL & RA by specimen", SPECIMEN_FAMILY),
 ]
 
 INDIVIDUAL_PLOT_FAMILIES = ('landmark', 'work_hardening_landmark')
@@ -1514,7 +1514,7 @@ class TensileWorkbench:
                            ("uts_vs_el_xlim", "Elongation at failure (%)"), ("uts_vs_el_ylim", "UTS (MPa)"),
                            ('properties_by_group_xlim', 'X-axis · numeric variables only'),
                            ('properties_by_group_ylim', 'Left axis · strength (MPa)'),
-                           ('properties_by_group_el_ylim', 'Elongation / reduction in area (%) · right axis when strength is shown')):
+                           ('properties_by_group_el_ylim', 'Elongation & reduction in area (%) · right axis when strength is shown')):
             auto = w.Checkbox(description="Automatic", indent=False)
             lo, hi = w.FloatText(description="Min:", continuous_update=False), w.FloatText(description="Max:", continuous_update=False)
             row = w.VBox([w.HTML("<b>" + title + "</b>"), auto, self._row([lo, hi])])
@@ -1714,7 +1714,7 @@ class TensileWorkbench:
                         '(or the only axis when shown alone). Each property uses its available included specimens. '
                         'EL follows the group’s gauge reconstruction setting. RA uses available microscope measurements. '
                         'Show individuals adds faint specimen points. '
-                        'For individual locations, use the separate YS/UTS/EL/RA by specimen section.')]))
+                        'For individual locations, use the separate YS & UTS & EL & RA by specimen section.')]))
                 label_settings = w.Accordion(children=[w.VBox([
                     w.HTML(help_html('Short labels', 'Short x-axis labels for this plot only. Leave blank to use the usual display name. '
                            'Line breaks are allowed. Other plots and tables keep their existing names.')),
@@ -2096,12 +2096,17 @@ class TensileWorkbench:
             self.save_status.value = '<b>Could not open reduction in area:</b> ' + escape(str(error))
 
     def _reduction_area_saved(self):
-        self.session.set_project(self.store.data)
-        self._variable_options()
-        self.specimen_charts.refresh_variables()
-        self._specimen_variables_force = True
-        self._refresh_properties()
-        self._show_saved()
+        # Measurement edits are durable immediately; external views refresh once
+        # when the RA popup closes. Hydrating dropdowns must not trigger updates.
+        old, self._paused = self._paused, True
+        try:
+            self.session.set_project(self.store.data)
+            self._variable_options()
+            self.specimen_charts.refresh_variables()
+            self._specimen_variables_force = True
+        finally:
+            self._paused = old
+        self._apply_analysis_changes(refresh_on_close=True)
 
     def _open_workspace_settings(self, key):
         if self.workspace_popup.close() is False:
@@ -2596,6 +2601,9 @@ class TensileWorkbench:
             known = {r['specimen_id'] for group in self.state()['groups'] for r in self.session._load(group)}
             if ident not in known:
                 raise ValueError('Specimen is no longer in this analysis. Reload its tables.')
+            if action == 'reason':
+                self._specimen_reason_changed(ident, reason, scope, mode)
+                return
             project = deepcopy(self.store.data)
             spec = project['graphs'][self._index()]['definition']
             mode = mode if mode is not None else ('all' if included else 'exclude')
@@ -2640,6 +2648,44 @@ class TensileWorkbench:
         except Exception as error:
             self.save_status.value = '<b>Specimen selection not saved:</b> ' + escape(str(error))
             self._refresh_properties()
+
+    def _specimen_reason_changed(self, ident, reason, scope, mode):
+        """Save annotation-only edits without invalidating displayed plots."""
+        project = deepcopy(self.store.data)
+        spec = project['graphs'][self._index()]['definition']
+        selection = selection_state({'specimen_id': ident, 'source_file': ident}, spec, project)
+        if selection['scope'] != scope or selection['mode'] != mode or mode == 'all':
+            raise ValueError('Specimen data use changed. Reload its row before editing the reason.')
+        ready = bool(self._results) and self._signature == self._current_signature()
+        if scope == 'graph':
+            spec['specimen_inclusion_overrides'][ident]['reason'] = reason.strip()
+        elif mode == 'exclude':
+            project['specimen_exclusions'][ident] = reason.strip()
+        else:
+            project['specimen_data_modes'][ident]['reason'] = reason.strip()
+        if project != self.store.data:
+            self.store.save(project)
+            self.session.set_project(self.store.data)
+        # Export provenance must use the saved note, while stale numerical
+        # results must remain stale if some other setting already changed.
+        if ready:
+            for result in self._results:
+                result['selection_signature'] = self.session.selection_signature()
+                for key in ('specimen_inclusion_overrides', 'specimen_exclusions'):
+                    if key in spec:result['graph_spec'][key] = deepcopy(spec[key])
+                    else:result['graph_spec'].pop(key, None)
+                for key in ('export_records', 'individual_export_records'):
+                    if key not in result:continue
+                    result[key] = {group: [
+                        {**record, '_selection': {**record.get('_selection', {}), 'reason': reason.strip(),
+                            **({'global_reason': reason.strip()} if scope == 'global' else {})}}
+                        if specimen_id(record) == ident else record for record in rows]
+                        for group, rows in result[key].items()}
+            self._signature = self._current_signature()
+        self.tables.update_exclusion_reason(ident, reason.strip(), scope)
+        self._load_overrides()
+        self._show_saved()
+        self.status.value = 'Exclusion reason saved. Plots unchanged.'
 
     def _sync_gauge_rows(self, force=False):
         """Rebuild only on analysis/group changes, not while a row is being edited."""
@@ -2753,9 +2799,18 @@ class TensileWorkbench:
         if any(field != 'nickname' for fields in edits.values() for field in fields):
             self._changed()
 
+    def _hover_groups(self, nicknames):
+        if not nicknames:return {}
+        names = self._current()['definition'].get('name_overrides', {})
+        return {group: (self.session.engine.get_display_name(group, names), nicknames.get(group))
+                for group in set(self.controls['groups'].value) | set(nicknames)}
+
     def _refresh_gallery_short_names(self, nicknames):
+        hover_groups = self._hover_groups(nicknames)
         items = []
         for item in self.viewer.items:
+            if item.get('hover_groups', {}) != hover_groups:
+                item = {**item, 'hover_groups': hover_groups}
             if 'group_caption' in item:
                 group, full_label, prefix, suffix = item['group_caption']
                 label = prefix + (nicknames.get(group) or full_label) + suffix
@@ -3411,7 +3466,7 @@ class TensileWorkbench:
                     chart_state = {**state, **chart['settings']} if chart else state
                     chart_key = ''
                     if chart:
-                        label = 'YS / UTS / EL · ' + chart['name']
+                        label = 'Properties · ' + chart['name']
                         chart_key = '_' + chart['id']
                         chart_state['property_chart_id'] = chart['id']
                         chart_state['property_chart_name'] = chart['name']
@@ -3431,6 +3486,7 @@ class TensileWorkbench:
                         item = {"key": family + chart_key + '_' + region, "label": label}
                         chart_state = {**chart_state, 'considere_region': region}
                     item['gallery'] = location
+                    item['hover_groups'] = self._hover_groups(nicknames)
                     if group is not None:
                         item['group_color'] = colors.get(group)
                         item['group_caption'] = (group, full_label, prefix,

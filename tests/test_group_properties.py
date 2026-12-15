@@ -170,6 +170,32 @@ class GroupPropertiesTests(unittest.TestCase):
                                                 properties_by_group_line_style='none'))
         self.assertIs(plain['figure'], changed['figure'])
 
+    def test_short_names_apply_to_hover_only_with_full_name_fallback(self):
+        from tensile_plotly import short_hover_label
+        result = self.session.render(self.state(show_individuals=True))
+        figure = result['figure']
+        original = figure_to_plotly(figure)
+        names = {'Alloy A': ('Alloy A', 'AB & A')}
+        short = figure_to_plotly(figure, hover_groups=names)
+        self.assertEqual(short.layout.to_plotly_json(), original.layout.to_plotly_json())
+        for before, after in zip(original.data, short.data):
+            self.assertEqual(before.x, after.x)
+            self.assertEqual(before.y, after.y)
+            self.assertEqual(before.name, after.name)
+            if before.showlegend:
+                self.assertEqual(after.customdata[0][0], 'Heat treated')
+                self.assertEqual(after.customdata[-1][0], 'AB &amp; A')
+        point = next(t for t in short.data if 'AB &amp; A · coupon_1' in t.hovertemplate)
+        self.assertNotIn('Alloy A', point.hovertemplate)
+        # No substitution inside another group's name or the specimen suffix.
+        self.assertEqual(short_hover_label('Alloy AB · coupon_1', names), 'Alloy AB · coupon_1')
+        self.assertEqual(short_hover_label('Alloy A · Alloy A specimen', names), 'AB & A · Alloy A specimen')
+        self.assertEqual(short_hover_label('Alloy A · Alloy A', names), 'AB & A')
+        ambiguous = {'one': ('Same label', 'A'), 'two': ('Same label', 'B')}
+        self.assertEqual(short_hover_label('Same label · coupon_1', ambiguous), 'Same label · coupon_1')
+        self.assertEqual(short_hover_label('one · Same label', ambiguous), 'A')
+        self.assertEqual(figure_to_plotly(figure).to_plotly_json(), original.to_plotly_json())
+
     def test_long_labels_fit_five_static_categories_and_rewrap_in_plotly(self):
         base = self.session.render(self.state())
         groups = [f'Treatment {i}' for i in range(5)]

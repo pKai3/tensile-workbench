@@ -48,6 +48,10 @@ class SpecimenTable(anywidget.AnyWidget):
     .tw-specimens tr.tw-curve-highlighted .inspect {font-weight:700;}
     .tw-specimens .fit-override {color:var(--tw-link, #175ca5);font-weight:bold;}
     .tw-specimens thead tr:first-child th:first-child,.tw-specimens tbody td:first-child {position:sticky; left:0; min-width:210px; text-align:left; z-index:1;}
+    .tw-specimens tbody td:nth-child(-n+3),.tw-specimens thead tr:first-child th:nth-child(-n+3) {position:sticky;left:0;z-index:1;}
+    .tw-specimens tbody td:nth-child(2),.tw-specimens thead tr:first-child th:nth-child(2) {left:var(--tw-specimen-frozen-2,228px);}
+    .tw-specimens tbody td:nth-child(3),.tw-specimens thead tr:first-child th:nth-child(3) {left:var(--tw-specimen-frozen-3,376px);border-right:1px solid var(--tw-border,#cbd5e1);}
+    .tw-specimens thead tr:first-child th:nth-child(-n+3) {z-index:3;}
     .tw-specimens .property-excluded {text-decoration:line-through;color:var(--tw-muted, #88929e);}
     .tw-specimens thead tr:first-child th:first-child {z-index:3;}
     .tw-specimens td:nth-child(2),.tw-specimens td:nth-child(3) {text-align:left; min-width:130px; max-width:220px; overflow-wrap:anywhere;}
@@ -230,9 +234,9 @@ class SpecimenTable(anywidget.AnyWidget):
           scope.addEventListener('change', () => submit(scope.value==='global' ? 'inherit' : 'selection'));
           let edited = false;
           reason.addEventListener('input', () => {edited=true;});
-          reason.addEventListener('change', () => submit());
-          reason.addEventListener('blur', () => {if(edited) submit();});
-          reason.addEventListener('keydown', event => {if(event.key==='Enter') {event.preventDefault(); submit();}});
+          reason.addEventListener('change', () => submit('reason'));
+          reason.addEventListener('blur', () => {if(edited) submit('reason');});
+          reason.addEventListener('keydown', event => {if(event.key==='Enter') {event.preventDefault(); submit('reason');}});
         }
         container.replaceChildren(table);
         // Headers can wrap or become visible when their tab is opened. Measure
@@ -240,8 +244,13 @@ class SpecimenTable(anywidget.AnyWidget):
         const sizeHeader = () => {
           const height=header.getBoundingClientRect().height;
           if (height>0) container.style.setProperty('--tw-specimen-header-height',height+'px');
+          let offset=0;
+          [...header.cells].slice(0,3).forEach((cell,index)=>{
+            container.style.setProperty('--tw-specimen-frozen-'+(index+1),offset+'px');
+            offset+=cell.getBoundingClientRect().width;
+          });
         };
-        headerObserver=new ResizeObserver(sizeHeader); headerObserver.observe(header); sizeHeader();
+        headerObserver=new ResizeObserver(sizeHeader); headerObserver.observe(header); [...header.cells].slice(0,3).forEach(cell=>headerObserver.observe(cell)); sizeHeader();
         if (!model.get('rows').length) {
           const note=document.createElement('p'); note.textContent='No matching specimens.'; container.append(note);
         }
@@ -278,7 +287,7 @@ class SpecimenTable(anywidget.AnyWidget):
         if (content.get('type') != 'selection' or not isinstance(content.get('included'), bool)
                 or not isinstance(content.get('reason'), str)
                 or content.get('scope', 'global') not in ('global', 'graph')
-                or content.get('action', 'selection') not in ('selection', 'inherit')):
+                or content.get('action', 'selection') not in ('selection', 'inherit', 'reason')):
             return
         if self.on_selection:
             args = (content['id'], content['included'], content['reason'][:2000],

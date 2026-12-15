@@ -81,7 +81,8 @@ class ReductionAreaView:
         self._folder_batch = uuid.uuid4().hex
         self._sync = False
         self._catalogue = []
-        self.popup = SettingsPopup(w, width='1650px')
+        self._pending_refresh = False
+        self.popup = SettingsPopup(w, on_close=self._flush_saved, width='1650px')
         self.popup.dialog.add_class('tw-ra-dialog')
         self.folder = w.Text(placeholder='Source directory of microscope images', continuous_update=False,
                              layout=w.Layout(width='55%', min_width='200px'))
@@ -186,7 +187,7 @@ class ReductionAreaView:
         self._catalogue=self.catalogue()
         roles_changed=self.repo.prepare_roles()
         folders_changed=self.repo.prepare_folders(self._catalogue)
-        if roles_changed or folders_changed:self.on_saved()
+        if roles_changed or folders_changed:self._pending_refresh=True
         self.folder.value=self.repo.state.get('source_directory','')
         self.refresh()
         self.popup.open('Reduction in area', [self.ui], height='96dvh')
@@ -195,8 +196,18 @@ class ReductionAreaView:
         self.status.value=('<b>Not saved:</b> ' if error else '')+escape(str(message))
         self.import_status.value=self.status.value
 
+    def _mark_saved(self):
+        self._pending_refresh = True
+        if self.popup.overlay.layout.display == 'none':
+            self._flush_saved()
+
+    def _flush_saved(self):
+        if self._pending_refresh:
+            self._pending_refresh = False
+            self.on_saved()
+
     def _after_save(self):
-        self.on_saved()
+        self._mark_saved()
         self.refresh(self.images.value, reload_image=False)
 
     def refresh(self, selected=None, *, reload_image=True):
@@ -390,14 +401,14 @@ class ReductionAreaView:
         try:
             state=self.repo.state;name=state['images'][ident]['name']
             dependents=sum(entry.get('calibration_id')==ident for entry in active_images(state).values())
-            self.repo.remove(ident);self.refresh();self.on_saved()
+            self.repo.remove(ident);self.refresh();self._mark_saved()
             self._message('Removed '+name+'. Undo remove restores it.'+(
                 f' {dependents} fracture images need another calibration until this image is restored.' if dependents else ''))
         except Exception as error:self._message(error,True)
 
     def _undo_remove(self,_):
         try:
-            ident=self.repo.restore();self.refresh(ident);self.on_saved();self._message('Image and its saved measurement restored.')
+            ident=self.repo.restore();self.refresh(ident);self._mark_saved();self._message('Image and its saved measurement restored.')
         except Exception as error:self._message(error,True)
 
     def _canvas_event(self,_,content,buffers):
@@ -418,7 +429,7 @@ class ReductionAreaView:
         try:
             item=change['new'][0]
             ident=self.repo.import_bytes(item['name'],item['content'])
-            self.refresh(ident);self.on_saved();self._message('Image copied and saved.')
+            self.refresh(ident);self._mark_saved();self._message('Image copied and saved.')
         except Exception as error:self._message(error,True)
         finally:self.upload.value=()
 
@@ -442,7 +453,7 @@ class ReductionAreaView:
             except Exception as error:
                 widget.send({'action':'ack','request_id':request,'error':str(error)})
         elif action == 'finish':
-            self.refresh(self._folder_first); self.on_saved()
+            self.refresh(self._folder_first); self._mark_saved()
             errors = message.get('errors', [])
             text = f"{message.get('imported', 0)} images imported. Folder names matched where unique; review assignments above."
             self._message(text + (' ' + '; '.join(str(error) for error in errors) if errors else ''))
@@ -451,7 +462,7 @@ class ReductionAreaView:
         self.import_folder.disabled=True
         try:
             imported,failed=self.repo.import_directory(self.folder.value)
-            self.refresh(imported[0] if imported else None);self.on_saved()
+            self.refresh(imported[0] if imported else None);self._mark_saved()
             self._message(f'{len(imported)} images available. '+('; '.join(name+': '+reason for name,reason in failed) if failed else 'Copies saved with the project.'))
         except Exception as error:self._message(error,True)
         finally:self.import_folder.disabled=False
