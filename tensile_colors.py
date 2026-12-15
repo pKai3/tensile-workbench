@@ -137,6 +137,6 @@ def palette_preview(palette, classic_colors=None):
           'border-radius:4px;background:' + escape(color, quote=True) + '"></span>'
         for color in colors)
     explanation = (f'{len(colors)} colours. Only selected groups use a colour; removed groups free their colours for reuse. '
-                   'Saved per analysis; group overrides take priority. YS/UTS/EL/RA plots use their separate property colours.')
+                   'Saved per analysis; group overrides take priority. YS & UTS & EL & RA plots use their separate property colours.')
     return ('<div title="' + escape(explanation, quote=True)
             + '" style="display:flex;flex-wrap:wrap;gap:5px;margin:5px 0">' + swatches + '</div>')

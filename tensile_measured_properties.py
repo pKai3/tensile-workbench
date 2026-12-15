@@ -25,5 +25,5 @@ def measured_properties(record, properties, values):
 
 def percentage_axis_label(show):
     if show.get('ra'):
-        return 'Elongation / reduction in area (%)' if show.get('el') else RA_FIELD
+        return 'Elongation & reduction in area (%)' if show.get('el') else RA_FIELD
     return 'Elongation at failure (%)'

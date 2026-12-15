@@ -115,7 +115,7 @@ class ReductionAreaPropertiesTests(unittest.TestCase):
     def test_group_percentage_axes_plotly_missing_groups_and_ra_only(self):
         self.set_ra({'Alloy A/coupon_1.csv':40.,'Alloy A/coupon_2.csv':60.})
         result = self.render()
-        self.assertEqual(result['figure'].axes[1].get_ylabel(),'Elongation / reduction in area (%)')
+        self.assertEqual(result['figure'].axes[1].get_ylabel(),'Elongation & reduction in area (%)')
         ra = self.lines(result)['RA']
         np.testing.assert_allclose(ra.get_ydata(),[50., np.nan])
         self.assertEqual(ra._tensile_counts,[2,0])

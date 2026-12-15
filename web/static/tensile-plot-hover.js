@@ -36,6 +36,9 @@ function watchPlotHover(graph) {
   };
   const move = event => {
     if (event.pointerType === 'touch' || event.buttons) { leave(); return; }
+    // Plotly measures SVG text during its next mousemove. Restore native
+    // coordinates first, or its text shift and background disagree.
+    labels().forEach(label => setTranslation(label,0,0));
     pointer = {x:event.clientX, y:event.clientY};
     cancelAnimationFrame(frame);
     frame = requestAnimationFrame(() => {

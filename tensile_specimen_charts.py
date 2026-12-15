@@ -38,7 +38,7 @@ class SpecimenChartsView:
         self.controls[SPECIMEN_TREND_KEY].tooltip = 'Fit eligible measured values only. Dotted continuation into untested locations is extrapolation.'
         for suffix, caption, bounds in (('xlim', 'Location / custom variable', (0, 10)),
                                         ('ylim', 'Strength (MPa)', (0, 1000)),
-                                        ('el_ylim', 'Elongation / reduction in area (%)', (0, 100))):
+                                        ('el_ylim', 'Elongation & reduction in area (%)', (0, 100))):
             auto = w.Checkbox(description='Automatic', value=True, indent=False)
             low = w.FloatText(description='Min:', value=bounds[0], continuous_update=False)
             high = w.FloatText(description='Max:', value=bounds[1], continuous_update=False)
@@ -50,7 +50,7 @@ class SpecimenChartsView:
         axis_panel = w.Accordion(children=[w.VBox([a[3] for a in self.axes.values()])], selected_index=None)
         axis_panel.set_title(0, 'Axes · this plot')
         self.variants = PropertyVariantsView(w, self.capture, self.apply, self._changed)
-        location_help = help_widget(w, 'Specimen locations', 'One grouped bar plot per chosen sample group, with individual YS/UTS/EL/RA values. '
+        location_help = help_widget(w, 'Specimen locations', 'One grouped bar plot per chosen sample group, with individual YS & UTS & EL & RA values. '
                    '<b>Location</b> defaults to the operator specimen number; edit overrides in '
                    '<b>Custom variables → Individual specimens</b>. Set the tested + untested total in '
                    '<b>Custom variables → Sample groups → Specimen count</b>.')

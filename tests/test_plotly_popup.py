@@ -78,6 +78,20 @@ class PlotlyPopupTests(unittest.TestCase):
         view._popup_widgets[1].theme = 'dark'
         self.assertEqual(view._popup_widgets[1].trace_styles[sr_index]['marker.color'], '#009e73')
 
+    def test_short_hover_names_reach_gallery_and_enlarged_plot(self):
+        figure, axis = plt.subplots()
+        self.addCleanup(plt.close, figure)
+        bars = axis.bar([1, 2], [60, 65], label='RA')
+        bars._tensile_point_labels = ['Long treatment · specimen 1', 'Long treatment · specimen 2']
+        view = PlotlyView(w, w.Dropdown(options=[1]), w.IntSlider(value=640, min=300, max=1200))
+        self.addCleanup(view.clear)
+        view.set_items([{'key': 'a', 'label': 'RA', 'result': {'figure': figure},
+                         'hover_groups': {'Group A': ('Long treatment', 'ST')}}])
+        view.open_focus('a')
+        self.assertEqual(view._charts['a'].data[0].customdata[0][0], 'ST · specimen 1')
+        self.assertEqual(view._popup_chart.data[0].customdata[1][0], 'ST · specimen 2')
+        self.assertEqual(bars._tensile_point_labels[0], 'Long treatment · specimen 1')
+
     def test_explicit_colours_are_restyled_even_when_model_is_unchanged(self):
         chart = go.FigureWidget(data=[
             go.Scatter(y=[1, 2], line_color='#009e73', marker_color='#009e73'),

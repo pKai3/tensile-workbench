@@ -136,8 +136,8 @@ FAMILIES = [
     ("Representative tensile curves", "representative"),
     ("0.2% YS vs elongation", "ys_vs_el"),
     ("UTS vs elongation", "uts_vs_el"),
-    ("YS/UTS/EL/RA by sample group & custom variable", GROUP_FAMILY),
-    ("YS/UTS/EL/RA by specimen", SPECIMEN_FAMILY),
+    ("YS & UTS & EL & RA by sample group & custom variable", GROUP_FAMILY),
+    ("YS & UTS & EL & RA by specimen", SPECIMEN_FAMILY),
 ]
 
 INDIVIDUAL_PLOT_FAMILIES = ('landmark', 'work_hardening_landmark')
@@ -1514,7 +1514,7 @@ class TensileWorkbench:
                            ("uts_vs_el_xlim", "Elongation at failure (%)"), ("uts_vs_el_ylim", "UTS (MPa)"),
                            ('properties_by_group_xlim', 'X-axis · numeric variables only'),
                            ('properties_by_group_ylim', 'Left axis · strength (MPa)'),
-                           ('properties_by_group_el_ylim', 'Elongation / reduction in area (%) · right axis when strength is shown')):
+                           ('properties_by_group_el_ylim', 'Elongation & reduction in area (%) · right axis when strength is shown')):
             auto = w.Checkbox(description="Automatic", indent=False)
             lo, hi = w.FloatText(description="Min:", continuous_update=False), w.FloatText(description="Max:", continuous_update=False)
             row = w.VBox([w.HTML("<b>" + title + "</b>"), auto, self._row([lo, hi])])
@@ -1714,7 +1714,7 @@ class TensileWorkbench:
                         '(or the only axis when shown alone). Each property uses its available included specimens. '
                         'EL follows the group’s gauge reconstruction setting. RA uses available microscope measurements. '
                         'Show individuals adds faint specimen points. '
-                        'For individual locations, use the separate YS/UTS/EL/RA by specimen section.')]))
+                        'For individual locations, use the separate YS & UTS & EL & RA by specimen section.')]))
                 label_settings = w.Accordion(children=[w.VBox([
                     w.HTML(help_html('Short labels', 'Short x-axis labels for this plot only. Leave blank to use the usual display name. '
                            'Line breaks are allowed. Other plots and tables keep their existing names.')),
@@ -2799,9 +2799,18 @@ class TensileWorkbench:
         if any(field != 'nickname' for fields in edits.values() for field in fields):
             self._changed()
 
+    def _hover_groups(self, nicknames):
+        if not nicknames:return {}
+        names = self._current()['definition'].get('name_overrides', {})
+        return {group: (self.session.engine.get_display_name(group, names), nicknames.get(group))
+                for group in set(self.controls['groups'].value) | set(nicknames)}
+
     def _refresh_gallery_short_names(self, nicknames):
+        hover_groups = self._hover_groups(nicknames)
         items = []
         for item in self.viewer.items:
+            if item.get('hover_groups', {}) != hover_groups:
+                item = {**item, 'hover_groups': hover_groups}
             if 'group_caption' in item:
                 group, full_label, prefix, suffix = item['group_caption']
                 label = prefix + (nicknames.get(group) or full_label) + suffix
@@ -3457,7 +3466,7 @@ class TensileWorkbench:
                     chart_state = {**state, **chart['settings']} if chart else state
                     chart_key = ''
                     if chart:
-                        label = 'YS / UTS / EL · ' + chart['name']
+                        label = 'Properties · ' + chart['name']
                         chart_key = '_' + chart['id']
                         chart_state['property_chart_id'] = chart['id']
                         chart_state['property_chart_name'] = chart['name']
@@ -3477,6 +3486,7 @@ class TensileWorkbench:
                         item = {"key": family + chart_key + '_' + region, "label": label}
                         chart_state = {**chart_state, 'considere_region': region}
                     item['gallery'] = location
+                    item['hover_groups'] = self._hover_groups(nicknames)
                     if group is not None:
                         item['group_color'] = colors.get(group)
                         item['group_caption'] = (group, full_label, prefix,
