@@ -1,4 +1,4 @@
-# Tensile Workbench
+# Tensile Workbench 1.0.30
 
 - Unchanged tensile files now retain fits, exclusions, notes, variables and RA assignments through filename and export-subfolder renames, including filename swaps at existing paths.
 - Complete, unique sample-group renames reconnect automatically with a protected backup and migration history. Transfers into existing groups require review and retain the destination group’s settings.
