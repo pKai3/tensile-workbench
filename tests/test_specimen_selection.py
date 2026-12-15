@@ -102,6 +102,59 @@ class SelectionTests(FixtureTests):
         self.app._specimen_changed('Alloy A/coupon_2.csv', True, '')
         self.assertEqual(self.frames()['tensile_summary']['Included n'].iloc[0], 3)
 
+    def test_reason_only_save_keeps_ready_plots_and_updates_notes(self):
+        ident='Alloy A/coupon_2.csv'
+        for scope,mode in [('global','exclude'),('global','exclude_shape'),('graph','exclude')]:
+            with self.subTest(scope=scope,mode=mode):
+                self.app._specimen_changed(ident,mode!='exclude','before',scope=scope,mode=mode)
+                state={**self.app.state(),'graph_index':0,'family':'landmark'}
+                result=self.app.session.render(state)
+                self.app._results=[result];self.app._signature=self.app._current_signature()
+                self.app.export_button.disabled=False
+                summary=self.frames()['tensile_summary'].copy(deep=True)
+                self.app._paused=True;self.app.controls['live_update'].value=True;self.app._paused=False
+                with patch.object(self.app,'update') as redraw, patch.object(self.app.viewer,'clear') as clear, \
+                     patch.object(self.app,'_refresh_properties') as refresh:
+                    widget=self.app.tables.specimens
+                    widget._receive(widget,{'type':'selection','context':widget.context,'id':ident,
+                        'included':mode!='exclude','mode':mode,'scope':scope,'action':'reason','reason':'updated note'},[])
+                    redraw.assert_not_called();clear.assert_not_called();refresh.assert_not_called()
+                self.assertEqual(self.app._results,[result])
+                self.assertEqual(self.app._signature,self.app._current_signature())
+                self.assertEqual(result['selection_signature'],self.app.session.selection_signature())
+                self.assertFalse(self.app.export_button.disabled)
+                export_row = next(r for rows in result['individual_export_records'].values() for r in rows if r['specimen_id'] == ident)
+                self.assertEqual(export_row['_selection']['reason'], 'updated note')
+                self.assertEqual(next(r for r in self.app.tables.specimens.rows if r['id']==ident)['reason'],'updated note')
+                pd.testing.assert_frame_equal(summary,self.frames()['tensile_summary'])
+                self.assertEqual(self.frames()['tensile_samples'].set_index('Specimen ID').loc[ident,'Exclusion Reason'],'updated note')
+                self.app._paused=True;self.app.controls['live_update'].value=False;self.app._paused=False
+
+    def test_reason_edit_does_not_mark_stale_plots_ready(self):
+        ident='Alloy A/coupon_2.csv';self.exclude()
+        result={'graph_spec':{},'selection_signature':'stale'}
+        self.app._results=[result];self.app._signature=None;self.app.export_button.disabled=True
+        self.app._specimen_changed(ident,False,'new',action='reason',mode='exclude')
+        self.assertIsNone(self.app._signature)
+        self.assertEqual(result['selection_signature'],'stale')
+        self.assertTrue(self.app.export_button.disabled)
+
+    def test_hide_fully_excluded_is_only_a_specimen_list_filter(self):
+        self.exclude()
+        self.app._specimen_changed('Alloy A/coupon_3.csv',True,'partial',mode='exclude_shape')
+        tables=self.app.tables
+        summary=self.frames()['tensile_summary'].copy(deep=True)
+        before=self.app.store.path.read_bytes()
+        self.assertTrue(tables.show_fully_excluded.value)
+        with patch.object(self.app,'update') as redraw, patch.object(tables.comparison,'set_frames') as comparison:
+            tables.show_fully_excluded.value=False
+            self.assertEqual({r['id'] for r in tables.specimens.rows},{'Alloy A/coupon_1.csv','Alloy A/coupon_3.csv'})
+            tables.show_fully_excluded.value=True
+            self.assertEqual(len(tables.specimens.rows),3)
+            redraw.assert_not_called();comparison.assert_not_called()
+        self.assertEqual(before,self.app.store.path.read_bytes())
+        pd.testing.assert_frame_equal(summary,self.frames()['tensile_summary'])
+
     def test_all_excluded_has_zero_counts_not_old_averages_and_remains_editable(self):
         for i in (1, 2, 3):
             self.exclude(f'coupon_{i}.csv')

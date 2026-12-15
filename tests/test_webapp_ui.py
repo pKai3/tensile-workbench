@@ -139,6 +139,22 @@ class WebAppTests(unittest.TestCase):
             self.assertEqual(app.reduction_area.popup.overlay.layout.display,'none')
         calculate.assert_not_called()
 
+    def test_ra_close_batches_dropdown_hydration_and_one_refresh(self):
+        app=self.make_app()
+        with patch.object(app.session,'specimen_variable_catalogue',return_value=[]):
+            app._open_reduction_area()
+        def hydrate():app._changed()
+        with patch.object(app,'_variable_options',side_effect=hydrate), \
+             patch.object(app.specimen_charts,'refresh_variables',side_effect=hydrate), \
+             patch.object(app,'_apply_analysis_changes') as apply:
+            app.reduction_area._mark_saved()
+            app.reduction_area._mark_saved()
+            apply.assert_not_called()
+            app.reduction_area.popup._handle_event(None,{'action':'close'},[])
+            apply.assert_called_once_with(refresh_on_close=True)
+            app.reduction_area.popup.close()
+            apply.assert_called_once()
+
     def test_advanced_notebook_mode_is_still_available(self):
         with patch.object(launch_workbench.subprocess, 'call', return_value=0) as call, redirect_stdout(io.StringIO()):
             self.assertEqual(launch_workbench.main(['--notebook', '--no-browser']), 0)

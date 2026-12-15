@@ -1,6 +1,6 @@
 // Run with node tests/test_reduction_area_geometry.mjs (no npm dependencies).
 import assert from 'node:assert/strict';
-import {rectangleFromThree, measure, corners, handles, resize, world, cropFromPoints, canvasPoint} from '../web/static/tensile-ra-measure.js';
+import {rectangleFromThree, measure, corners, handles, resize, world, cropFromPoints, canvasPoint, removePolygonPoint} from '../web/static/tensile-ra-measure.js';
 const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-7,`${a} != ${b}`);
 const a={x:100,y:100},b={x:400,y:200},c={x:350,y:350};
 const rect=rectangleFromThree(a,b,c).shape;
@@ -50,3 +50,13 @@ const sharedCorner={mode:'axes',points:[{x:100,y:100},{x:700,y:100},{x:700,y:100
 assert.deepEqual(measure(sharedCorner),{width:600,thickness:320,area:null});
 assert.deepEqual(handles(sharedCorner,1)[1].anchor,handles(sharedCorner,1)[2].anchor);
 console.log('Calibration axes may share a corner.');
+
+const originalPolygon=structuredClone(polygon);
+const simpler=removePolygonPoint(polygon,3);
+assert.equal(simpler.points.length,5);assert.ok(measure(simpler).area>0);
+assert.deepEqual(polygon,originalPolygon,'Removing a point must preserve the undo shape.');
+assert.equal(removePolygonPoint(triangle,1),null,'A polygon must retain three corners.');
+assert.equal(removePolygonPoint(skew,1),null,'Free quadrilateral mode is unchanged.');
+assert.equal(removePolygonPoint(polygon,-1),null);
+assert.equal(removePolygonPoint(polygon,99),null);
+console.log('Polygon vertex removal preserves valid geometry, minimum corners and undo history.');

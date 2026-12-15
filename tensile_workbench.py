@@ -2096,12 +2096,17 @@ class TensileWorkbench:
             self.save_status.value = '<b>Could not open reduction in area:</b> ' + escape(str(error))
 
     def _reduction_area_saved(self):
-        self.session.set_project(self.store.data)
-        self._variable_options()
-        self.specimen_charts.refresh_variables()
-        self._specimen_variables_force = True
-        self._refresh_properties()
-        self._show_saved()
+        # Measurement edits are durable immediately; external views refresh once
+        # when the RA popup closes. Hydrating dropdowns must not trigger updates.
+        old, self._paused = self._paused, True
+        try:
+            self.session.set_project(self.store.data)
+            self._variable_options()
+            self.specimen_charts.refresh_variables()
+            self._specimen_variables_force = True
+        finally:
+            self._paused = old
+        self._apply_analysis_changes(refresh_on_close=True)
 
     def _open_workspace_settings(self, key):
         if self.workspace_popup.close() is False:
@@ -2596,6 +2601,9 @@ class TensileWorkbench:
             known = {r['specimen_id'] for group in self.state()['groups'] for r in self.session._load(group)}
             if ident not in known:
                 raise ValueError('Specimen is no longer in this analysis. Reload its tables.')
+            if action == 'reason':
+                self._specimen_reason_changed(ident, reason, scope, mode)
+                return
             project = deepcopy(self.store.data)
             spec = project['graphs'][self._index()]['definition']
             mode = mode if mode is not None else ('all' if included else 'exclude')
@@ -2640,6 +2648,44 @@ class TensileWorkbench:
         except Exception as error:
             self.save_status.value = '<b>Specimen selection not saved:</b> ' + escape(str(error))
             self._refresh_properties()
+
+    def _specimen_reason_changed(self, ident, reason, scope, mode):
+        """Save annotation-only edits without invalidating displayed plots."""
+        project = deepcopy(self.store.data)
+        spec = project['graphs'][self._index()]['definition']
+        selection = selection_state({'specimen_id': ident, 'source_file': ident}, spec, project)
+        if selection['scope'] != scope or selection['mode'] != mode or mode == 'all':
+            raise ValueError('Specimen data use changed. Reload its row before editing the reason.')
+        ready = bool(self._results) and self._signature == self._current_signature()
+        if scope == 'graph':
+            spec['specimen_inclusion_overrides'][ident]['reason'] = reason.strip()
+        elif mode == 'exclude':
+            project['specimen_exclusions'][ident] = reason.strip()
+        else:
+            project['specimen_data_modes'][ident]['reason'] = reason.strip()
+        if project != self.store.data:
+            self.store.save(project)
+            self.session.set_project(self.store.data)
+        # Export provenance must use the saved note, while stale numerical
+        # results must remain stale if some other setting already changed.
+        if ready:
+            for result in self._results:
+                result['selection_signature'] = self.session.selection_signature()
+                for key in ('specimen_inclusion_overrides', 'specimen_exclusions'):
+                    if key in spec:result['graph_spec'][key] = deepcopy(spec[key])
+                    else:result['graph_spec'].pop(key, None)
+                for key in ('export_records', 'individual_export_records'):
+                    if key not in result:continue
+                    result[key] = {group: [
+                        {**record, '_selection': {**record.get('_selection', {}), 'reason': reason.strip(),
+                            **({'global_reason': reason.strip()} if scope == 'global' else {})}}
+                        if specimen_id(record) == ident else record for record in rows]
+                        for group, rows in result[key].items()}
+            self._signature = self._current_signature()
+        self.tables.update_exclusion_reason(ident, reason.strip(), scope)
+        self._load_overrides()
+        self._show_saved()
+        self.status.value = 'Exclusion reason saved. Plots unchanged.'
 
     def _sync_gauge_rows(self, force=False):
         """Rebuild only on analysis/group changes, not while a row is being edited."""
