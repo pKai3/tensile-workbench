@@ -118,6 +118,29 @@ class BackupTests(unittest.TestCase):
             self.store.save(self.changed('Stale local edit'))
         self.assertEqual(json.loads(self.path.read_text()), external)
 
+    def test_identical_autosave_in_another_session_does_not_block_a_real_edit(self):
+        newer = ProjectStore(self.path, self.defaults)
+        newer.save(deepcopy(newer.data))
+        revision = newer.data['revision']
+        unchanged_settings = self.path.read_bytes()
+        self.store.save(self.changed('Local edit after harmless autosave'))
+        self.assertEqual(self.store.data['revision'], revision + 1)
+        self.assertEqual(self.store.data['graphs'][0]['name'], 'Local edit after harmless autosave')
+        self.assertEqual(self.path.with_suffix('.previous.json').read_bytes(), unchanged_settings)
+        # A real subsequent change is still protected from the now-stale peer.
+        current = self.path.read_bytes()
+        with self.assertRaises(ProjectConflict):
+            newer.save(self.changed('Would overwrite the local edit'))
+        self.assertEqual(self.path.read_bytes(), current)
+
+    def test_metadata_allowance_does_not_accept_a_revision_rollback(self):
+        original = self.path.read_bytes()
+        self.store.save(deepcopy(self.store.data))
+        self.path.write_bytes(original)
+        with self.assertRaises(ProjectConflict):
+            self.store.save(self.changed('Stale edit after restore'))
+        self.assertEqual(self.path.read_bytes(), original)
+
     def test_unchanged_capture_deduplicates_but_next_day_gets_checkpoint(self):
         vault = backups.BackupVault(self.path, self.base / 'isolated')
         start = datetime(2026, 1, 1, tzinfo=timezone.utc)

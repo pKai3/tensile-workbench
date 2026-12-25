@@ -1910,10 +1910,18 @@ class TensileWorkbench:
             self.tables.clear('No tensile sample groups found in the selected data folder.')
             self.status.value = 'Add tensile CSV files in sample-group subfolders, then click Reload data, or choose another location under Folders.'
             return
-        self._refresh_properties()
+        self._refresh_analysis_results()
+
+    def _refresh_analysis_results(self):
+        """Load a restored analysis without fitting on the notebook UI loop."""
         if self.controls["live_update"].value:
-            self.update()
+            # update() already includes tables. In a notebook it queues work
+            # outside the UI kernel; do not fit every specimen before display.
+            self.update(save=False)
+        elif (scheduler := self._background_scheduler()) is not None:
+            self._update_background(self.state(), scheduler, tables_only=True)
         else:
+            self._refresh_properties()
             self.status.value = ''
 
     def _row(self, children):
@@ -2443,9 +2451,19 @@ class TensileWorkbench:
             self._sync_gauge_rows()
             return True
         except Exception as error:
+            self._save_error = str(error)
             self.save_status.value = "<b>Not saved:</b> " + escape(str(error))
             self.export_button.disabled = True
             return False
+
+    def _show_plot_save_error(self):
+        """Show the actual blocker where the user requested a plot update."""
+        self._cancel_background(mark_stale=True)
+        self.export_button.disabled = True
+        message = getattr(self, '_save_error', 'Analysis settings could not be saved.')
+        self.status.value = '<b>Plots not updated:</b> ' + escape(message)
+        if not self.viewer.items:
+            self.viewer.retain_items(set(), message='Plots not updated: ' + message)
 
     def _family_changed(self, change):
         """Deselecting output is a display edit, never a new calculation."""
@@ -2459,7 +2477,9 @@ class TensileWorkbench:
         self.export_button.disabled = True
         keys = {item['key'] for item in self.viewer.items if item['family'] in families}
         removed_keys = {item['key'] for item in self.viewer.items} - keys
-        self.viewer.retain_items(keys, message='No plot types selected. Property tables remain available above.')
+        self.viewer.retain_items(keys, message=(
+            'Selected plots have not been calculated. Click Update plots.' if families else
+            'No plot types selected. Property tables remain available above.'))
         self._results = [result for result in self._results if result['state']['family'] in families]
         self._sync_disabled()
         saved = self.save_current()
@@ -2492,7 +2512,9 @@ class TensileWorkbench:
             item['label'] + ':\n' + (item['result']['log'] if item.get('result') else item.get('error', 'Waiting to calculate.'))
             for item in self.viewer.items)
         self.export_button.disabled = not (saved and ready and self._results)
-        if not families:
+        if not saved:
+            self._show_plot_save_error()
+        elif not families:
             self.status.value = 'No plot types selected. Property tables remain available above.'
         elif ready:
             folded = sum(bool(item.get('pending')) for item in self.viewer.items)
@@ -2534,7 +2556,7 @@ class TensileWorkbench:
         self._sync_disabled()
         self.export_button.disabled = True
         if not self.save_current():
-            self._cancel_background(mark_stale=True)
+            self._show_plot_save_error()
             return
         if refresh_on_close and self._results and self._signature == self._current_signature():
             self.export_button.disabled = False
@@ -2592,11 +2614,7 @@ class TensileWorkbench:
             self.session.set_project(self.store.data)
             self._apply_graph(change["new"])
             self._show_saved()
-            self._refresh_properties()
-            if self.controls["live_update"].value:
-                self.update(save=False)
-            else:
-                self.status.value = "Analysis restored. Click <b>Update plots</b> when ready."
+            self._refresh_analysis_results()
         except Exception as error:
             self._paused = True
             self.graph.value = change["old"]
@@ -2638,9 +2656,7 @@ class TensileWorkbench:
             self._apply_graph(self.store.data["selected_graph"])
             self._paused = False
             self._show_saved()
-            self._refresh_properties()
-            if self.controls["live_update"].value:
-                self.update(save=False)
+            self._refresh_analysis_results()
         except Exception as error:
             self._paused = False
             self.save_status.value = "<b>Reload failed:</b> " + escape(str(error))
@@ -2966,8 +2982,17 @@ class TensileWorkbench:
         modulus = spec.get("youngs_modulus_overrides", {}).get(group)
         self.override_e_enabled.value = modulus is not None
         self.override_e.value = modulus/1000 if modulus is not None else self.controls["modulus_gpa"].value
-        with redirect_stdout(io.StringIO()):
-            rows = [r for r in self.session._load(group) if is_included(r, spec, self.store.data)] if group in self.session.files else []
+        # A specimen-name menu needs the inventory, not full fitted properties.
+        # Use verified loaded records when available; otherwise defer fitting
+        # to the background calculation just as the specimen-variable menu does.
+        rows = self.session._records.get(group)
+        if rows is None:
+            catalogue = self.session.instron.catalogue(group, self.session.files.get(group, []),
+                self.session.engine.STRAIN_COLS,
+                self.session.engine.STRESS_COLS + self.session.engine.FORCE_COLS)
+            rows = [{**row, 'specimen_id': self.session.source_id(group, row['source_file'])}
+                    for row in catalogue] if group in self.session.files else []
+        rows = [r for r in rows if is_included(r, spec, self.store.data)]
         choices = [("Automatic: closest failure elongation", "")] + [(r["sample"], r["sample"]) for r in rows]
         saved = spec.get("representative_overrides", {}).get(group, "")
         if saved and saved not in [value for _, value in choices]:
@@ -3609,7 +3634,7 @@ class TensileWorkbench:
                 and context['data_generation'] == self.session.data_generation
                 and context['signature'] == self._current_signature())
 
-    def _update_background(self, state, scheduler):
+    def _update_background(self, state, scheduler, *, tables_only=False):
         from tensile_background import capture_session
         self.export_button.disabled = True
         self._signature = None
@@ -3637,6 +3662,17 @@ class TensileWorkbench:
             jobs.append({'key': '__tables__', 'kind': 'tables', 'state': deepcopy(state), 'spec': spec})
             self.tables.status.value = 'Updating specimen tables…'
             self.table_export_button.disabled = True
+        if tables_only:
+            # Initial tables must also be asynchronous when automatic plots are
+            # paused. Do not create plot cards or render a saved plot selection.
+            context['tables_only'] = True
+            self._live_context = context
+            self.group_picker.set_presentation(colors, labels, nicknames)
+            self.status.value = 'Loading specimen tables in the background. Controls remain available.'
+            context['generation'] = scheduler.request(
+                {'snapshot': self._live_snapshot[1], 'project': deepcopy(self.session.project), 'data_generation': epoch},
+                jobs, on_result=self._live_plot_result, on_done=self._live_plots_done)
+            return
         existing = {item['key']: item for item in self.viewer.items}
         items = []
         for item, render_state in self._plot_requests(state):
@@ -3684,6 +3720,11 @@ class TensileWorkbench:
                 return
             else:
                 frames = result['frames']
+                # Reuse the worker's measured records and fitted curves in the
+                # inspector. Otherwise opening a fit repeats the entire group
+                # calculation synchronously in the UI kernel.
+                self.session._records.update(result.get('records', {}))
+                self.session.import_issues.update(result.get('import_issues', {}))
             self.session._property_frames[table_key] = frames
             frames = {name: sort_group_frame(frame, state.get('group_order', []))
                       for name, frame in frames.items()}
@@ -3721,6 +3762,10 @@ class TensileWorkbench:
 
     def _live_plots_done(self, generation, errors):
         if not self._live_is_current(generation):
+            return
+        if self._live_context.get('tables_only'):
+            self.status.value = ('Specimen tables could not be loaded; see the table status.' if errors else
+                                 'Specimen tables ready. Click Update plots when needed.')
             return
         if any(item.get('updating') and not item.get('pending') for item in self.viewer.items):
             self._signature = None
@@ -3808,7 +3853,10 @@ class TensileWorkbench:
                 yield item, render_state
 
     def update(self, save=True, *, reuse_ready=False):
-        if self._busy or (save and not self.save_current()):
+        if self._busy:
+            return
+        if save and not self.save_current():
+            self._show_plot_save_error()
             return
         state = self.state()
         scheduler = self._background_scheduler()

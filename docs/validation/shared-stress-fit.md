@@ -87,6 +87,27 @@ and irregular measured coordinates make this check reproducible.
 
 ## Observed tradeoff
 
+### Current limitation from instrument-data checks
+
+Read-only checks on dense instrument records exposed a limitation that the
+synthetic sweep did not bound: strength 1.10 can retain thousands of knots,
+take seconds per specimen and produce unstable derivatives despite a small
+stress residual. A substantially larger strength reduced both fitting time
+and near-peak derivative fluctuations while retaining close stress agreement
+there, but increased residuals in the elastic window and shifted offset yield.
+Consequently the current default is not validated for generic instrument data;
+changing it globally is pending review of the local noise allowances.
+
+Inspect residuals by region, not only across the full curve. A direct
+raw-reading RMS is `sqrt(mean((f(x_i) - stress_i)^2))` over finite original
+readings within supported acquisition sections. It differs from the solver's
+weighted residual and from the unweighted residual after duplicate aggregation
+or optional filters. Elastic-window, plastic-region and near-UTS residuals
+answer different questions. Small stress residuals alone do not validate the
+derivative. No private records or measured results are included here.
+
+### Synthetic sweep
+
 The following results used SciPy 1.18.1. Each entry is median / maximum across
 the 15 seeds; this table shows the most demanding 0.75 MPa noise level.
 

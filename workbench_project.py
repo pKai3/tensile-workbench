@@ -190,6 +190,7 @@ class ProjectStore:
         self.defaults_path = Path(defaults_path).resolve()
         self.digest = None
         self.file_stamp = None
+        self._saved_payload = None
         self.data = None
         self.backups = BackupVault(self.path, backup_root)
         if self.path.exists():
@@ -234,6 +235,7 @@ class ProjectStore:
         self.data = project
         self.digest = digest(raw)
         self.file_stamp = self._stamp()
+        self._saved_payload = json.loads(raw)
         return deepcopy(project)
 
     def save(self, project, *, reason='autosave'):
@@ -243,12 +245,31 @@ class ProjectStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with settings_lock(self.path):
             existing = read_optional(self.path)
+            revision = int(self.data.get('revision', 0) if self.data else project.get('revision', 0))
             # The stamp also catches restoring byte-identical older contents:
             # an already-open stale session must still reload after a restore.
             if digest(existing) != self.digest or self._stamp() != self.file_stamp:
-                raise ProjectConflict('Definitions changed in another notebook or outside this session. '
-                                      'Reload saved definitions before editing again; no changes were overwritten.')
-            project['revision'] = int(self.data.get('revision', 0) if self.data else project.get('revision', 0)) + 1
+                # A refreshed session can finish an identical autosave after
+                # this one opened. A strictly newer revision with identical
+                # settings is safe to advance over; actual edits and restores
+                # still conflict. Compare exact saved payloads, not migrations
+                # that could discard an unknown or retired setting.
+                try:
+                    latest = json.loads(existing)
+                    latest_revision = latest.get('revision')
+                    settings = lambda value: {k: v for k, v in value.items()
+                                              if k not in ('revision', 'saved_at')}
+                    metadata_only = (digest(existing) != self.digest and self._saved_payload is not None
+                        and isinstance(latest_revision, int) and not isinstance(latest_revision, bool)
+                        and latest_revision > revision
+                        and settings(latest) == settings(self._saved_payload))
+                except (TypeError, ValueError, AttributeError):
+                    metadata_only = False
+                if not metadata_only:
+                    raise ProjectConflict('Saved definitions changed since this page loaded. '
+                                          'Reload analyses before editing again; no changes were overwritten.')
+                revision = latest_revision
+            project['revision'] = revision + 1
             project['saved_at'] = datetime.now().astimezone().isoformat()
             encoded = (json.dumps(project, indent=2, ensure_ascii=False, allow_nan=False) + '\n').encode('utf-8')
             if existing is not None:
@@ -260,6 +281,7 @@ class ProjectStore:
             _atomic_bytes(self.path, encoded)
             self.digest = digest(encoded)
             self.file_stamp = self._stamp()
+            self._saved_payload = json.loads(encoded)
             self.data = project
             self.backups.try_capture(encoded)
         return deepcopy(project)

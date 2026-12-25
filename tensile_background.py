@@ -94,7 +94,11 @@ def _worker_main(connection):
                 else:
                     spec = spec if spec is not None else session.graphs[state['graph_index']]
                     value = {'frames': session.property_tables(state, spec),
-                             'table_key': session.property_table_key(state, spec)}
+                             'table_key': session.property_table_key(state, spec),
+                             'records': {group: session._records[group] for group in state['groups']
+                                         if group in session._records},
+                             'import_issues': {group: session.import_issues.get(group, [])
+                                               for group in state['groups']}}
                 response = (True, pickle.dumps(value, protocol=pickle.HIGHEST_PROTOCOL), current_generation)
             except Exception as error:
                 error.add_note(traceback.format_exc())

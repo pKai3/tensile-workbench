@@ -1,5 +1,7 @@
 # Upcoming changes
 
+- Opening, switching or reloading an analysis shows the controls before specimen calculations finish. Initial tables load in the background even with auto-update paused, and completed fits are reused when opening specimen reviews.
+- Plot updates explain save conflicts beside the plots instead of leaving a misleading empty-selection message. An identical autosave from a refreshed session no longer blocks editing; changed settings and restored files remain protected from stale overwrites.
 - Both desktop launchers and the update window offer **Repair dependencies…**. Repair installs the current version's packages into a fresh, checked environment and restarts with rollback protection, without reinstalling the app or changing code, settings or data. It works without a newer release or a successful GitHub update check. Normal updates also rebuild environments whose installed packages no longer satisfy requirements.
 - YS, UTS, uniform elongation, work hardening and Considère now share one fitted engineering-stress curve. A cubic smoothing spline supplies its analytic derivative; the two UTS domain choices and derivative-integration anchor are removed.
 - Shared-fit controls show smoothing strength and optional filters on engineering stress. Smoothing off preserves the prepared stress curve. The elastic reference still uses measured elastic data, and fracture EL still uses the original acquisition endpoint.

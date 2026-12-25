@@ -129,6 +129,12 @@ and exports retain their original colours and white backgrounds.
 5. **Review the plots.** New analyses enable **Auto-update plots**; existing analyses keep their saved preference. Updates run in the background with progress on affected plots, and controls remain available. Pause auto-update or click **Update plots** whenever needed. Removing a plot is immediate. Set layout and size in the plot-view area. Static plots can be enlarged; Plotly supports zoom, pan and hover. Interactive zoom-out is bounded by the initial view. Reset zoom restores the selected view.
 6. **Export.** Use **Export plot set** for generated views, optionally with Excel tables. Use **Export tables only** when you do not need plots. Outputs go into analysis-specific subfolders of your chosen output folder.
 
+Opening or restoring an analysis loads its initial specimen tables in the background,
+including when auto-update is paused. Controls remain available while the tables load.
+If a plot update is blocked by changed saved definitions, the plot area shows the reason.
+**Reload analyses** restores the saved settings and replaces unsaved control edits;
+it does not reload the raw data.
+
 ### Which view should I choose?
 
 The inspector has illustrated **Yield detail**, **Failure detail** and **Full curve** selectors. Group curve review has illustrated **Measured** and **Landmark-aligned** selectors, with YS, UTS and EL markers initially enabled.
