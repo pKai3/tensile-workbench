@@ -47,6 +47,11 @@ one remains available. An installation failure restores the previous version;
 an interrupted update offers recovery. A failed/offline update check does not
 prevent using the app.
 
+Use **Repair dependencies…** in the launcher or its update window if packages
+are missing or incompatible. It prepares a fresh environment for the current
+code, checks it, then restarts the app. No newer release is needed; your code,
+saved analyses and data stay in place. Package downloads need internet access.
+
 **Installing this feature for the first time:** close Workbench, copy the release
 ZIP's contents into your existing application folder and rerun the app installer
 above. Keep your personal settings, data and output. Git users can pull and rerun
@@ -261,7 +266,7 @@ manually updating a development checkout:
 
 1. Use **Back up now**, then close the app and stop its launcher. Keep an additional off-device copy of important settings.
 2. Pull the new code, or copy the extracted ZIP contents over the existing application folder. **Do not delete the old folder first**; preserve local settings, data and outputs.
-3. Rerun **Install Tensile Workbench - Windows.bat** or **Install Tensile Workbench - macOS.command** to check dependencies and refresh the desktop launcher, then open the app again. Routine updates through **Check for updates** handle these steps automatically.
+3. Open the launcher and choose **Repair dependencies…** to install the current code's packages and refresh the launcher. If the installed launcher has no repair button, open **Check for updates** and use the repair button in that window. Use the app installer if the launcher/update window cannot open, or Python itself needs upgrading. Routine numbered updates handle dependencies automatically.
 
 The Mac app points to the checkout/downloaded folder it was built from; it does not contain another copy of the workbench or Python. If you move that folder, rerun **Install Tensile Workbench - macOS.command** from its new location. The launcher source and icon are shared in Git, but installed app bundles, logs, environments and machine-specific paths are not.
 
@@ -271,7 +276,8 @@ For very old installations where personal definitions were tracked by Git, back 
 
 | Problem | What to try |
 |---|---|
-| Missing Python or dependencies | Rerun the **Install Tensile Workbench** file labelled **Windows** or **macOS** for your computer; it offers Python 3.14 if needed and installs Workbench dependencies |
+| Missing or incompatible packages | Choose **Repair dependencies…** in the launcher or its **Check for updates** window |
+| Missing Python, or launcher cannot open | Rerun the **Install Tensile Workbench** file labelled **Windows** or **macOS** for your computer |
 | Mac will not execute a .command file | See [Mac permission troubleshooting](SETUP.md#troubleshooting) |
 | No groups appear | Check the Data folder, group subfolders and local file availability; click Reload data |
 | Plots did not change after editing settings | Click Update plots; live preview is normally off |

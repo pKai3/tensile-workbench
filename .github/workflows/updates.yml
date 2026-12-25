@@ -10,6 +10,9 @@ on:
       - 'tools/*app.py'
       - 'macos/Launcher.swift'
       - 'tests/test_updates.py'
+      - 'tests/test_dependency_repair.py'
+      - 'tests/test_environment_setup.py'
+      - 'tests/test_windows_app.py'
       - 'tests/test_macos*.py'
       - '.github/workflows/updates.yml'
   pull_request:
@@ -21,6 +24,9 @@ on:
       - 'tools/*app.py'
       - 'macos/Launcher.swift'
       - 'tests/test_updates.py'
+      - 'tests/test_dependency_repair.py'
+      - 'tests/test_environment_setup.py'
+      - 'tests/test_windows_app.py'
       - 'tests/test_macos*.py'
       - '.github/workflows/updates.yml'
   workflow_dispatch:
@@ -44,7 +50,7 @@ jobs:
         with:
           python-version: '3.14'
       - name: Exercise update, recovery and launcher workflows with synthetic files
-        run: python -m unittest -v tests.test_updates tests.test_windows_app tests.test_macos_app tests.test_python_bootstrap
+        run: python -m unittest -v tests.test_updates tests.test_dependency_repair tests.test_windows_app tests.test_macos_app tests.test_python_bootstrap
       - name: Compile the native Mac launcher
         if: runner.os == 'macOS'
         run: xcrun swiftc -typecheck -framework AppKit macos/Launcher.swift

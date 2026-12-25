@@ -264,6 +264,21 @@ class EnvironmentTests(unittest.TestCase):
         self.assertFalse((self.root / 'data').exists())
         self.assertFalse((self.root / 'output').exists())
 
+    def test_dependency_failures_identify_package_and_offer_launcher_repair(self):
+        for requirement, failure in (
+                ('tensile-synthetic-missing-package>=1', 'Missing dependency: tensile-synthetic-missing-package'),
+                ('packaging>=999999', 'does not satisfy packaging>=999999')):
+            with self.subTest(requirement=requirement):
+                (self.root / 'requirements.txt').write_text(requirement + '\n')
+                result = subprocess.run([sys.executable, '-c', LIGHTWEIGHT_GUARD + environment.QUICK_CHECK,
+                                         str(self.root), sys.prefix], capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(failure, result.stderr)
+                self.assertIn('Choose Repair dependencies in the launcher', result.stderr)
+                self.assertNotIn('No package metadata was found', result.stderr)
+        self.assertFalse((self.root / 'data').exists())
+        self.assertFalse((self.root / 'output').exists())
+
     def populated_project(self):
         """Synthetic saved policies exercise validators absent from fresh defaults."""
         project = json.loads((self.root / 'tensile_workbench_defaults.json').read_text())

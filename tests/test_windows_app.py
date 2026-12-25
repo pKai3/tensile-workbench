@@ -73,6 +73,7 @@ class WindowsLauncherTests(unittest.TestCase):
         self.job.close.assert_called_once()
         self.assertIsNone(self.controller.process)
         self.assertIn('Could not start', self.controller.state)
+        self.assertIn('Repair dependencies', self.controller.state)
 
     def test_readiness_accepts_only_our_authenticated_loopback_url(self):
         self.start()

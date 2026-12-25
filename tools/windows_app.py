@@ -111,7 +111,7 @@ class ServerProcess:
             self._send('start')
         except Exception as error:
             self.logger.error('Could not start: %s', redact(str(error), self.token))
-            self.state = 'Could not start — view log or rerun Install Tensile Workbench - Windows.bat.'
+            self.state = 'Could not start — view log or use Repair dependencies.'
             self._dispose()
 
     def _send(self, command):
@@ -169,7 +169,7 @@ class ServerProcess:
             if self._dispose():
                 self.state = 'Stopped'
         elif self.url is None and self.stop_deadline is None and time.monotonic() - self.started > 120:
-            self.logger.error('Startup timed out. Check the log, then rerun the installer if dependencies need repair.')
+            self.logger.error('Startup timed out. Check the log, then use Repair dependencies if packages need repair.')
             self.stop()
 
     def _dispose(self):
@@ -302,15 +302,19 @@ def main(argv=None):
         ttk.Button(controls, text='View log', command=view_log).pack(side='left')
         update_row = ttk.Frame(frame)
         update_row.pack(fill='x', pady=(16, 0))
-        def show_updates():
+        def show_updates(repair=False):
+            if closing:
+                return
             try:
-                updates.open()
+                updates.open(repair=repair)
             except Exception as error:
                 messagebox.showerror('Could not open updates', str(error), parent=window)
         update_button = ttk.Button(update_row, text='Check for updates', command=show_updates)
         update_button.pack(side='left')
+        repair_button = ttk.Button(update_row, text='Repair dependencies…', command=lambda: show_updates(True))
+        repair_button.pack(side='left', padx=(8, 0))
         update_status = tk.StringVar(value='Checking for updates…')
-        ttk.Label(update_row, textvariable=update_status, wraplength=300).pack(side='left', padx=12)
+        ttk.Label(frame, textvariable=update_status, wraplength=520).pack(anchor='w', pady=(8, 0))
         ttk.Label(frame, text='Keep this window open or minimised while working.\nClosing it stops its server.',
                   foreground='#94a5b8').pack(anchor='w', pady=(16, 0))
 
@@ -340,6 +344,7 @@ def main(argv=None):
             if not closing and (update_error := updates.error()):
                 messagebox.showerror('Could not open updates', update_error, parent=window)
             update_button.configure(state='disabled' if closing else 'normal')
+            repair_button.configure(state='disabled' if closing else 'normal')
             status.set('Running · your workbench is open in the browser.' if server.url else server.state)
             start_button.configure(text='Stop' if server.process else 'Start',
                                    state='disabled' if closing or server.state == 'Stopping…' else 'normal')

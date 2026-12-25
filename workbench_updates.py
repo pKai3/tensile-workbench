@@ -383,9 +383,22 @@ def prepare_update(root, release, folder, progress=lambda text: None):
         baseline = release_baseline(root, baseline)
     validate_baseline(root, baseline, incoming)
     progress('Checking the updated app and its dependencies…')
-    from workbench_environment import child_environment, python_in, validate_environment_location
+    from workbench_environment import QUICK_CHECK, child_environment, python_in, validate_environment_location
     candidate = folder
-    if (root / 'requirements.txt').read_text(encoding='utf-8') != (stage / 'requirements.txt').read_text(encoding='utf-8'):
+    rebuild = ((root / 'requirements.txt').read_text(encoding='utf-8') !=
+               (stage / 'requirements.txt').read_text(encoding='utf-8'))
+    if not rebuild:
+        # A Git pull can advance requirements without updating the launcher's
+        # environment. Check installed versions before deciding it is safe to reuse.
+        progress('Checking installed packages before reusing the environment…')
+        env = child_environment(folder)
+        env['TENSILE_ENV_DIR'] = str(folder)
+        try:
+            run_logged([python_in(folder, sys.platform), '-c', QUICK_CHECK, stage, folder], directory, env)
+        except (UpdateError, OSError):
+            rebuild = True
+            progress('The existing environment needs repair; preparing a fresh one…')
+    if rebuild:
         candidate = directory / 'runtime' / 'venv'
         validate_environment_location(candidate, root)
         progress('Preparing new dependencies; the current environment is being kept…')
@@ -401,6 +414,48 @@ def prepare_update(root, release, folder, progress=lambda text: None):
     run_logged([python_in(candidate, sys.platform), stage / 'workbench_environment.py', 'check'], directory, env)
     plan = {'root': str(root), 'directory': str(directory), 'stage': str(stage),
             'baseline': baseline, 'incoming': incoming, 'git': is_git,
+            'environment': str(candidate), 'previous_environment': str(folder), 'state': 'prepared'}
+    write_json(directory / 'transaction.json', plan)
+    return plan
+
+
+def prepare_repair(root, folder, progress=lambda text: None):
+    """Prepare dependencies for installed code without replacing code or data."""
+    from workbench_environment import CHECK, child_environment, python_in, validate_environment_location
+    root, folder = Path(root).resolve(), Path(folder).resolve()
+    if (root / LOCK).exists():
+        raise UpdateError('A previous update needs recovery. Restore it before repairing dependencies.')
+    number = installed_version(root)
+    directory = update_directory(root) / ('repair-' + number + '-' + uuid.uuid4().hex[:10])
+    directory.mkdir(parents=True, mode=0o700)
+    # Freeze requirements for pip, and refuse activation if they change meanwhile.
+    files = {}
+    for name in ('VERSION', 'requirements.txt', 'workbench_environment.py'):
+        path = local_path(root, name)
+        raw = path.read_bytes()
+        files[name] = {'sha256': sha256(raw), 'mode': stat.S_IMODE(path.stat().st_mode)}
+        if name == 'requirements.txt':
+            (directory / name).write_bytes(raw)
+    baseline = {'files': files}
+    candidate = directory / 'runtime' / 'venv'
+    validate_environment_location(candidate, root)
+    env = child_environment(candidate)
+    env['TENSILE_ENV_DIR'] = str(candidate)
+    progress('Preparing fresh dependencies; the current environment is being kept…')
+    run_logged([sys.executable, '-m', 'venv', candidate], directory, env)
+    python = python_in(candidate, sys.platform)
+    run_logged([python, '-m', 'pip', 'install', '--no-cache-dir', '--only-binary=:all:',
+                '-r', directory / 'requirements.txt'], directory, env)
+    run_logged([python, '-m', 'pip', 'check'], directory, env)
+    progress('Checking repaired dependencies and application imports…')
+    run_logged([python, '-c', CHECK, root, candidate], directory, env)
+    # Bind Voilà's python3 kernel to this environment, as the normal installer
+    # does, rather than relying on another kernel found in the user's Jupyter paths.
+    run_logged([python, '-m', 'ipykernel', 'install', '--sys-prefix', '--name', 'python3',
+                '--display-name', 'Tensile Workbench'], directory, env)
+    validate_baseline(root, baseline, baseline)
+    plan = {'root': str(root), 'directory': str(directory), 'stage': str(root),
+            'baseline': baseline, 'incoming': baseline, 'git': False, 'repair': True,
             'environment': str(candidate), 'previous_environment': str(folder), 'state': 'prepared'}
     write_json(directory / 'transaction.json', plan)
     return plan
@@ -446,14 +501,17 @@ def apply_update(plan, activate=lambda plan: None, restore_launcher=lambda plan:
         os.fsync(stream.fileno())
     try:
         backup = directory / 'backup'
-        names = sorted(set(plan['baseline']['files']) | set(plan['incoming']['files']) | {MANIFEST, POINTER})
+        names = ([POINTER] if plan.get('repair') else
+                 sorted(set(plan['baseline']['files']) | set(plan['incoming']['files']) | {MANIFEST, POINTER}))
         plan['backup'] = {name: backup_file(root, name, backup) for name in names}
         # A separately retained, byte-for-byte settings snapshot. Code rollback
         # does not overwrite settings subsequently changed by the user.
         for name in PERSONAL[:2]:
             backup_file(root, name, directory / 'saved-settings')
         update_state(plan, 'applying')  # Durable journal precedes all code writes.
-        if plan['git']:
+        if plan.get('repair'):
+            pass  # Environment-only transaction: never rewrite code or the release manifest.
+        elif plan['git']:
             (directory / 'no-hooks').mkdir(exist_ok=True)
             git(root, '-c', 'core.hooksPath=' + str(directory / 'no-hooks'), 'merge', '--ff-only', plan['incoming']['commit'])
         else:
@@ -463,7 +521,8 @@ def apply_update(plan, activate=lambda plan: None, restore_launcher=lambda plan:
                 target.chmod(entry['mode'])
             for name in plan['baseline']['files'].keys() - plan['incoming']['files'].keys():
                 local_path(root, name).unlink()
-        write_json(root / MANIFEST, {**plan['incoming'], 'update_method': 'git' if plan['git'] else 'release'})
+        if not plan.get('repair'):
+            write_json(root / MANIFEST, {**plan['incoming'], 'update_method': 'git' if plan['git'] else 'release'})
         write_json(root / POINTER, {'schema_version': 1, 'environment': plan['environment']})
         update_state(plan, 'activating')
         activate(plan)
