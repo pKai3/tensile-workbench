@@ -289,8 +289,12 @@ def shared_landmark_fit(landmark, processing=None):
     key = json.dumps(policy, sort_keys=True)
     cache = landmark.setdefault('_shared_curve_fits', {})
     if key not in cache:
-        x, y = landmark.get('fit_support', (landmark['x'], landmark['y']))
-        cache[key] = fit_uts(x, y, include_curve=True, **policy)
+        if 'fit_components' in landmark:
+            from tensile_landmark_fit import compose_landmark_fit
+            cache[key] = compose_landmark_fit(landmark, policy)
+        else:
+            x, y = landmark.get('fit_support', (landmark['x'], landmark['y']))
+            cache[key] = fit_uts(x, y, include_curve=True, **policy)
     return cache[key]
 
 
@@ -334,6 +338,9 @@ def fitted_true_response(fit, *, youngs_modulus_mpa, num_points=WH_POINTS,
                   if left[1] < right[0] and start < (left[1] + right[0]) / 2 < end]
     if separators:
         query = np.unique(np.r_[query, separators])
+    breaks = fit['engineering_fit'].get('derivative_breaks', ())
+    if breaks:
+        query = np.unique(np.r_[query, [x for x in breaks if start < x < end]])
     if not fit.get('settings', {}).get('smooth', True):
         # Raw linear pieces have a defined slope inside each interval, not at
         # corners. Midpoints represent those pieces without turning every
@@ -1587,6 +1594,7 @@ def prepare_average_curves(plot_spec, selected_records, *,
                            landmark_points_per_stage=None, pointwise_points=None, prepeak_only=False,
                            landmark_only=False, include_landmark_contributions=False):
     """Compute each mean once for plots, comparisons, exports, and integration."""
+    from tensile_properties import specimen_uts
     landmark_points = (LANDMARK_POINTS_PER_STAGE if landmark_points_per_stage is None
                        else landmark_points_per_stage)
     points = POINTS if pointwise_points is None else pointwise_points
@@ -1686,26 +1694,19 @@ def prepare_average_curves(plot_spec, selected_records, *,
             'n': len(items), 'shape_n': len(items),
             'property_counts': {key: summary['n '+key] for key in fields},
             'shape_specimens': [r.get('specimen_id', r['source_file']) for r in records]}
-        if prepeak_only:
-            # A mean's fitted maximum needs measured support to its right. Use
-            # exactly the same shape population and stage-alignment rules; an
-            # incomplete member must not silently select a different cohort.
-            try:
-                if not all(curve_allowed(record) for record in records):
-                    raise ValueError('The shape population includes specimens without eligible post-UTS data')
-                full_items = [landmark_specimen(record, fit_fractions,
-                    points_per_stage=landmark_points, prepeak_only=False) for record in records]
-                failure_values = np.asarray([p['Failure elongation (%)'] for p in values], float)
-                failure_values = failure_values[np.isfinite(failure_values)]
-                if not len(failure_values):
-                    raise ValueError('No eligible failure-elongation mean supports a post-UTS stage')
-                full_targets = [*targets, float(np.mean(failure_values))]
-                full_stresses = [*stresses, float(np.mean([item[2]['Pre-break stress (MPa)'] for item in full_items]))]
-                support_x, support_y, _ = average_landmark_shapes(full_items, full_targets, full_stresses)
-                models[group]['landmark']['fit_support'] = support_x, support_y
-                models[group]['landmark']['fit_support_diagnostic'] = 'Measured post-UTS stage from the same shape population'
-            except ValueError as error:
-                models[group]['landmark']['fit_support_diagnostic'] = 'No shared post-UTS support: ' + str(error)
+        # Retain each specimen's existing continuous fit. Differentiating their
+        # exact aligned mean must not introduce a new noise model or smoother
+        # on these synthetic, resampled stress values.
+        mean_stages = np.mean([item[1][:2] for item in items], axis=0)
+        transforms = []
+        for j, stage in enumerate(mean_stages):
+            source_span = stage[-1]-stage[0]
+            scale = (stresses[j+1]-stresses[j])/source_span if abs(source_span) >= 1e-10 else 1.
+            transforms.append((scale, stresses[j]-scale*stage[0]))
+        models[group]['landmark'].update(
+            fit_components=[{'knots': item[0][:3], 'fit': specimen_uts(record, include_curve=True)}
+                            for item, record in zip(items, records)],
+            fit_stage_transforms=transforms)
         if include_landmark_contributions:
             components = aligned[3]
             models[group]['landmark']['contributions'] = [

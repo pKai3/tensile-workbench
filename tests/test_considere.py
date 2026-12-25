@@ -37,11 +37,16 @@ class ConsidereNumerics(unittest.TestCase):
         self.assertIn('uts_fit', ordinary)
         self.assertEqual(ordinary['uts_fit']['strain_pct'], explicit['uts_fit']['strain_pct'])
         fit = ordinary['uts_fit']
-        self.assertEqual(fit['engineering_fit']['x'][0], 0.)
+        self.assertGreater(fit['engineering_fit']['x'][0], 0.)
         result = compute_considere(tensile_core, ordinary, youngs_modulus_mpa=115000, num_points=400)
         engineering_x = 100*np.expm1(result['strain']/100)
         fitted_stress, _ = evaluate_uts_fit(fit, engineering_x)
-        np.testing.assert_allclose(result['stress'], fitted_stress*(1+engineering_x/100), atol=1e-8)
+        supported = np.isfinite(fitted_stress)
+        np.testing.assert_allclose(result['stress'][supported],
+                                   fitted_stress[supported]*(1+engineering_x[supported]/100), atol=1e-8)
+        self.assertEqual(result['strain'][0], 0.)
+        self.assertEqual(result['stress'][0], 0.)
+        self.assertTrue(np.isnan(result['rate'][~supported]).all())
         self.assertAlmostEqual(result['uts_residual'], 0., places=7)
         self.assertAlmostEqual(result['strain'][-1], result['intersection'])
 

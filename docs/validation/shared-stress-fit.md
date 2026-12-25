@@ -13,6 +13,32 @@ raw-data calculation, independently of the spline. Explicit saved strengths
 are preserved. The full-domain experiments below document the earlier design
 and its limitations; they are not validation of the current plastic-only policy.
 
+## Landmark composition and elastic display correction — 2026-12-25
+
+An independently smoothed landmark mean did not preserve the specimen fits:
+estimating noise on resampled synthetic stress gave a different residual
+allowance and distorted the derivative. Group hardening now uses an exact
+composition of the existing specimen polynomials. For each landmark stage,
+the original strain mapping and stress scaling are applied to each polynomial;
+their coefficients are averaged on the union of the mapped knot intervals.
+No additional spline optimization or noise estimate is performed. The chain
+rule therefore includes the alignment scales. The fixed shape cohort supplies
+every supported interval; a gap in any contributor leaves a group gap.
+
+The aligned specimen maxima coincide at the mean UTS strain. Their actual
+analytic slopes establish the smooth Considère crossing. Raw-mode corners
+and derivative discontinuities at stage joins remain undefined at the corner.
+The composed curve is shared by group work hardening and Considère. It is not
+the pointwise average of unaligned specimen derivatives, so alignment can still
+move a group curve outside their unaligned envelope.
+
+The elastic stress prefix is displayed from measured/aligned data in Considère,
+with no extrapolated spline or invented hardening outside fitted support.
+Analytic synthetic tests cover identity, affine alignment and derivative
+scaling, missing contributor support and elastic-prefix retention. Read-only
+checks on two existing experimental analyses compare the old and corrected
+group derivatives with individual specimens; no research exports are produced.
+
 ## Method and controls
 
 The adaptive-knot cubic uses the Dierckx residual-budget formulation, through

@@ -1,5 +1,24 @@
 # Implementation record
 
+## Change notes — 2026-12-25
+
+### Landmark derivative fidelity and elastic stress display — implemented
+
+- Remove the independent spline/noise estimate on the resampled landmark mean.
+  Compose the existing specimen polynomials using the established stage strain
+  alignment and stress scaling, then average their coefficients exactly.
+  Group WH and Considère share this curve and its analytic derivative; no
+  specimen drops out within supported intervals, and missing support stays a gap.
+- Align the already-supported specimen UTS maxima at the mean UTS landmark.
+  Preserve actual stage corners and raw-mode undefined peak derivatives.
+  Remove the now-unused construction of a post-UTS mean for a second fit.
+- Restore measured elastic stress in every Considère layout and specimen context.
+  Keep spline fitting and hardening restricted to plastic support; retain the
+  restored raw elastic/offset-yield calculation and smoothing default 20.
+- Validation: 115 focused tests pass, including exact analytic alignment and
+  derivatives, missing-support and elastic-prefix regressions, plus read-only checks of both the
+  heat-treatment and CO₂ analyses. No research plots/tables or settings written.
+
 ## Change notes — 2026-11-11
 
 ### Consistent controls and specimen review settings — implemented

@@ -89,8 +89,19 @@ def compute_considere(engine, landmark, *, youngs_modulus_mpa, **settings):
     policy = engine.shared_curve_processing(settings.get('processing'), settings)
     fit = engine.shared_landmark_fit(landmark, policy)
     end = float(landmark['knots'][2]) if len(landmark.get('knots', ())) > 2 else None
-    return matched_fit_result(fit, end, youngs_modulus_mpa, engine=engine,
+    result = matched_fit_result(fit, end, youngs_modulus_mpa, engine=engine,
         points=settings.get('num_points', 800), min_plastic=settings.get('min_plastic_strain_percent', 0.))
+    if result is not None:
+        # The plastic-only fitting boundary must not truncate the stress plot.
+        # Retain measured/aligned elastic stress, with no derivative assigned
+        # outside fitted support and no spline extrapolation into that region.
+        x, y = np.asarray(landmark['x'], float), np.asarray(landmark['y'], float)
+        start = 100*np.expm1(result['strain'][0]/100)
+        before = np.isfinite(x) & np.isfinite(y) & (x > -100) & (x < start-1e-10)
+        result['strain'] = np.r_[100*np.log1p(x[before]/100), result['strain']]
+        result['stress'] = np.r_[y[before]*(1+x[before]/100), result['stress']]
+        result['rate'] = np.r_[np.full(np.count_nonzero(before), np.nan), result['rate']]
+    return result
 
 
 def prepeak_specimen_curve(engine, record, *, include_fit=False):
@@ -429,7 +440,7 @@ def render_considere(engine, models, *, title, region, color_map, name_overrides
     if side_by_side:
         fig.text(.085, .90, caption.replace('\n', '   ·   '), fontsize=9, va='bottom')
         if not is_specimen and not any(m.get('representative') for m in models.values()):
-            fig.text(.085, .865, 'Shared fit of the stage-aligned mean · its peak can differ from mean specimen UTS',
+            fig.text(.085, .865, 'Landmark-aligned mean of specimen fits · shared stress and derivative',
                      fontsize=9, va='bottom')
     else:
         ax.text(0, 1.015, caption, transform=ax.transAxes, fontsize=9, va='bottom')

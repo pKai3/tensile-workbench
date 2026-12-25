@@ -1791,8 +1791,8 @@ class TensileWorkbench:
                 processing = w.HTML('Stress and its derivative share one engineering-stress fit. Edit the defaults or a group override '
                                     'under <b>Group UTS fits</b>, including the shared modulus for plastic-strain conversion.')
                 if family == CONSIDERE:
-                    local += [w.HTML("The aligned group curve is fitted once; its stress and derivative use that same fit. "
-                                     "A crossing is shown only when the curve supports an interior maximum. "
+                    local += [w.HTML("The group curve averages the aligned specimen fits; its derivative comes from that same curve. "
+                                     "The crossing follows the aligned, supported specimen maxima. "
                                      "Faint specimen traces reuse their individual fits at their original strains."),
                               processing]
                 elif family in CONSIDERE_FAMILIES:

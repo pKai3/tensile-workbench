@@ -312,6 +312,7 @@ def evaluate_engineering_fit(fit, x_pct):
             corners = piece['x'][1:-1][~np.isclose(raw_slopes[:-1], raw_slopes[1:],
                                                   rtol=64 * np.finfo(float).eps, atol=0.)]
             slopes[np.isin(x, corners)] = np.nan
+    slopes[np.isin(x, fit.get('derivative_breaks', ()))] = np.nan
     return values, slopes
 
 
