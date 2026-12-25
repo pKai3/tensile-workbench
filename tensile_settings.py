@@ -6,9 +6,9 @@ must not load the calculation stack or read specimen data.
 import math
 import re
 
-# A visible 10% allowance above the robust noise estimate reduces undersmoothing
-# in the synthetic validation sweep; it is an empirical default, not a law.
-UTS_DEFAULTS = {'smooth': True, 'smoothing_strength': 1.1,
+# Plastic-region default selected after instrument-data review; explicit saved
+# strengths remain user choices. Elastic and offset-yield fits use raw data.
+UTS_DEFAULTS = {'smooth': True, 'smoothing_strength': 20.,
                 'despike': False, 'despike_window': .30, 'despike_sigma': 4.,
                 'median': False, 'median_window': .30, 'modulus_gpa': 115.}
 

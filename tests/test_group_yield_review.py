@@ -39,9 +39,7 @@ class YieldFigureTests(unittest.TestCase):
                     if trace.meta['inspector_layer'] not in ('measured', 'analysis_curve'):
                         np.testing.assert_array_equal(trace.x, full_traces[trace.meta['inspector_layer']].x)
                         np.testing.assert_array_equal(trace.y, full_traces[trace.meta['inspector_layer']].y)
-                shared = next(t for t in grid.data if t.meta['inspector_layer'] == 'analysis_curve')
-                from tensile_uts import evaluate_uts_fit
-                np.testing.assert_allclose(shared.y, evaluate_uts_fit(calc['uts'], shared.x)[0])
+                self.assertNotIn('analysis_curve', full_traces)
                 self.assertIn(f"R² = {before['Elastic fit R2']:.5f}", grid.layout.annotations[-1].text)
                 self.assertEqual(calc['properties']['Fitted E (GPa)'], before['Fitted E (GPa)'])
                 self.assertEqual(calc['properties']['Fit method'], 'Manual line' if manual else 'Automatic')

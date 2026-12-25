@@ -1,7 +1,7 @@
 import unittest
 import numpy as np
 
-from tensile_uts import fit_uts, evaluate_uts_fit
+from tensile_uts import fit_uts, evaluate_uts_fit, true_plastic_strain_pct
 from tensile_properties import specimen_calculation, uniform_curve
 from tensile_filters import local_polynomial_derivative, uniform_polynomial_derivative
 
@@ -28,16 +28,15 @@ class CalcUtsTests(unittest.TestCase):
         self.assertEqual((px[-1], py[-1]), (props['Uniform elongation (%)'], props['UTS (MPa)']))
         self.assertTrue((px[:-1] < px[-1]).all())
 
-    def test_shared_curve_retains_elastic_support_for_yield(self):
+    def test_shared_curve_excludes_elastic_support(self):
         x = np.linspace(0., 12., 1201)
         y = np.minimum(1150*x, 800-6*(x-7)**2)
         fit = fit_uts(x, y, include_curve=True)
         self.assertFalse(fit['reason'])
-        self.assertEqual(fit['engineering_fit']['x'][0], x[0])
+        self.assertGreater(fit['engineering_fit']['x'][0], .5)
         value, slope = evaluate_uts_fit(fit, np.array([.1, .2, .3]))
-        self.assertTrue(np.isfinite(value).all())
-        self.assertTrue(np.isfinite(slope).all())
-        self.assertGreater(np.median(slope), 1000.)
+        self.assertTrue(np.isnan(value).all())
+        self.assertTrue(np.isnan(slope).all())
 
     def test_no_fabricated_crossing_or_peak_fallback(self):
         x = np.linspace(0, 10, 1001)
@@ -64,7 +63,9 @@ class CalcUtsTests(unittest.TestCase):
         fit = fit_uts(x, y, smooth=False, include_curve=True)
         self.assertFalse(fit['reason'])
         stress, slope = evaluate_uts_fit(fit, x)
-        np.testing.assert_array_equal(stress, y)
+        plastic = true_plastic_strain_pct(x, y, 115000.) >= .2
+        np.testing.assert_array_equal(stress[plastic], y[plastic])
+        self.assertTrue(np.isnan(stress[~plastic]).all())
         self.assertEqual(fit['strain_pct'], x[np.argmax(y)])
         self.assertEqual(fit['stress_mpa'], np.max(y))
         self.assertTrue(np.isnan(slope[np.argmax(y)]))

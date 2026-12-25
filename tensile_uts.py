@@ -5,10 +5,9 @@ from tensile_settings import uts_processing
 from tensile_curve_fit import (fit_engineering_curve, evaluate_engineering_fit,
                                engineering_fit_roots)
 
-UTS_METHOD = 'Maximum of the shared engineering-stress curve (cubic smoothing spline v1)'
+UTS_METHOD = 'Maximum of the shared plastic-region engineering-stress curve (v2)'
 UTS_GRID_STEP_PCT = .01
 MAX_STRAIN_RECOIL_PCT = .10
-# Retained for old imports; this no longer truncates the fitted stress curve.
 MIN_FIT_PLASTIC_STRAIN_PCT = .20
 
 
@@ -71,8 +70,8 @@ def _stress_filters(x, y, settings):
 def fit_uts(strain_pct, stress_mpa, *, last_row=None, include_curve=False, **processing):
     """Fit stress directly, then solve its supported engineering maximum.
 
-    The fitted curve includes the elastic region, so the same object can supply
-    the offset-yield intersection. Missing observations and substantial strain
+    The fit starts at 0.2% true plastic strain, before stress filtering.
+    Elastic fitting and offset yield use raw data separately. Missing observations and substantial strain
     recoil bound the acquisition segment; no fit is made across those gaps.
     True-coordinate hardening is obtained later by the chain rule, not refitting.
     """
@@ -96,8 +95,7 @@ def fit_uts(strain_pct, stress_mpa, *, last_row=None, include_curve=False, **pro
     prepeak = np.flatnonzero(good & (np.arange(stop) <= peak))
     if len(prepeak) and not np.isfinite(result['loading_end_pct']):
         result['loading_end_pct'] = float(np.max(x[prepeak]))
-    # Every supported acquisition section can supply yield independently of
-    # the peak section. Missing readings and substantial recoil split support;
+    # Missing readings and substantial recoil split plastic-region support;
     # sorting small tracking jitter happens only within one section.
     runs, first, high_water = [], None, -np.inf
     for row in range(stop):
@@ -121,8 +119,14 @@ def fit_uts(strain_pct, stress_mpa, *, last_row=None, include_curve=False, **pro
         if len(knots) < (5 if settings['smooth'] else 2):
             continue
         sample = np.add.reduceat(y[order], starts)/counts
+        plastic = true_plastic_strain_pct(knots, sample, 1000 * settings['modulus_gpa'])
+        below = np.flatnonzero((knots <= x[peak]) & (plastic < MIN_FIT_PLASTIC_STRAIN_PCT))
+        start = int(below[-1]) + 1 if len(below) else 0
+        knots, sample, starts, counts = knots[start:], sample[start:], starts[start:], counts[start:]
+        if len(knots) < (5 if settings['smooth'] else 2):
+            continue
         filtered, replaced = _stress_filters(knots, sample, settings)
-        prepared.append(dict(lo=lo, hi=hi, order=order, starts=starts, knots=knots,
+        prepared.append(dict(lo=lo, hi=hi, fit_lo=int(np.min(order[starts[0]:])), order=order, starts=starts, knots=knots,
                              counts=counts, filtered=filtered, replaced=replaced))
     if not prepared:
         return {**result, 'reason': 'Insufficient continuous measurements to fit stress'}
@@ -145,7 +149,7 @@ def fit_uts(strain_pct, stress_mpa, *, last_row=None, include_curve=False, **pro
         packed_x.extend([*part['knots'], np.nan])
         packed_y.extend([*part['filtered'], np.nan])
         packed_w.extend([*part['counts'], 1])
-    result.update(fit_rows=(min(part['lo'] for part in accepted), max(part['hi'] for part in accepted)-1),
+    result.update(fit_rows=(min(part['fit_lo'] for part in accepted), max(part['hi'] for part in accepted)-1),
                   despiked_points=sum(part['replaced'] for part in accepted))
     try:
         fitted = fit_engineering_curve(packed_x[:-1], packed_y[:-1], smooth=settings['smooth'],

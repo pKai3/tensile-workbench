@@ -17,7 +17,7 @@ from tensile_selection import DATA_MODES, property_allowed, specimen_id
 from tensile_plot_theme import apply_plot_theme
 
 
-FIT_LAYERS = {'measured', 'analysis_curve', 'fit_points', 'elastic_fit', 'offset', 'yield_calc', 'yield_instron'}
+FIT_LAYERS = {'measured', 'fit_points', 'elastic_fit', 'offset', 'yield_calc', 'yield_instron'}
 
 
 def yield_fit_figure(record, calculation, *, crop_range=None, reviewed=False):
@@ -33,7 +33,7 @@ def yield_fit_figure(record, calculation, *, crop_range=None, reviewed=False):
     # runs, so reducing the display payload never draws invented connections.
     left, right = crop_range or figure.layout.xaxis.range
     for trace in figure.data:
-        if trace.meta['inspector_layer'] not in ('measured', 'analysis_curve'):
+        if trace.meta['inspector_layer'] != 'measured':
             continue
         x, y = np.asarray(trace.x, float), np.asarray(trace.y, float)
         keep = np.isfinite(x) & (x >= left) & (x <= right)
@@ -103,7 +103,7 @@ class GroupYieldReview:
         self.status = w.HTML()
         colors = FIT_REVIEW_COLORS
         legend = ' &nbsp; '.join(layer_swatch(colors[role], symbol, dash) + ' ' + label for label, role, symbol, dash in [
-            ('Measured CSV', 'measured', None, None), ('Analysis curve (when processed)', 'fit', None, None), ('Fit points', 'fit', 'circle', None),
+            ('Measured CSV', 'measured', None, None), ('Fit points', 'fit', 'circle', None),
             ('Elastic fit', 'fit', None, 'dash'), ('0.2% offset', 'criterion', None, 'dash'),
             ('Calc YS', 'criterion', 'diamond', None), ('Instron YS', 'instron', 'diamond-open', None)])
         self.grid = w.GridBox(layout=w.Layout(width='100%', min_width='0', grid_gap='14px',
@@ -111,7 +111,7 @@ class GroupYieldReview:
         self.plot = w.VBox(layout=w.Layout(width='100%', min_width='0'))
         review_help = help_widget(w, 'Reviewing yield fits', '<p>Compare the saved yield fits for one sample group. R² describes agreement inside the '
                    'selected raw interval; check the fitted line against the surrounding curve too. '
-                   'Calc YS intersects the offset line with the shared analysis curve. '
+                   'Calc YS interpolates the offset-line crossing on the raw prepared measurements. '
                    'Use <b>Inspect / adjust</b> to open the specimen inspector. '
                    'Exclusions remain visible for review and are labelled on each card.</p>')
         extent_controls = []
@@ -330,14 +330,14 @@ class GroupYieldReview:
         c = self.uts_controls
         self._sync_uts_controls()
         return w.VBox([
-            w.HTML('<b>Smoothing &amp; filters</b> · Shared by yield, UTS, work hardening and Considère. '
+            w.HTML('<b>Smoothing &amp; filters</b> · Shared by UTS, work hardening and Considère. '
                    'Groups inherit the analysis defaults unless you save an override.'),
             control_row(w, [self.uts_scope, help_widget(w, 'Shared stress curve',
-                'Original engineering stress passes through the optional stress filters, then a cubic smoothing spline. '
-                'Yield intersections, UTS and derivatives use that same curve. The elastic modulus fit still uses raw measurements. '
+                'Engineering stress is trimmed to true plastic strain ≥0.2%, then passes through optional stress filters and a cubic smoothing spline. '
+                'UTS and derivatives use that same curve. Elastic modulus and offset yield use raw measurements. '
                 'Local noise estimates weight the fit so regions with different stress scatter have different allowances. '
                 'Strength multiplies this estimated measurement-noise allowance. Larger values permit more stress residual '
-                'and usually a smoother derivative, but can bias yield or the peak. '
+                'and usually a smoother derivative, but can bias the peak. '
                 'Repeated strain readings use their mean stress in the analysis curve. '
                 'With spline smoothing off, prepared samples are joined linearly; with all filters off, no stress filter is applied. '
                 'The modulus converts the shared curve to plastic-strain coordinates for hardening. '

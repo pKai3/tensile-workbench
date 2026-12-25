@@ -31,7 +31,6 @@ INSPECTOR_LAYERS = {
     'reconstructed': ('Curves', True),
     'yield_calc': ('Yield & fit', True),
     'yield_instron': ('Yield & fit', True),
-    'analysis_curve': ('Yield & fit', 'yield'),
     'fit_points': ('Yield & fit', 'yield'),
     'elastic_fit': ('Yield & fit', 'yield'),
     'offset': ('Yield & fit', 'yield'),
@@ -235,11 +234,6 @@ def inspection_figure(payload, mode='yield', edit=None, show_gauge=False):
                  layer='reconstructed', dash='dash', width=2)
             points('Reconstruct EL', [preview['_gauge']['Estimated failure elongation (%)']],
                    [preview['_gauge']['Failure endpoint stress (MPa)']], '#e76f00', 'x', 12, layer='fracture_reconstructed')
-    fit = calculation['uts']
-    if 'curve' in fit and any(fit['settings'][key] for key in ('smooth', 'despike', 'median')):
-        grid, stress, _ = fit['curve']
-        line('Spline analysis curve' if fit['settings']['smooth'] else 'Filtered analysis curve',
-             grid, stress, FIT_REVIEW_COLORS['fit'], layer='analysis_curve', width=2)
     mask = calculation['elastic_mask']
     if mask.any():
         points('Fit points', x[mask], y[mask], FIT_REVIEW_COLORS['fit'], size=6, layer='fit_points')
@@ -713,10 +707,8 @@ def inspection_summary(payload):
     bracket = calculation['yield_bracket']
     if bracket is not None:
         xs = calculation['strain_pct'][list(bracket)]
-        result.append(f'<p>0.2% YS is the offset-line intersection with the shared analysis curve, '
-                      f'between the supporting readings at {xs[0]:.5f}% and {xs[1]:.5f}% strain. '
-                      'It is the first eligible downward crossing after the raw elastic-fit region '
-                      'and before the calculated UTS (or recorded peak if UTS is unresolved).</p>')
+        result.append(f'<p>0.2% YS is interpolated between {xs[0]:.5f}% and {xs[1]:.5f}% strain, '
+                      'at the first eligible crossing after the elastic-fit region and before the recorded peak.</p>')
     result.append('<p><b>Calc UTS:</b> ' + escape(p['Calc UTS status']) +
                   '. Uniform elongation uses the engineering strain at the shared stress maximum. '
                   'A smooth interior maximum satisfies the Considère condition; a raw corner has no unique derivative. '
@@ -732,7 +724,7 @@ def inspection_summary(payload):
                   '</p><p>The measured line preserves original acquisition order. Elastic-fit points use the '
                   'existing property preparation: finite pairs sorted by strain, with the maximum stress retained '
                   'for repeated strain values. Fracture detection uses the original load sequence. '
-                  'The elastic fit uses these raw prepared points. Offset yield and UTS use the shared analysis curve: '
+                  'The elastic fit and offset yield use these raw prepared points. UTS uses the plastic-region analysis curve: '
                   'original engineering stress with repeated strains averaged, optional stress filters, then optional cubic spline smoothing. '
                   'No averaging, extrapolation or landmark alignment is applied.</p><p>Instron match: ' +
                   escape(reference.get('status', 'Unavailable')) + '. ' + escape(reference.get('notes', '')) +

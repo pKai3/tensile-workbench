@@ -4,7 +4,6 @@ import json
 from tensile_selection import analysis_properties
 from tensile_uts import fit_uts, UTS_METHOD
 from tensile_settings import UTS_DEFAULTS, uts_processing
-from tensile_curve_fit import evaluate_engineering_fit, engineering_fit_roots
 from tensile_fit import validate_override, validate_threshold
 from tensile_fracture import FRACTURE_METHOD, prepared_points, loading_curve, automatic_fracture_endpoint, fracture_endpoint, fracture_curve, fracture_audit, endpoint_available
 
@@ -375,28 +374,6 @@ def stress_fit_diagnostics(fit):
     return result
 
 
-def _offset_yield_crossing(fit, modulus, intercept, lower, upper):
-    """First supported downward crossing; never bridge gaps or extrapolate."""
-    shared = fit.get('engineering_fit')
-    if shared is None or not np.isfinite([lower, upper]).all() or lower >= upper:
-        raise ValueError('no supported analysis curve for 0.2% offset yield')
-    slope, offset = modulus / 100, intercept - .002 * modulus
-    roots = engineering_fit_roots(shared, offset_slope=slope, offset_intercept=offset)
-    for lo, hi in shared.get('support', ()):
-        supported = roots[(roots >= lo) & (roots <= hi)]
-        for i, root in enumerate(supported):
-            if not max(lo, lower) < root < min(hi, upper):
-                continue
-            left = max(lo, supported[i - 1] if i else lo)
-            right = min(hi, supported[i + 1] if i + 1 < len(supported) else hi)
-            query = np.array([(left + root) / 2, (root + right) / 2])
-            distance = evaluate_engineering_fit(shared, query)[0] - (slope * query + offset)
-            if np.isfinite(distance).all() and distance[0] >= 0 and distance[1] < 0:
-                stress = float(evaluate_engineering_fit(shared, root)[0])
-                return float(root), stress
-    raise ValueError('no valid 0.2% offset yield crossing on the shared analysis curve')
-
-
 def uniform_curve(record):
     """Measured loading prefix through the calculated UTS landmark."""
     x, y, _ = loading_curve(record)
@@ -536,14 +513,17 @@ def specimen_calculation(record, fit_fractions=DEFAULT_FIT_FRACTIONS, r2_warning
         r2 = 1 - float(np.sum(residual ** 2) / total) if total > 0 else 0.0
         p.update({'Fitted E (GPa)': float(modulus / 1000), 'Elastic intercept (MPa)': float(intercept),
                   'Elastic fit R2': r2})
+        distance = y - (modulus * (x / 100 - .002) + intercept)
         last_elastic = np.flatnonzero(elastic)[-1]
-        yield_strain, yield_stress = _offset_yield_crossing(
-            uts_result, modulus, intercept, x[last_elastic], uts_result['loading_end_pct'])
-        # Retain the neighbouring original readings for review, but solve the
-        # intersection on the continuous shared curve, not this chord.
-        i = int(np.clip(np.searchsorted(x, yield_strain, side='right') - 1, 0, len(x) - 2))
+        crosses = np.flatnonzero((distance[:-1] >= 0) & (distance[1:] < 0))
+        crosses = crosses[(crosses >= last_elastic) & (crosses < peak)]
+        if not len(crosses):
+            raise ValueError('no valid 0.2% offset yield crossing')
+        i = int(crosses[0])
         calculation['yield_bracket'] = (i, i + 1)
-        p.update({'Yield (MPa)': yield_stress, 'Yield strain (%)': yield_strain,
+        fraction = distance[i] / (distance[i] - distance[i + 1])
+        p.update({'Yield (MPa)': float(y[i] + fraction * (y[i + 1] - y[i])),
+                  'Yield strain (%)': float(x[i] + fraction * (x[i + 1] - x[i])),
                   'Yield status': 'resolved',
                   'Notes': 'Review elastic fit: low R2' if r2 < r2_warning else ''})
     except ValueError as error:

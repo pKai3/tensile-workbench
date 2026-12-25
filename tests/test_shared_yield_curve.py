@@ -5,7 +5,7 @@ import unittest
 import numpy as np
 
 from tensile_curve_fit import fit_engineering_curve, evaluate_engineering_fit
-from tensile_properties import specimen_calculation, specimen_uts, _offset_yield_crossing, stress_fit_diagnostics
+from tensile_properties import specimen_calculation, specimen_uts, stress_fit_diagnostics
 from tensile_inspector import uts_inspection_figure
 from tensile_uts import fit_uts
 
@@ -21,7 +21,26 @@ def synthetic_record(*, smooth=True):
 
 
 class SharedYieldCurveTests(unittest.TestCase):
-    def test_yield_is_on_same_curve_and_offset_line_elastic_fit_remains_raw(self):
+    def test_plastic_fit_excludes_elastic_reversals_before_filtering(self):
+        from tensile_uts import true_plastic_strain_pct, _stress_filters
+        record = synthetic_record()
+        record['strain_pct'][8:11] -= .05
+        with patch('tensile_uts._stress_filters', wraps=_stress_filters) as filters:
+            fit = specimen_uts(record, include_curve=True)
+        self.assertEqual(fit['settings']['smoothing_strength'], 20.)
+        for call in filters.call_args_list:
+            x, y, settings = call.args
+            plastic = true_plastic_strain_pct(x, y, 1000*settings['modulus_gpa'])
+            self.assertTrue(np.all(plastic >= .2))
+        self.assertTrue(np.isnan(evaluate_engineering_fit(fit['engineering_fit'], .3)[0]))
+        baseline = specimen_calculation(record)['properties']
+        for settings in ({'smoothing_strength': 1.1}, {'smooth': False},
+                         {'smoothing_strength': 40., 'median': True, 'despike': True}):
+            p = specimen_calculation({**record, '_uts_processing': settings})['properties']
+            for name in ('Yield (MPa)', 'Yield strain (%)', 'Fitted E (GPa)', 'Elastic intercept (MPa)'):
+                self.assertEqual(p[name], baseline[name])
+
+    def test_yield_is_on_raw_curve_and_offset_line_independent_of_spline(self):
         record = synthetic_record()
         calc = specimen_calculation(record)
         raw = specimen_calculation({**record, '_uts_processing': {'smooth': False}})
@@ -31,7 +50,7 @@ class SharedYieldCurveTests(unittest.TestCase):
         self.assertEqual(p['Elastic intercept (MPa)'], raw['properties']['Elastic intercept (MPa)'])
         np.testing.assert_array_equal(calc['elastic_mask'], raw['elastic_mask'])
         strain = p['Yield strain (%)']
-        stress = evaluate_engineering_fit(calc['uts']['engineering_fit'], strain)[0]
+        stress = np.interp(strain, calc['strain_pct'], calc['stress_mpa'])
         self.assertAlmostEqual(float(stress), p['Yield (MPa)'], places=9)
         offset = 1000*p['Fitted E (GPa)']*(strain/100-.002) + p['Elastic intercept (MPa)']
         self.assertAlmostEqual(offset, p['Yield (MPa)'], places=8)
@@ -53,19 +72,6 @@ class SharedYieldCurveTests(unittest.TestCase):
             record['source_sha256'] = '2'*64
             specimen_uts(record, include_curve=True)
             self.assertEqual(calculate.call_count, 3)
-
-    def test_crossing_chooses_downward_root_and_never_bridges_a_gap(self):
-        # E=100 MPa means an offset-line slope of 1 MPa/pp and intercept zero.
-        x = np.arange(7., dtype=float)
-        fit = fit_engineering_curve(x, x + [2, 1, -1, 1, -1, 1, 2], smooth=False)
-        root, stress = _offset_yield_crossing({'engineering_fit': fit}, 100., .2, .1, 6.)
-        self.assertAlmostEqual(root, 1.5)
-        self.assertAlmostEqual(stress, 1.5)
-        root, _ = _offset_yield_crossing({'engineering_fit': fit}, 100., .2, 2., 6.)
-        self.assertAlmostEqual(root, 3.5)
-        gap = fit_engineering_curve([0., 1., np.nan, 3., 4.], [2., 2., np.nan, 2., 3.], smooth=False)
-        with self.assertRaisesRegex(ValueError, 'no valid'):
-            _offset_yield_crossing({'engineering_fit': gap}, 100., .2, .1, 4.)
 
     def test_unresolved_peak_does_not_remove_offset_yield_support(self):
         record = synthetic_record(smooth=False)
@@ -116,7 +122,7 @@ class SharedYieldCurveTests(unittest.TestCase):
                 self.assertEqual(p['Fitted E (GPa)'], baseline['Fitted E (GPa)'])
                 self.assertEqual(p['Yield status'], 'resolved')
                 self.assertTrue(.5 < p['Yield strain (%)'] < .9)
-                stress = evaluate_engineering_fit(fit['engineering_fit'], p['Yield strain (%)'])[0]
+                stress = np.interp(p['Yield strain (%)'], calc['strain_pct'], calc['stress_mpa'])
                 self.assertAlmostEqual(float(stress), p['Yield (MPa)'], places=8)
                 self.assertAlmostEqual(p['Yield (MPa)'], 1000*p['Fitted E (GPa)']
                     * (p['Yield strain (%)']/100-.002) + p['Elastic intercept (MPa)'], places=8)
@@ -130,11 +136,11 @@ class SharedYieldCurveTests(unittest.TestCase):
 
     def test_review_plot_preserves_gap_narrower_than_display_grid(self):
         from tensile_uts import fit_uts
-        x = np.array([0., .1, .2, .3, .4, np.nan, .40001, .5, .6, .7, .8])
-        y = 100.-100.*(x-.6)**2
+        x = 1 + np.array([0., .1, .2, .3, .4, np.nan, .40001, .5, .6, .7, .8])
+        y = 100.-100.*(x-1.6)**2
         fit = fit_uts(x, y, include_curve=True)
         figure = uts_inspection_figure({'strain_pct': x, 'stress_mpa': y}, fit, full_curve=True)
-        separator = 100.*np.log1p(.400005/100.)
+        separator = 100.*np.log1p(1.400005/100.)
         for name in ('Spline true stress', 'Spline derivative'):
             trace = next(trace for trace in figure.data if trace.name == name)
             rows = np.flatnonzero(np.isclose(np.asarray(trace.x), separator, rtol=0., atol=1e-12))

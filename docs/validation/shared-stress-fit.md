@@ -1,11 +1,17 @@
 # Shared engineering-stress fit: numerical checks
 
 The shared curve is fitted directly to measured engineering-strain locations.
-Its stress, analytic derivative, offset-line intersections and stationary roots
+Its stress, analytic derivative and stationary roots
 come from one cubic piecewise polynomial. No uniform-grid resampling, separate
 derivative smoothing or integration anchor is involved. Acquisition segments
 remain separate. Smoothing off uses piecewise-linear measured stress; a corner
 has no unique derivative and supplies no artificial stationary root.
+
+The current application fits only the plastic region (≥0.2% true plastic strain),
+with default strength 20. Elastic modulus and offset yield use the original
+raw-data calculation, independently of the spline. Explicit saved strengths
+are preserved. The full-domain experiments below document the earlier design
+and its limitations; they are not validation of the current plastic-only policy.
 
 ## Method and controls
 
@@ -95,8 +101,9 @@ take seconds per specimen and produce unstable derivatives despite a small
 stress residual. A substantially larger strength reduced both fitting time
 and near-peak derivative fluctuations while retaining close stress agreement
 there, but increased residuals in the elastic window and shifted offset yield.
-Consequently the current default is not validated for generic instrument data;
-changing it globally is pending review of the local noise allowances.
+This motivated restricting the spline to plastic flow and restoring raw-data
+yield calculation. Strength 20 remains an empirical setting requiring review
+for other acquisition conditions.
 
 Inspect residuals by region, not only across the full curve. A direct
 raw-reading RMS is `sqrt(mean((f(x_i) - stress_i)^2))` over finite original
