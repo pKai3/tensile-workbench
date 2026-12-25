@@ -17,7 +17,7 @@ from tensile_selection import DATA_MODES, property_allowed, specimen_id
 from tensile_plot_theme import apply_plot_theme
 
 
-FIT_LAYERS = {'measured', 'fit_points', 'elastic_fit', 'offset', 'yield_calc', 'yield_instron'}
+FIT_LAYERS = {'measured', 'analysis_curve', 'fit_points', 'elastic_fit', 'offset', 'yield_calc', 'yield_instron'}
 
 
 def yield_fit_figure(record, calculation, *, crop_range=None, reviewed=False):
@@ -32,16 +32,18 @@ def yield_fit_figure(record, calculation, *, crop_range=None, reviewed=False):
     # Include neighbours at crop boundaries and insert a gap between disjoint
     # runs, so reducing the display payload never draws invented connections.
     left, right = crop_range or figure.layout.xaxis.range
-    measured = next(trace for trace in figure.data if trace.meta['inspector_layer'] == 'measured')
-    x, y = np.asarray(measured.x, float), np.asarray(measured.y, float)
-    keep = np.isfinite(x) & (x >= left) & (x <= right)
-    keep = keep | np.r_[False, keep[:-1]] | np.r_[keep[1:], False] if len(keep) else keep
-    ids = np.flatnonzero(keep)
-    gaps = np.flatnonzero(np.diff(ids) > 1) + 1
-    measured.x = np.insert(x[ids], gaps, np.nan)
-    measured.y = np.insert(y[ids], gaps, np.nan)
-    measured.connectgaps = False
-    measured.line.simplify = True
+    for trace in figure.data:
+        if trace.meta['inspector_layer'] not in ('measured', 'analysis_curve'):
+            continue
+        x, y = np.asarray(trace.x, float), np.asarray(trace.y, float)
+        keep = np.isfinite(x) & (x >= left) & (x <= right)
+        keep = keep | np.r_[False, keep[:-1]] | np.r_[keep[1:], False] if len(keep) else keep
+        ids = np.flatnonzero(keep)
+        gaps = np.flatnonzero(np.diff(ids) > 1) + 1
+        trace.x = np.insert(x[ids], gaps, np.nan)
+        trace.y = np.insert(y[ids], gaps, np.nan)
+        trace.connectgaps = False
+        trace.line.simplify = True
     p = calculation['properties']
     r2 = p['Elastic fit R2']
     label = f'R² = {r2:.5f}' if np.isfinite(r2) else 'R² unavailable'
@@ -101,14 +103,15 @@ class GroupYieldReview:
         self.status = w.HTML()
         colors = FIT_REVIEW_COLORS
         legend = ' &nbsp; '.join(layer_swatch(colors[role], symbol, dash) + ' ' + label for label, role, symbol, dash in [
-            ('Measured CSV', 'measured', None, None), ('Fit points', 'fit', 'circle', None),
+            ('Measured CSV', 'measured', None, None), ('Analysis curve (when processed)', 'fit', None, None), ('Fit points', 'fit', 'circle', None),
             ('Elastic fit', 'fit', None, 'dash'), ('0.2% offset', 'criterion', None, 'dash'),
             ('Calc YS', 'criterion', 'diamond', None), ('Instron YS', 'instron', 'diamond-open', None)])
         self.grid = w.GridBox(layout=w.Layout(width='100%', min_width='0', grid_gap='14px',
                                               grid_template_columns='repeat(3, minmax(0, 1fr))'))
         self.plot = w.VBox(layout=w.Layout(width='100%', min_width='0'))
         review_help = help_widget(w, 'Reviewing yield fits', '<p>Compare the saved yield fits for one sample group. R² describes agreement inside the '
-                   'selected interval; check the fitted line against the surrounding curve too. '
+                   'selected raw interval; check the fitted line against the surrounding curve too. '
+                   'Calc YS intersects the offset line with the shared analysis curve. '
                    'Use <b>Inspect / adjust</b> to open the specimen inspector. '
                    'Exclusions remain visible for review and are labelled on each card.</p>')
         extent_controls = []
@@ -119,7 +122,7 @@ class GroupYieldReview:
                 options=[('UTS zoom', 'zoom'), ('Stress focus', 'focus'), ('Full curve', 'full')],
                 value='zoom', style={'button_width': '98px'},
                 layout=w.Layout(width='auto', max_width='100%'),
-                tooltips=['Zoom in around UTS and the crossing',
+                tooltips=['Zoom in around the calculated UTS',
                           'Keep the full strain range and focus the stress scale around UTS',
                           'Show the whole recorded curve in true coordinates'])
             self.uts_extent.observe(self._extent_changed, names='value')
@@ -134,7 +137,7 @@ class GroupYieldReview:
             self.uts_engineering.observe(self._engineering_changed, names='value')
             self.uts_full_note = w.HTML('<small>After necking, the converted trace is nominal true stress, '
                                         'not the local stress in the neck. Stress is shown over the full recording; '
-                                        'the derivative ends shortly after UTS in both fit methods.</small>',
+                                        'the derivative is evaluated only on supported analysis-curve intervals.</small>',
                                         layout=w.Layout(display='none'))
             self._uts_manual_axes = {}
             limits_panel = self._build_uts_axis_controls()
@@ -172,9 +175,14 @@ class GroupYieldReview:
     def _uts_legend(self):
         colors = {**FIT_REVIEW_COLORS, 'instron': INSTRON_UTS_COLOR,
                   'engineering': ENGINEERING_STRESS_COLOR}
-        layers = [('Raw true stress', 'measured', 'circle', None),
-                  ('Fitted true stress', 'fit', None, None),
-                  ('Fitted derivative', 'criterion', None, 'dash'),
+        settings = self._draft_settings or self._saved_settings or UTS_DEFAULTS
+        layers = [('Raw true stress', 'measured', 'circle', None)]
+        if any(settings[key] for key in ('smooth', 'despike', 'median')):
+            layers.append(('Spline true stress' if settings['smooth'] else 'Filtered true stress', 'fit', None, None))
+        derivative = ('Spline derivative' if settings['smooth'] else
+                      'Filtered-stress derivative' if settings['despike'] or settings['median'] else
+                      'Raw-stress derivative')
+        layers += [(derivative, 'criterion', None, 'dash'),
                   ('Calc UTS', 'criterion', 'triangle-up', None),
                   ('Instron UTS', 'instron', 'triangle-up-open', None)]
         if self.uts_engineering.value:
@@ -293,14 +301,9 @@ class GroupYieldReview:
             return w.BoundedFloatText(value=UTS_DEFAULTS[key], min=bounds[0], max=bounds[1],
                 step=step, description=label, style=style, layout=w.Layout(width='220px'))
         self.uts_controls = {
-            'domain': w.Dropdown(options=[('True plastic strain (original WH method)', 'plastic'),
-                ('Engineering strain (alternate stress fit)', 'engineering')], value=UTS_DEFAULTS['domain'],
-                description='UTS fit method:', style=style, layout=w.Layout(width='min(100%, 480px)')),
-            'smooth': w.Checkbox(description='Polynomial smoothing', value=UTS_DEFAULTS['smooth'],
+            'smooth': w.Checkbox(description='Spline smoothing', value=UTS_DEFAULTS['smooth'],
                                  indent=False, layout=w.Layout(width='auto')),
-            'window_pct': value('window_pct', 'Polynomial window (pp):', (.05, 5), .05),
-            'poly_order': w.Dropdown(options=range(1, 6), value=2, description='Polynomial order:',
-                                     style=style, layout=w.Layout(width='160px')),
+            'smoothing_strength': value('smoothing_strength', 'Smoothing strength (×):', (.01, 100), .1),
             'modulus_gpa': value('modulus_gpa', 'Modulus (GPa):', (1, 1000), 1.),
             'despike': w.Checkbox(description='Hampel despiking', indent=False, layout=w.Layout(width='auto')),
             'despike_window': value('despike_window', 'Hampel window (pp):', (.05, 5), .05),
@@ -327,15 +330,19 @@ class GroupYieldReview:
         c = self.uts_controls
         self._sync_uts_controls()
         return w.VBox([
-            w.HTML('<b>Smoothing &amp; filters</b> · Shared by Calc UTS, work hardening and Considère. '
+            w.HTML('<b>Smoothing &amp; filters</b> · Shared by yield, UTS, work hardening and Considère. '
                    'Groups inherit the analysis defaults unless you save an override.'),
-            control_row(w, [self.uts_scope, c['domain'], help_widget(w, 'UTS fit methods',
-                'True plastic strain uses the original work-hardening derivative to reconstruct stress. '
-                'Engineering strain smooths the measured engineering stress directly, starting at 0.20% true plastic strain. '
-                'Both use the modulus to identify the plastic region and locate the Considère crossing. '
-                'Window widths are in strain percentage points. '
-                'For standalone work hardening and landmark derivatives the strain basis remains true plastic strain.')]),
-            control_row(w, [c['smooth'], c['window_pct'], c['poly_order'], c['modulus_gpa']]),
+            control_row(w, [self.uts_scope, help_widget(w, 'Shared stress curve',
+                'Original engineering stress passes through the optional stress filters, then a cubic smoothing spline. '
+                'Yield intersections, UTS and derivatives use that same curve. The elastic modulus fit still uses raw measurements. '
+                'Local noise estimates weight the fit so regions with different stress scatter have different allowances. '
+                'Strength multiplies this estimated measurement-noise allowance. Larger values permit more stress residual '
+                'and usually a smoother derivative, but can bias yield or the peak. '
+                'Repeated strain readings use their mean stress in the analysis curve. '
+                'With spline smoothing off, prepared samples are joined linearly; with all filters off, no stress filter is applied. '
+                'The modulus converts the shared curve to plastic-strain coordinates for hardening. '
+                'Hampel and median widths are in engineering-strain percentage points.')]),
+            control_row(w, [c['smooth'], c['smoothing_strength'], c['modulus_gpa']]),
             control_row(w, [c['despike'], c['despike_window'], c['despike_sigma']]),
             control_row(w, [c['median'], c['median_window']]),
             control_row(w, [self.uts_preview, self.uts_apply, self.uts_reset, self.uts_clear]), self.uts_status],
@@ -343,7 +350,7 @@ class GroupYieldReview:
 
     def _sync_uts_controls(self, _=None):
         c = self.uts_controls
-        c['window_pct'].disabled = c['poly_order'].disabled = not c['smooth'].value
+        c['smoothing_strength'].disabled = not c['smooth'].value
         c['despike_window'].disabled = c['despike_sigma'].disabled = not c['despike'].value
         c['median_window'].disabled = not c['median'].value
         if not self._uts_sync and self._saved_settings is not None:
@@ -501,7 +508,7 @@ class GroupYieldReview:
                 # Keep full strain, but don't let the large early hardening
                 # rate flatten the part of the stress curve around necking.
                 anchors = [float(v) for trace in figure.data
-                           if trace.name in ('Calc UTS crossing', 'Instron UTS')
+                           if trace.name in ('Calc UTS', 'Instron UTS')
                            for v in trace.y if np.isfinite(v) and v > 0]
                 if not anchors:
                     stress = [float(v) for trace in figure.data if trace.name == 'Raw true stress'
@@ -523,6 +530,8 @@ class GroupYieldReview:
 
     @busy('Loading group fits…')
     def render(self):
+        if self.uts:
+            self.legend.value = self._legend_markup(self._uts_legend())
         self._dispose()
         self.dirty = False
         token = self.generation = uuid.uuid4().hex

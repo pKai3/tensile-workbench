@@ -26,7 +26,7 @@ from tensile_override_view import SavedOverridesView
 from tensile_activity import BusyOverlay, busy
 from tensile_instron import InstronSummaries
 from tensile_tables import property_tables, PropertyTablesView, specimen_review_mask
-from tensile_properties import specimen_calculation
+from tensile_properties import specimen_calculation, specimen_uts
 from tensile_fracture import (endpoint_available, validate_failure_override, manual_failure_endpoint,
                               automatic_fracture_endpoint, fracture_curve)
 from tensile_gauge import gauge_record, group_policy, group_basis_label, migrate_group_gauges, validate_group_policy
@@ -123,8 +123,8 @@ def graph_menu_options(graphs):
 
 FAMILIES = [
     ("Landmark-derived work hardening", "work_hardening_landmark"),
-    ("Original work hardening", "work_hardening"),
-    ("Compare both work-hardening methods", "work_hardening_comparison"),
+    ("Mean specimen work hardening", "work_hardening"),
+    ("Compare work-hardening averages", "work_hardening_comparison"),
     ("Considère criterion", CONSIDERE),
     (SPECIMEN_LABEL, CONSIDERE_SPECIMEN),
     (OVERLAY_LABEL, CONSIDERE_OVERLAY),
@@ -388,7 +388,8 @@ class PreviewSession:
 
     def fit_signature(self, groups=None):
         from tensile_settings import UTS_GROUP_OVERRIDES
-        policy = {**fit_policy(self.project)}
+        from tensile_uts import UTS_METHOD
+        policy = {**fit_policy(self.project), 'stress_fit_method': UTS_METHOD}
         if groups is None:
             policy['uts_processing'] = self.uts_settings()
             policy[UTS_GROUP_OVERRIDES] = self.project.get(UTS_GROUP_OVERRIDES, {})
@@ -423,9 +424,11 @@ class PreviewSession:
     def fit_provenance(self, state):
         ids = {specimen_id(r) for group in self.visible_groups(state['groups']) for r in self._load(group)}
         from tensile_settings import UTS_GROUP_OVERRIDES
+        from tensile_uts import UTS_METHOD
         return {'yield_r2_warning': self.project.get('yield_r2_warning', .98),
+                'stress_fit_method': UTS_METHOD,
                 'uts_processing': self.uts_settings(),
-                UTS_GROUP_OVERRIDES: {g: value for g, value in self.project.get(UTS_GROUP_OVERRIDES, {}).items()
+                UTS_GROUP_OVERRIDES: {g: self.uts_settings(g) for g in self.project.get(UTS_GROUP_OVERRIDES, {})
                                       if g in self.visible_groups(state['groups'])},
                 'specimen_fit_overrides': {k: v for k, v in self.project.get('specimen_fit_overrides', {}).items() if k in ids},
                 'specimen_fit_history': [event for event in self.project.get('specimen_fit_history', []) if event['specimen_id'] in ids],
@@ -449,7 +452,7 @@ class PreviewSession:
 
     def defaults(self, graph_index=0):
         result = deepcopy(self.project["graphs"][graph_index]["settings"])
-        result['poly_order'] = self.uts_settings()['poly_order']
+        result.pop('poly_order', None)
         for key, value in {**PROPERTY_DEFAULTS, **GROUP_DEFAULTS, **NECKING_DEFAULTS, **PLOT_DISPLAY_DEFAULTS}.items():
             result.setdefault(key, deepcopy(value))
         result.setdefault("considere_min_true_strain", 0.0)
@@ -760,17 +763,14 @@ class PreviewSession:
         raise ValueError('Specimen is no longer available in this analysis. Refresh the tables.')
 
     def _wh_settings(self, state, spec):
-        overrides = spec.get("youngs_modulus_overrides", {}) if state["respect_modulus_overrides"] else {}
+        defaults = self.uts_settings()
         def filters(uts):
-            return {
-                'despike_enabled': uts['despike'], 'despike_window_percent': uts['despike_window'],
-                'despike_sigma': uts['despike_sigma'], 'median_filter_enabled': uts['median'],
-                'median_filter_window_percent': uts['median_window'], 'smooth_enabled': uts['smooth'],
-                'smooth_window_percent': uts['window_pct'], 'poly_order': uts['poly_order'],
-            }
+            return {'processing': uts}
         return {
-            'youngs_modulus_mpa': state['modulus_gpa'] * 1000,
-            'youngs_modulus_overrides': {g: value for g, value in overrides.items() if g in state['groups']},
+            'youngs_modulus_mpa': defaults['modulus_gpa'] * 1000,
+            'youngs_modulus_overrides': {g: self.uts_settings(g)['modulus_gpa'] * 1000
+                                        for g in state['groups']
+                                        if self.uts_settings(g)['modulus_gpa'] != defaults['modulus_gpa']},
             'min_plastic_strain_percent': state['min_plastic_strain'],
             'num_points': state['wh_points'],
             'wh_filter_settings': filters(self.uts_settings()),
@@ -823,8 +823,8 @@ class PreviewSession:
 
     def _preview_context(self, state, *, resolve_variables=True):
         """Normalize a plot request and identify its numerical inputs."""
-        state = {**state, 'group_order': state.get('group_order', []),
-                 'poly_order': self.uts_settings()['poly_order']}
+        state = {**state, 'group_order': state.get('group_order', [])}
+        state.pop('poly_order', None)
         state.pop('properties_by_group_order', None)
         self._validate(state)
         if state['family'] in CONSIDERE_FAMILIES and 'considere_region' not in state:
@@ -1032,6 +1032,9 @@ class PreviewSession:
                               group_order=state.get('group_order', []))
                 wh = {**self._wh_settings(state, spec),
                       'specimen_labels': {g: e.scatter_specimen_labels(rows) for g, rows in shape_records.items()}}
+                if family.startswith('work_hardening') and family not in CONSIDERE_FAMILIES:
+                    wh['specimen_fits'] = {g: [specimen_uts(record, include_curve=True) for record in rows]
+                                          for g, rows in shape_records.items()}
                 if family in (GROUP_FAMILY, SPECIMEN_FAMILY):
                     renderer = render_specimen_properties if family == SPECIMEN_FAMILY or state.get('properties_by_group_level') == 'specimen' else render_group_properties
                     from tensile_measured_properties import reduction_area_values
@@ -1057,11 +1060,11 @@ class PreviewSession:
                     fig = e.render_work_hardening_plot(curves, use_supplied_endpoint=True, **common, **wh)
                 elif family == "work_hardening_representative":
                     loading = {g: [e.uniform_curve(item['record'])] for g, item in representatives.items()}
-                    support = {g: (prepeak_specimen_curve(e, item['record']) or {}).get('derivative_support')
-                               for g, item in representatives.items()}
+                    wh['specimen_fits'] = {g: [specimen_uts(item['record'], include_curve=True)]
+                                          for g, item in representatives.items()}
                     fig = e.render_work_hardening_plot(loading, **{**common, 'show_individual': False}, **wh,
                         representative_labels={g: item['label'] for g, item in representatives.items()},
-                        representative_support=support, use_supplied_endpoint=True)
+                        use_supplied_endpoint=True)
                 elif family == "work_hardening_landmark":
                     fig = e.render_landmark_work_hardening_plot(models, curves, use_supplied_endpoint=True,
                         log_y=state.get('landmark_wh_log_y', False), uts_error_bars=state.get('landmark_wh_uts_bars', False),
@@ -1784,22 +1787,19 @@ class TensileWorkbench:
                 tail.set_title(0, "Pointwise fitted tail")
                 local.append(tail)
             if wh:
-                local += [self.controls[k] for k in ("wh_points", "modulus_gpa", "respect_modulus_overrides", "min_plastic_strain")]
-                processing = w.HTML('Smoothing and filters are shared. Edit the defaults or a group override '
-                                    'under <b>Group UTS fits</b>.')
-                modulus = w.Accordion(children=[w.VBox([self.override_group, self.override_e_enabled, self.override_e, self.override_button])], selected_index=None)
-                modulus.set_title(0, "Per-group WH modulus")
+                local += [self.controls[k] for k in ("wh_points", "min_plastic_strain")]
+                processing = w.HTML('Stress and its derivative share one engineering-stress fit. Edit the defaults or a group override '
+                                    'under <b>Group UTS fits</b>, including the shared modulus for plastic-strain conversion.')
                 if family == CONSIDERE:
-                    local += [w.HTML("Group stress is averaged after stage alignment. The dashed line is derived "
-                                     "from that group curve. The Calc UTS marker reports the group landmark, "
-                                     "not necessarily a crossing. Faint specimen traces keep their original strains."),
-                              processing, modulus]
+                    local += [w.HTML("The aligned group curve is fitted once; its stress and derivative use that same fit. "
+                                     "A crossing is shown only when the curve supports an interior maximum. "
+                                     "Faint specimen traces reuse their individual fits at their original strains."),
+                              processing]
                 elif family in CONSIDERE_FAMILIES:
-                    local += [w.HTML("The solid line includes the elastic loading curve before the fit starts. "
-                                     "Where the fit has support, stress and slope use the Calc UTS fit. "
-                                     "The modulus and minimum plastic strain only control where the dashed line starts."), processing, modulus]
+                    local += [w.HTML("Stress and slope reuse the same engineering-stress curve as Calc UTS. "
+                                     "The shared modulus and minimum plastic strain control where the dashed line starts."), processing]
                 else:
-                    local += [processing, modulus]
+                    local += [processing]
             if family in ("work_hardening_representative", CONSIDERE):
                 local.append(w.HTML('Representative plots use the specimen selected in '
                                     '<b>Representative tensile curves → Settings</b>.'))
@@ -1968,7 +1968,7 @@ class TensileWorkbench:
             'gallery_sizing': 'Use a consistent width, or let each row fill the available space.',
             'landmark_points': 'Number of plotting-grid points in each aligned curve stage; raw measurements are retained.',
             'pointwise_points': 'Number of strain-grid points used for the pointwise tensile average.',
-            'wh_points': 'Number of points on the common true plastic-strain grid for work hardening.',
+            'wh_points': 'Display sampling density for work hardening. Does not change the shared fitted curve or its derivative.',
             'modulus_gpa': 'Elastic modulus used to calculate plastic strain for work hardening; does not change specimen elastic fits.',
             'min_plastic_strain': 'Start work-hardening plots at this true plastic strain, in percent.',
             'tail_enabled': 'Extend the pointwise tensile mean using the fitted terminal segment. Does not change specimen fracture selections.',
@@ -2016,7 +2016,6 @@ class TensileWorkbench:
 
     def state(self):
         state = {key: control.value for key, control in self.controls.items()}
-        state['poly_order'] = self.session.uts_settings()['poly_order']
         state['considere_manual_max_true_strain'] = state['considere_max_true_strain']
         state['considere_manual_min_true_strain'] = state['considere_min_true_strain']
         state['considere_overview_x_min_auto'] = self.considere_overview_x_min_auto.value

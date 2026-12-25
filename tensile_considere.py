@@ -1,13 +1,11 @@
-"""Considère diagnostic of the measured pre-peak landmark mean."""
+"""Considère diagnostics from shared specimen and chosen-mean engineering fits."""
 from collections import Counter
 from textwrap import fill
 
 import numpy as np
 
 from tensile_order import ordered_groups
-from tensile_selection import record_mode
 from tensile_properties import specimen_uts
-from tensile_uts import evaluate_uts_fit
 
 FAMILY = 'work_hardening_considere'
 SPECIMEN_FAMILY = 'work_hardening_considere_specimen'
@@ -26,7 +24,7 @@ DETAIL_INK = '#566473'
 METRICS = (
     ('group', 'Group'), ('modulus_gpa', 'E (GPa)'), ('uts_strain', 'True strain at UTS (%)'),
     ('uts_stress', 'True stress at UTS (MPa)'), ('uts_rate', 'Hardening at UTS (MPa)'),
-    ('uts_residual', 'Residual at UTS (MPa)'), ('intersection', 'Predicted necking strain (%)'),
+    ('uts_residual', 'Residual at UTS (MPa)'), ('intersection', 'Considère crossing true strain (%)'),
     ('derivative_mae', 'Median derivative difference (MPa)'), ('status', 'Status'),
 )
 
@@ -48,158 +46,74 @@ def first_necking_crossing(x, residual):
     return None
 
 
-def matched_fit_result(fit, end, modulus, *, loading, points=800, min_plastic=0.):
-    """Use the specimen's preprocessing fit for both traces without shifting it."""
-    start = max(0., float(fit['curve'][0][0]))
-    if not start < end:
+def matched_fit_result(fit, end, modulus, *, loading=None, points=800, min_plastic=0., engine=None):
+    """Use one engineering fit for both true stress and total-strain hardening."""
+    if engine is None:
+        import tensile_core as engine
+    response = engine.fitted_true_response(fit, youngs_modulus_mpa=modulus,
+        num_points=points, min_plastic_strain_percent=min_plastic, end=end)
+    if response is None:
         return None
-    eng = np.linspace(start, end, max(int(points), 2))
-    # Include a sample inside the local peak segment so the display resolves the crossing.
-    before = (max(start, fit['peak_polynomial'][0]) + end) / 2
-    eng = np.unique(np.append(eng, before))
-    engineering, slope = evaluate_uts_fit(fit, eng)
-    factor = 1 + eng / 100
-    strain = np.log1p(eng / 100)
-    stress = factor * engineering
-    residual = factor**2 * (100*slope)
-    rate = stress + residual
-    if residual[-1] != 0.:
-        raise ValueError('The preprocessing fit is not stationary at Calc UTS.')
-    if min_plastic:
-        rate[:-1] = np.where((strain-stress/modulus)[:-1]*100 >= min_plastic, rate[:-1], np.nan)
-    numeric = np.gradient(stress, strain)
+    x, stress = response['strain'], response['stress']
+    rate = np.where(response['plastic_strain_unmasked'] >= min_plastic, response['rate'], np.nan)
+    numeric = np.gradient(stress, x / 100)
     delta = np.abs(rate[1:-1] - numeric[1:-1])
     derivative_mae = float(np.median(delta[np.isfinite(delta)])) if np.isfinite(delta).any() else None
-    x = strain*100
-    loading_x, loading_y = map(np.asarray, loading)
-    early = np.isfinite(loading_x) & np.isfinite(loading_y) & (loading_x > -100) & (loading_x < start)
-    prefix, indices = np.unique(loading_x[early], return_index=True)
-    prefix_true = 100 * np.log1p(prefix/100)
-    keep = prefix_true < x[0]
-    x = np.r_[prefix_true[keep], x]
-    stress = np.r_[(loading_y[early][indices] * (1 + prefix/100))[keep], stress]
-    rate = np.r_[np.full(np.count_nonzero(keep), np.nan), rate]
+    resolved = response['resolved_uts']
+    at_uts = bool(resolved and np.isfinite(rate[-1]))
+    residual = float(rate[-1] - stress[-1]) if at_uts else None
+    smooth = fit.get('settings', {}).get('smooth', True)
+    # The spline root itself defines the crossing; evaluate its actual residual
+    # without setting a derivative to zero to make the traces meet.
+    crossing = float(x[-1]) if resolved and smooth and at_uts else None
+    status = ('Shared fitted engineering maximum' if crossing is not None else
+              'Raw engineering maximum; derivative undefined at a corner' if resolved and not smooth else
+              'Fitted maximum lies outside the displayed hardening support' if resolved else
+              'No resolved fitted UTS: ' + fit.get('reason', 'no supported descending crossing'))
     return {'strain': x, 'stress': stress, 'rate': rate, 'modulus_gpa': modulus / 1000,
-            'uts_strain': float(x[-1]), 'uts_stress': float(stress[-1]), 'uts_rate': float(rate[-1]),
-            'uts_residual': float(residual[-1]), 'intersection': float(x[-1]), 'derivative_mae': derivative_mae,
-            'status': 'Calc UTS crossing'}
+            'uts_strain': float(x[-1]) if resolved else np.nan,
+            'uts_stress': float(stress[-1]) if resolved else np.nan,
+            'uts_rate': float(rate[-1]) if at_uts else None, 'uts_residual': residual,
+            'intersection': crossing, 'derivative_mae': derivative_mae, 'status': status}
 
 
 def compute_considere(engine, landmark, *, youngs_modulus_mpa, **settings):
-    """Combine the unsmoothed landmark stress with its smoothed plastic derivative.
+    """Transform the same specimen or chosen-mean fit used for work hardening.
 
-    Evaluate both on one total-strain grid. The corresponding plastic query is
-    based on the original stress curve, not the filtered stress used to obtain
-    its derivative. Keep the stress curve even where hardening is unavailable.
+    Total true-strain hardening is evaluated directly by the chain rule. It
+    is not obtained by filtering a plastic derivative and interpolating it
+    against a different stress curve. Post-UTS samples support the fit only.
     """
     if landmark is None:
         return None
-    E = youngs_modulus_mpa
-    end = float(landmark['knots'][2])
-    peak = float(landmark['mean_uts'])
-    if not np.isfinite(E) or E <= 0:
-        raise ValueError('The work-hardening elastic modulus must be positive and finite.')
-    if not np.isfinite(end) or not np.isfinite(peak) or end <= -100:
-        return None
-    if 'uts_fit' in landmark:
-        return matched_fit_result(landmark['uts_fit'], end, E, loading=(landmark['x'], landmark['y']),
-            points=settings.get('num_points', 800), min_plastic=settings.get('min_plastic_strain_percent', 0.))
-    eng, stress_eng = np.asarray(landmark['x']), np.asarray(landmark['y'])
-    valid = np.isfinite(eng) & np.isfinite(stress_eng) & (eng > -100) & (eng < end)
-    eng, indices = np.unique(eng[valid], return_index=True)
-    strain = np.log1p(np.append(eng, end) / 100)
-    stress = np.append(stress_eng[valid][indices], peak) * (1 + np.append(eng, end) / 100)
-    if len(strain) < 2:
-        return None
-
-    wh = engine.compute_landmark_work_hardening_curve(landmark, youngs_modulus_mpa=E, **settings)
-    plastic = strain - stress / E
-    # Add the hardening grid knots on every overlapping segment. On each
-    # segment plastic strain and true stress are linear in total true strain.
-    # This makes crossings of the interpolated curves resolvable without
-    # depending on the landmark grid density or extrapolating at UTS.
-    knots = [strain]
-    if wh is not None:
-        wh_p, theta_p, _ = wh
-        wh_p = np.asarray(wh_p) / 100
-        theta_p = np.asarray(theta_p)
-        denominator = 1 + theta_p / E
-        theta = np.divide(theta_p, denominator, out=np.full_like(theta_p, np.nan, dtype=float),
-                          where=np.isfinite(theta_p) & (denominator > 0))
-        for j, (p0, p1) in enumerate(zip(plastic[:-1], plastic[1:])):
-            if p0 == p1:
-                continue
-            low, high = sorted((p0, p1))
-            inner = wh_p[wh_p.searchsorted(low, 'right'):wh_p.searchsorted(high, 'left')]
-            if len(inner):
-                f = (inner - p0) / (p1 - p0)
-                knots.append(strain[j] + f * (strain[j + 1] - strain[j]))
-    x = np.unique(np.concatenate(knots))
-    sigma = np.interp(x, strain, stress)
-    rate = np.full_like(x, np.nan)
-    derivative_mae = None
-    if wh is not None:
-        # Both transforms are dimensionless; the only percent conversion is
-        # the supplied WH grid above and the display grid at the end.
-        p = x - sigma / E
-        # Ignore only floating-point roundoff at exact endpoints.
-        tol = 8 * np.finfo(float).eps
-        p = np.where(np.abs(p - wh_p[0]) <= tol, wh_p[0], p)
-        p = np.where(np.abs(p - wh_p[-1]) <= tol, wh_p[-1], p)
-        rate = np.interp(p, wh_p, theta, left=np.nan, right=np.nan)
-        # Match the WH peak guard, which stops at the first maximum engineering
-        # stress (in sorted loading order), even if alignment overshoots UTS.
-        prepeak_eng = stress_eng[valid][indices]
-        i_peak = np.argmax(np.append(prepeak_eng, peak))
-        if not landmark.get('calc_uts_endpoint'):
-            rate[x > strain[i_peak]] = np.nan
-        # Numerical check on the original total true stress curve, excluding
-        # endpoints; this is a diagnostic, not a replacement for smoothing.
-        rate_at_input = rate[np.searchsorted(x, strain)]
-        numeric = np.gradient(stress, strain)
-        overlap = np.isfinite(rate_at_input[1:-1]) & np.isfinite(numeric[1:-1])
-        if overlap.any():
-            derivative_mae = float(np.median(np.abs(rate_at_input[1:-1][overlap] - numeric[1:-1][overlap])))
-    residual = rate - sigma
-    x *= 100
-    intersection = first_necking_crossing(x, residual)
-    have_rate = bool(np.isfinite(rate).any())
-    at_uts = bool(np.isfinite(rate[-1]))
-    status = ('Hardening unavailable' if not have_rate else
-              'Hardening does not reach UTS' if not at_uts else
-              'No descending crossing in overlap' if intersection is None else 'Crossing observed')
-    return {'strain': x, 'stress': sigma, 'rate': rate,
-            'modulus_gpa': E / 1000, 'uts_strain': float(x[-1]), 'uts_stress': float(sigma[-1]),
-            'uts_rate': float(rate[-1]) if at_uts else None,
-            'uts_residual': float(residual[-1]) if at_uts else None,
-            'intersection': intersection, 'derivative_mae': derivative_mae, 'status': status}
+    policy = engine.shared_curve_processing(settings.get('processing'), settings)
+    fit = engine.shared_landmark_fit(landmark, policy)
+    end = float(landmark['knots'][2]) if len(landmark.get('knots', ())) > 2 else None
+    return matched_fit_result(fit, end, youngs_modulus_mpa, engine=engine,
+        points=settings.get('num_points', 800), min_plastic=settings.get('min_plastic_strain_percent', 0.))
 
 
 def prepeak_specimen_curve(engine, record, *, include_fit=False):
+    """Carry the specimen's full shared fit into every WH/Considere view."""
+    fit = specimen_uts(record, include_curve=True)
+    if fit.get('engineering_fit') is None:
+        return None
+    curve = fit.get('curve')
+    if curve is None or len(curve[0]) < 2:
+        return None
+    end = fit.get('loading_end_pct', fit['strain_pct'])
+    if not np.isfinite(end):
+        return None
     x, y = engine.uniform_curve(record)
-    if len(x) > 1:
-        i = len(x) - 1
-        result = {'x': x, 'y': y, 'knots': (None, None, x[i]), 'mean_uts': y[i],
-                  'calc_uts_endpoint': True}
-        if include_fit:
-            result['uts_fit'] = specimen_uts(record, include_curve=True)
-            return result
-        acquisition = record.get('_measured_record', record).get('_acquisition', {})
-        if record_mode(record) != 'after_uts' and 'strain' in acquisition and 'stress' in acquisition:
-            first = specimen_uts(record)['bracket'][1]
-            tail_x = np.asarray(acquisition['strain'])[first:]
-            tail_y = np.asarray(acquisition['stress'])[first:]
-            # A clear load drop is not useful derivative support. Nor is
-            # post-peak data marked unusable by the specimen selection.
-            drop = np.flatnonzero(np.isfinite(tail_y) & (tail_y < .90 * y[i]))
-            stop = int(drop[0]) if len(drop) else len(tail_y)
-            endpoint = engine.fracture_endpoint(record)
-            if np.isfinite(endpoint.get('row_before', np.nan)):
-                stop = min(stop, max(0, int(endpoint['row_before']) - first))
-            if stop:
-                result['derivative_support'] = tail_x[:stop], tail_y[:stop]
-        return result
-    return None
+    if not len(x):
+        source_x, source_y = np.asarray(curve[0]), np.asarray(curve[1])
+        keep = np.isfinite(source_x) & (source_x <= end)
+        x, y = source_x[keep], source_y[keep]
+    if len(x) < 2:
+        return None
+    return {'x': x, 'y': y, 'knots': (None, None, end),
+            'mean_uts': fit['stress_mpa'], 'calc_uts_endpoint': np.isfinite(fit['strain_pct']),
+            'uts_fit': fit}
 
 
 def specimen_models(engine, records, group_label, swatches):
@@ -240,7 +154,12 @@ def plot_response(ax, group, label, result, color, *, overlay=False, legend=None
 
 def automatic_necking_window(data):
     """Frame all measured UTS strains, with room for the approach to necking."""
-    peaks = [float(curve['uts_strain']) for curve in data.values()]
+    peaks = [float(curve['uts_strain']) for curve in data.values() if np.isfinite(curve['uts_strain'])]
+    if not peaks:
+        # An unresolved maximum has no necking location. Frame available
+        # supported response without displaying a fabricated UTS marker.
+        return (min(float(curve['strain'][0]) for curve in data.values()),
+                max(float(curve['strain'][-1]) for curve in data.values()))
     earliest, latest = min(peaks), max(peaks)
     centre = float(np.median(peaks))
     data_start = min(float(curve['strain'][0]) for curve in data.values())
@@ -416,7 +335,7 @@ def render_considere(engine, models, *, title, region, color_map, name_overrides
         filters = (wh_filter_overrides or {}).get(group, wh_filter_settings)
         result = compute_considere(engine, item['landmark'], youngs_modulus_mpa=1000*data[group]['modulus_gpa'],
             min_plastic_strain_percent=min_plastic_strain_percent, num_points=num_points, **filters)
-        if result is not None and uts_error_bars:
+        if result is not None and uts_error_bars and np.isfinite(result['uts_strain']) and np.isfinite(result['uts_stress']):
             samples_by_group.setdefault(group, []).append((result['uts_strain'], result['uts_stress']))
         if result is not None and show_specimens:
             faint[key] = {**result, 'export_label': f"{item['sample_group']} · {item['label']}", 'specimen_id': key}
@@ -463,9 +382,10 @@ def render_considere(engine, models, *, title, region, color_map, name_overrides
     fig._considere_auto_base = (ax.get_xlim(), ax.get_ylim())
     detail_window = (necking_window if necking_window is not None else automatic_necking_window(axis_data)) if region != 'full' else None
     if side_by_side and necking_window is None:
-        peaks = [curve['uts_strain'] for curve in axis_data.values()]
-        detail_window = (max(min(c['strain'][0] for c in axis_data.values()),
-                             min(peaks) - max(.4, .062 * float(np.median(peaks)))), max(peaks) + .1)
+        peaks = [curve['uts_strain'] for curve in axis_data.values() if np.isfinite(curve['uts_strain'])]
+        if peaks:
+            detail_window = (max(min(c['strain'][0] for c in axis_data.values()),
+                                 min(peaks) - max(.4, .062 * float(np.median(peaks)))), max(peaks) + .1)
     window = detail_window if region == 'necking' else None
     if region != 'necking':
         left, right = ax.get_xlim()
@@ -497,18 +417,19 @@ def render_considere(engine, models, *, title, region, color_map, name_overrides
         ax.set_title('A   Full strain range', pad=10)
     else:
         ax.set_title(title, pad=32 if (faint or any(len(points) >= 2 for points in samples_by_group.values())) else 22)
-    caption = 'Solid: true stress   ·   Dashed: hardening   ·   ▲: Calc UTS'
+    marker_label = 'Calc UTS' if is_specimen or any(m.get('representative') for m in models.values()) else 'Fitted mean maximum'
+    caption = 'Solid: true stress   ·   Dashed: hardening   ·   ▲: ' + marker_label
     extra_caption = []
     if faint:
         extra_caption.append('Faint: individual specimens')
     if any(len(points) >= 2 for points in samples_by_group.values()):
-        extra_caption.append('UTS bars: ±1 specimen SD')
+        extra_caption.append('Bars: specimen UTS SD about the fitted-curve marker')
     if extra_caption:
         caption += '\n' + '   ·   '.join(extra_caption)
     if side_by_side:
         fig.text(.085, .90, caption.replace('\n', '   ·   '), fontsize=9, va='bottom')
         if not is_specimen and not any(m.get('representative') for m in models.values()):
-            fig.text(.085, .865, 'Stage-aligned group curves · group intersections are not forced to Calc UTS',
+            fig.text(.085, .865, 'Shared fit of the stage-aligned mean · its peak can differ from mean specimen UTS',
                      fontsize=9, va='bottom')
     else:
         ax.text(0, 1.015, caption, transform=ax.transAxes, fontsize=9, va='bottom')

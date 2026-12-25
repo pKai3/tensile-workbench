@@ -3,7 +3,8 @@ import numpy as np
 import json
 from tensile_selection import analysis_properties
 from tensile_uts import fit_uts, UTS_METHOD
-from tensile_settings import UTS_DEFAULTS
+from tensile_settings import UTS_DEFAULTS, uts_processing
+from tensile_curve_fit import evaluate_engineering_fit, engineering_fit_roots
 from tensile_fit import validate_override, validate_threshold
 from tensile_fracture import FRACTURE_METHOD, prepared_points, loading_curve, automatic_fracture_endpoint, fracture_endpoint, fracture_curve, fracture_audit, endpoint_available
 
@@ -308,12 +309,92 @@ def uts_measurements(record):
 
 
 def specimen_uts(record, *, include_curve=False):
+    """Reuse one full stress fit across property and inspection consumers."""
     # A manual fracture-elongation override must not change Calc UTS.
-    endpoint = automatic_fracture_endpoint(record.get('_measured_record', record))
+    measured = record.get('_measured_record', record)
+    endpoint = automatic_fracture_endpoint(measured)
     last = endpoint.get('row_before', np.nan)
-    return fit_uts(*uts_measurements(record),
-                   last_row=int(last) - 1 if np.isfinite(last) else endpoint.get('supplied_index'),
-                   include_curve=include_curve, **record.get('_uts_processing', UTS_DEFAULTS))
+    last_row = int(last) - 1 if np.isfinite(last) else endpoint.get('supplied_index')
+    settings = uts_processing({'uts_processing': record.get('_uts_processing', UTS_DEFAULTS)})
+    source = measured.get('source_sha256')
+    key = (source, json.dumps(settings, sort_keys=True), UTS_METHOD, FRACTURE_METHOD, last_row)
+    cached = measured.get('_shared_stress_fit') if source else None
+    if cached is not None and cached[0] == key:
+        result = cached[1]
+    else:
+        result = fit_uts(*uts_measurements(record), last_row=last_row, include_curve=True, **settings)
+        # Hashless synthetic records can be modified in place by callers.
+        if source:
+            measured['_shared_stress_fit'] = (key, result)
+    return result if include_curve else {k: v for k, v in result.items()
+                                         if k not in ('curve', 'engineering_fit')}
+
+
+
+def stress_fit_diagnostics(fit):
+    """Summarize independent fit pieces without inventing one global scale."""
+    pieces = fit.get('engineering_fit', {}).get('segments', ())
+    names = ('noise_model', 'noise_status', 'noise_sigma_mpa', 'noise_global_sigma_mpa',
+             'noise_sigma_min_mpa', 'noise_sigma_median_mpa', 'noise_sigma_max_mpa',
+             'noise_window_points', 'noise_global_fallback_points', 'residual_rms',
+             'residual_unweighted_rms', 'residual_sum_squares', 'residual_budget', 'knot_count')
+    audit = []
+    for piece in pieces:
+        item = {'strain_bounds_pct': list(map(float, piece['domain'])), 'points': len(piece['x'])}
+        for name in names:
+            value = piece.get(name)
+            item[name] = (value if isinstance(value, str) else
+                          float(value) if value is not None and np.isfinite(value) else None)
+        audit.append(item)
+    result = {name: pieces[0].get(name, 'Not estimated' if name in ('noise_model', 'noise_status') else np.nan)
+              for name in names} if len(pieces) == 1 else {}
+    if len(pieces) > 1:
+        counts = np.array([len(piece['x']) for piece in pieces], float)
+        local = []
+        for piece, count in zip(pieces, counts):
+            sigma = piece.get('noise_sigma_mpa', np.nan)
+            precision = np.asarray(piece.get('precision_weights', np.ones(int(count))), float)
+            if np.isfinite(sigma) and precision.shape == (int(count),) and np.all(precision > 0):
+                local.append(sigma / np.sqrt(precision))
+        noise = np.concatenate(local) if local else np.array([])
+        windows = {piece.get('noise_window_points', 0) for piece in pieces}
+        weighted = np.array([piece.get('residual_sum_squares', np.nan) for piece in pieces])
+        unweighted = np.array([piece.get('residual_unweighted_rms', np.nan) for piece in pieces])
+        result.update(noise_model='; '.join(dict.fromkeys(piece.get('noise_model', 'Not estimated') for piece in pieces)),
+                      noise_status='; '.join(dict.fromkeys(piece.get('noise_status', 'Not estimated') for piece in pieces)),
+                      noise_sigma_mpa=np.nan, noise_global_sigma_mpa=np.nan,
+                      noise_sigma_min_mpa=float(noise.min()) if len(noise) else np.nan,
+                      noise_sigma_median_mpa=float(np.median(noise)) if len(noise) else np.nan,
+                      noise_sigma_max_mpa=float(noise.max()) if len(noise) else np.nan,
+                      noise_window_points=next(iter(windows)) if len(windows) == 1 else np.nan,
+                      noise_global_fallback_points=sum(piece.get('noise_global_fallback_points', 0) for piece in pieces),
+                      residual_rms=float(np.sqrt(weighted.sum()/counts.sum())),
+                      residual_unweighted_rms=float(np.sqrt(np.sum(counts*unweighted**2)/counts.sum())))
+    result['segment_count'] = len(pieces)
+    result['segment_diagnostics'] = json.dumps(audit, allow_nan=False)
+    return result
+
+
+def _offset_yield_crossing(fit, modulus, intercept, lower, upper):
+    """First supported downward crossing; never bridge gaps or extrapolate."""
+    shared = fit.get('engineering_fit')
+    if shared is None or not np.isfinite([lower, upper]).all() or lower >= upper:
+        raise ValueError('no supported analysis curve for 0.2% offset yield')
+    slope, offset = modulus / 100, intercept - .002 * modulus
+    roots = engineering_fit_roots(shared, offset_slope=slope, offset_intercept=offset)
+    for lo, hi in shared.get('support', ()):
+        supported = roots[(roots >= lo) & (roots <= hi)]
+        for i, root in enumerate(supported):
+            if not max(lo, lower) < root < min(hi, upper):
+                continue
+            left = max(lo, supported[i - 1] if i else lo)
+            right = min(hi, supported[i + 1] if i + 1 < len(supported) else hi)
+            query = np.array([(left + root) / 2, (root + right) / 2])
+            distance = evaluate_engineering_fit(shared, query)[0] - (slope * query + offset)
+            if np.isfinite(distance).all() and distance[0] >= 0 and distance[1] < 0:
+                stress = float(evaluate_engineering_fit(shared, root)[0])
+                return float(root), stress
+    raise ValueError('no valid 0.2% offset yield crossing on the shared analysis curve')
 
 
 def uniform_curve(record):
@@ -385,14 +466,26 @@ def specimen_calculation(record, fit_fractions=DEFAULT_FIT_FRACTIONS, r2_warning
         if endpoint_available(endpoint):
             end_x, end_y, _ = fracture_curve(record)
             p['Toughness (MJ/m^3)'] = float(np.trapezoid(end_y, end_x / 100))
-    uts_result = specimen_uts(record)
+    uts_result = specimen_uts(record, include_curve=True)
     calculation['uts'] = uts_result
+    fit_diagnostics = stress_fit_diagnostics(uts_result)
     p.update({'UTS (MPa)': uts_result['stress_mpa'], 'Uniform elongation (%)': uts_result['strain_pct'],
               'Calc UTS method': UTS_METHOD, 'Calc UTS status': uts_result['reason'] or 'Resolved',
-              'Calc UTS polynomial smoothing': uts_result['settings']['smooth'],
-              'Calc UTS smoothing window (%)': uts_result['settings']['window_pct'],
-              'Calc UTS polynomial order': uts_result['settings']['poly_order'],
-              'Calc UTS smoothing domain': uts_result['settings']['domain'],
+              'Calc UTS spline smoothing': uts_result['settings']['smooth'],
+              'Calc UTS smoothing strength': uts_result['settings']['smoothing_strength'],
+              'Calc UTS stress fit segment count': fit_diagnostics['segment_count'],
+              'Calc UTS stress fit segment diagnostics': fit_diagnostics['segment_diagnostics'],
+              'Calc UTS stress noise model': fit_diagnostics.get('noise_model', 'Not estimated'),
+              'Calc UTS standardized stress noise scale (MPa)': fit_diagnostics.get('noise_sigma_mpa', np.nan),
+              'Calc UTS global stress noise estimate (MPa)': fit_diagnostics.get('noise_global_sigma_mpa', np.nan),
+              'Calc UTS local stress noise minimum (MPa)': fit_diagnostics.get('noise_sigma_min_mpa', np.nan),
+              'Calc UTS local stress noise median (MPa)': fit_diagnostics.get('noise_sigma_median_mpa', np.nan),
+              'Calc UTS local stress noise maximum (MPa)': fit_diagnostics.get('noise_sigma_max_mpa', np.nan),
+              'Calc UTS stress noise window (points)': fit_diagnostics.get('noise_window_points', np.nan),
+              'Calc UTS stress noise global fallback points': fit_diagnostics.get('noise_global_fallback_points', np.nan),
+              'Calc UTS stress noise status': fit_diagnostics.get('noise_status', 'Not estimated'),
+              'Calc UTS weighted stress fit RMS (MPa)': fit_diagnostics.get('residual_rms', np.nan),
+              'Calc UTS unweighted stress fit RMS (MPa)': fit_diagnostics.get('residual_unweighted_rms', np.nan),
               'Calc UTS Hampel despiking': uts_result['settings']['despike'],
               'Calc UTS rolling median': uts_result['settings']['median'],
               'Recorded peak stress (MPa)': uts_result['raw_stress_mpa'],
@@ -443,17 +536,14 @@ def specimen_calculation(record, fit_fractions=DEFAULT_FIT_FRACTIONS, r2_warning
         r2 = 1 - float(np.sum(residual ** 2) / total) if total > 0 else 0.0
         p.update({'Fitted E (GPa)': float(modulus / 1000), 'Elastic intercept (MPa)': float(intercept),
                   'Elastic fit R2': r2})
-        distance = y - (modulus * (x / 100 - .002) + intercept)
         last_elastic = np.flatnonzero(elastic)[-1]
-        crosses = np.flatnonzero((distance[:-1] >= 0) & (distance[1:] < 0))
-        crosses = crosses[(crosses >= last_elastic) & (crosses < peak)]
-        if not len(crosses):
-            raise ValueError('no valid 0.2% offset yield crossing')
-        i = int(crosses[0])
+        yield_strain, yield_stress = _offset_yield_crossing(
+            uts_result, modulus, intercept, x[last_elastic], uts_result['loading_end_pct'])
+        # Retain the neighbouring original readings for review, but solve the
+        # intersection on the continuous shared curve, not this chord.
+        i = int(np.clip(np.searchsorted(x, yield_strain, side='right') - 1, 0, len(x) - 2))
         calculation['yield_bracket'] = (i, i + 1)
-        fraction = distance[i] / (distance[i] - distance[i + 1])
-        p.update({'Yield (MPa)': float(y[i] + fraction * (y[i + 1] - y[i])),
-                  'Yield strain (%)': float(x[i] + fraction * (x[i + 1] - x[i])),
+        p.update({'Yield (MPa)': yield_stress, 'Yield strain (%)': yield_strain,
                   'Yield status': 'resolved',
                   'Notes': 'Review elastic fit: low R2' if r2 < r2_warning else ''})
     except ValueError as error:

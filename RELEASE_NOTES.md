@@ -1,5 +1,8 @@
 # Upcoming changes
 
+- YS, UTS, uniform elongation, work hardening and Considère now share one fitted engineering-stress curve. A cubic smoothing spline supplies its analytic derivative; the two UTS domain choices and derivative-integration anchor are removed.
+- Shared-fit controls show smoothing strength and optional filters on engineering stress. Smoothing off preserves the prepared stress curve. The elastic reference still uses measured elastic data, and fracture EL still uses the original acquisition endpoint.
+- Mean specimen work hardening and landmark-derived hardening use the same fitting workflow while retaining their different averaging definitions. Group Considère uses the same fitted mean as group work hardening and does not force an unsupported crossing.
 - Deselecting a plot type removes it immediately without recalculating tables or the remaining plots. Interactive zoom and open previews for retained plots are preserved, and exports omit removed plots.
 - Plot updates run in a separate local background worker, keeping controls usable. Each affected plot shows updating, stale or failed status; results from superseded settings cannot overwrite the latest request.
 - Auto-update plots is enabled for new analyses and can be paused. Existing analyses retain their saved preference. Unchanged plots retain their interactive view, and stale results cannot be exported.

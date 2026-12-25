@@ -1,0 +1,350 @@
+"""One measured-domain engineering-stress fit and its analytic derivative.
+
+The smooth path uses SciPy's public adaptive-knot cubic smoothing solver.
+``smoothing_strength`` multiplies the allowed noise RMS, rather than
+smoothing a derivative or choosing a resampling grid.
+Raw mode is a piecewise-linear curve through duplicate-aggregated measurements.
+
+References: scipy.interpolate.splrep; Dierckx, Curve and surface fitting
+with splines (1993); Czesla et al., A&A 609, A39 (2018),
+doi:10.1051/0004-6361/201730618. The noise estimate assumes locally linear,
+sufficiently sampled signal and independent Gaussian errors with locally
+estimable variance. Correlation, curvature or quantization can invalidate
+that estimate; neither it nor the residual budget certifies physical peaks.
+"""
+
+import warnings
+
+import numpy as np
+from scipy.interpolate import BSpline, PPoly, splrep
+from scipy.special import ndtri
+from scipy.stats import median_abs_deviation
+
+
+CURVE_FIT_METHOD = 'Shared engineering-stress adaptive-knot smoothing spline (v1)'
+
+
+def _affine(x, y, weights):
+    center = np.average(x, weights=weights)
+    mean = np.average(y, weights=weights)
+    delta = x - center
+    slope = np.sum(weights * delta * (y - mean)) / np.sum(weights * delta**2)
+    return mean + slope * delta, float(slope), float(mean - slope * center)
+
+
+def _noise_contrasts(x, y, weights):
+    """N=1 adjacent-triple beta-sigma estimate on the measured coordinates.
+
+    The middle reading minus the line through its neighbours cancels an
+    affine signal. If relative precisions are w, its variance is sigma**2
+    times (1/w_middle + a**2/w_left + b**2/w_right). Division by that
+    factor's square root standardizes every contrast before taking the MAD.
+    SciPy's scale='normal' divides MAD by Phi**-1(3/4), the Gaussian
+    consistency factor; it is not an arbitrary safety multiplier. Adjacent
+    contrasts overlap, so the count is not an independent-sample count.
+    """
+    a = (x[2:] - x[1:-1]) / (x[2:] - x[:-2])
+    b = 1. - a
+    contrast = y[1:-1] - a * y[:-2] - b * y[2:]
+    denominator = np.sqrt(1. / weights[1:-1] + a*a / weights[:-2] + b*b / weights[2:])
+    return contrast / denominator
+
+
+def _noise_scale(x, y, weights):
+    sigma = float(median_abs_deviation(_noise_contrasts(x, y, weights), scale='normal'))
+    return 0. if sigma <= 64 * np.finfo(float).eps * max(1., np.max(np.abs(y))) else sigma
+
+
+def _local_noise_precision(x, y, weights):
+    """Estimate a slowly varying variance from standardized pseudo-residuals.
+
+    A single stress-noise scale is unsuitable when strain noise maps through
+    a strongly varying stress slope. A centered local MAD estimates contrast
+    scale. There is no second variance smoother: averaging squared local
+    scales spreads high elastic variance across a sharp plastic transition.
+    The odd ceil(sqrt(m)) window is an empirical neighbourhood rule, with
+    m the number of contrasts: its sample count grows while window/m
+    shrinks. It is not a bandwidth prescribed by the cited literature.
+
+    Full windows shift inward at the ends; end estimates extend to the two
+    outer readings. No curve points or knots are resampled. Chunking bounds
+    temporary storage independently of m*sqrt(m). An unresolved local scale
+    uses the already resolved global estimate and reports that fallback;
+    if the global scale is unresolved, interpolation remains explicit.
+    """
+    global_sigma = _noise_scale(x, y, weights)
+    if global_sigma == 0.:
+        return weights, 0., {'noise_model': 'Unresolved noise: interpolation limit',
+                            'noise_window_points': 0, 'noise_global_fallback_points': 0,
+                            'noise_global_sigma': 0.}
+    contrasts = _noise_contrasts(x, y, weights)
+    count = len(contrasts)
+    width = min(count, max(3, int(np.ceil(np.sqrt(count))) | 1))
+    windows = np.lib.stride_tricks.sliding_window_view(contrasts, width)
+    starts = np.clip(np.arange(count)-width//2, 0, count-width)
+    scales = np.empty(count)
+    # At most about 8 MB per dense temporary; median also needs workspace.
+    chunk = max(1, min(count, 1_000_000 // width))
+    for first in range(0, count, chunk):
+        sample = windows[starts[first:first+chunk]]
+        center = np.median(sample, axis=1)
+        scales[first:first+chunk] = np.median(abs(sample-center[:, None]), axis=1)/ndtri(.75)
+    scales = np.r_[scales[0], scales, scales[-1]]
+    unresolved = ~np.isfinite(scales) | (scales <= 64*np.finfo(float).eps*max(1., np.max(abs(y))))
+    scales[unresolved] = global_sigma
+    precision = weights/scales**2
+    precision /= np.mean(precision)
+    sigma = _noise_scale(x, y, precision)
+    return precision, sigma, {'noise_model': 'Local MAD variance', 'noise_window_points': width,
+                             'noise_global_fallback_points': int(np.sum(unresolved)),
+                             'noise_global_sigma': global_sigma}
+
+
+def _smooth_piece(x, y, weights, strength):
+    span = float(x[-1] - x[0])
+    u = (x - x[0]) / span
+    weights = weights / np.mean(weights)
+    center = float(np.average(y, weights=weights))
+    y_scale = float(np.sqrt(np.average((y - center)**2, weights=weights)))
+    linear, slope, intercept = _affine(x, y, weights)
+    tolerance = 64 * np.finfo(float).eps * max(1., np.max(np.abs(y)))
+    if np.max(np.abs(y - linear)) <= tolerance:
+        coefficients = np.array([[0.], [0.], [slope], [slope * x[0] + intercept]])
+        spline = PPoly(coefficients, [x[0], x[-1]], extrapolate=False)
+        residual = float(np.sum(weights * (y - linear)**2))
+        return spline, {'selection': 'Exactly affine response', 'noise_sigma_mpa': 0.,
+                        'noise_status': 'Zero contrasts: no resolved noise allowance',
+                        'noise_model': 'Exactly affine response', 'noise_window_points': 0,
+                        'noise_global_fallback_points': 0, 'noise_global_sigma_mpa': 0.,
+                        'noise_sigma_min_mpa': 0., 'noise_sigma_median_mpa': 0., 'noise_sigma_max_mpa': 0.,
+                        'precision_weights': weights,
+                        'residual_budget': 0., 'residual_sum_squares': residual,
+                        'knot_count': 2, 'residual_rms': float(np.sqrt(residual / len(x))),
+                        'residual_unweighted_rms': float(np.sqrt(np.mean((y-linear)**2)))}
+    if not np.isfinite(y_scale) or y_scale <= 0:
+        raise ValueError('Engineering stress has no finite normalization scale')
+    normalized = (y - center) / y_scale
+    weights, sigma, noise = _local_noise_precision(u, normalized, weights)
+    budget = len(x) * (strength * sigma)**2
+    # Unlike make_smoothing_spline, splrep squares its supplied weights.
+    # A precision w therefore enters as sqrt(w). Fitting normalized measured
+    # coordinates improves conditioning without changing sampling or units.
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter('error', RuntimeWarning)
+            representation, reported_residual, status, _ = splrep(
+                u, normalized, w=np.sqrt(weights), k=3, s=budget, full_output=True)
+    except RuntimeWarning as error:
+        raise ValueError('Smoothing solver did not converge to the requested noise allowance') from error
+    # FITPACK's public full_output status matters: some errors do not raise.
+    # Its optimized knot search avoids the very high cost of the equivalent
+    # Python make_splrep search on dense, nearly coincident strain readings.
+    if status > 0 or not np.isfinite(reported_residual):
+        raise ValueError('Smoothing solver did not converge to the requested noise allowance')
+    base = BSpline(*representation, extrapolate=False)
+    normalized_residual = float(np.sum(weights * (base(u) - normalized)**2))
+    # SciPy's smoothing iteration targets the budget to relative tolerance
+    # 0.001. Allow that numerical tolerance, but never accept a failed result
+    # substantially outside the requested allowance as a successful fit.
+    if (not np.isfinite(normalized_residual)
+            or normalized_residual > 1.002 * budget + 1e-24 * len(x)):
+        raise ValueError('Smoothing solver exceeded the requested noise allowance')
+    piece = PPoly.from_spline(base, extrapolate=False)
+    coefficients = piece.c.copy() * y_scale
+    coefficients *= (1. / span) ** np.arange(len(coefficients) - 1, -1, -1)[:, None]
+    coefficients[-1] += center
+    physical_knots = x[0] + piece.x * span
+    physical_knots[piece.x == 0.] = x[0]
+    physical_knots[piece.x == 1.] = x[-1]
+    physical = PPoly(coefficients, physical_knots, extrapolate=False)
+    residual = float(np.sum(weights * (physical(x) - y)**2))
+    local_noise = sigma*y_scale/np.sqrt(weights)
+    status = ('Estimated locally' if sigma > 0. else
+              'Zero contrasts: interpolating limit; noise unresolved')
+    if noise['noise_global_fallback_points']:
+        status += '; unresolved local estimates use the measured global scale'
+    return physical, {'selection': 'Adaptive-knot noise-budget cubic spline',
+                      'noise_sigma_mpa': sigma * y_scale,
+                      'noise_status': status,
+                      'noise_model': noise['noise_model'], 'noise_window_points': noise['noise_window_points'],
+                      'noise_global_fallback_points': noise['noise_global_fallback_points'],
+                      'noise_global_sigma_mpa': noise['noise_global_sigma']*y_scale,
+                      'noise_sigma_min_mpa': float(np.min(local_noise)),
+                      'noise_sigma_median_mpa': float(np.median(local_noise)),
+                      'noise_sigma_max_mpa': float(np.max(local_noise)),
+                      'precision_weights': weights,
+                      'residual_budget': budget * y_scale**2,
+                      'residual_sum_squares': residual,
+                      'knot_count': len(np.unique(physical_knots)),
+                      'residual_rms': float(np.sqrt(residual / len(x))),
+                      'residual_unweighted_rms': float(np.sqrt(np.mean((physical(x)-y)**2)))}
+
+
+def _linear_piece(x, y):
+    slopes = np.diff(y) / np.diff(x)
+    return PPoly(np.vstack((slopes, y[:-1])), x, extrapolate=False)
+
+
+def _aggregate(x, y, weights):
+    if np.any(np.diff(x) < 0):
+        raise ValueError('Strain reverses within an acquisition segment; select its supported loading branch')
+    unique, starts, counts = np.unique(x, return_index=True, return_counts=True)
+    total = np.add.reduceat(weights, starts)
+    mean = np.add.reduceat(weights * y, starts) / total
+    return unique, mean, total, counts
+
+
+def fit_engineering_curve(x_pct, y_mpa, *, smooth=True, smoothing_strength=1.1,
+                          weights=None, segments=None):
+    """Fit measured engineering-stress samples without resampling them first.
+
+    x is engineering strain in percentage points; y is stress in MPa. weights
+    are positive baseline relative precision (inverse variance), not inverse
+    standard deviation; estimated local variance further adjusts fit precision.
+    Duplicate x values in one segment use weighted mean stress and
+    summed precision; raw arrays remain in the returned record unchanged.
+    Strength multiplies the estimated noise RMS: the residual budget is
+    n*(strength*sigma)**2, with mean-one effective precision weights. Local
+    contrast variance accounts for changes in noise along the curve. A zero
+    estimated allowance gives an explicitly diagnosed cubic interpolation
+    limit in smooth mode. It never substitutes a positive noise floor.
+
+    ``segments`` optionally supplies one acquisition-segment label per reading.
+    Label changes and nonfinite x/y readings break support. Each finite run
+    must have nondecreasing x, and separate run domains must not overlap.
+    The caller must identify acquisition gaps absent from the supplied arrays;
+    a large strain spacing alone does not establish a missing acquisition.
+
+    Smooth segments require five distinct measured locations; raw segments
+    require two. Unsupported short segments remain in ``omitted_segments``.
+    ``available``/``status`` describe mathematical support, independently of
+    whether a supported tensile maximum or yield intersection exists.
+    """
+    x, y = np.array(x_pct, dtype=float, copy=True), np.array(y_mpa, dtype=float, copy=True)
+    if x.ndim != 1 or y.ndim != 1 or x.shape != y.shape:
+        raise ValueError('Engineering strain and stress must be aligned one-dimensional arrays')
+    w = np.ones(len(x)) if weights is None else np.array(weights, dtype=float, copy=True)
+    if w.shape != x.shape or not np.all(np.isfinite(w) & (w > 0)):
+        raise ValueError('Fit weights must be finite, positive and aligned with the measurements')
+    labels = np.zeros(len(x), dtype=int) if segments is None else np.asarray(segments)
+    if labels.ndim != 1 or labels.shape != x.shape:
+        raise ValueError('Acquisition-segment labels must align with the measurements')
+    strength = float(smoothing_strength)
+    if not np.isfinite(strength) or strength <= 0:
+        raise ValueError('Smoothing strength must be finite and positive; use smooth=False for raw mode')
+    fit = {'method': CURVE_FIT_METHOD if smooth else 'Shared engineering-stress piecewise linear (v1)',
+           'available': False, 'status': 'Unavailable', 'reason': '',
+           'smooth': bool(smooth), 'smoothing_strength': strength,
+           'raw_x': x, 'raw_y': y, 'raw_weights': w, 'segments': [], 'support': [],
+           'omitted_segments': [], 'duplicate_policy': 'Weighted mean within each acquisition segment',
+           'x': np.array([]), 'y': np.array([]), 'slopes': np.array([]), 'spline': None,
+           'noise_sigma_mpa': np.nan, 'residual_rms': np.nan}
+    finite = np.isfinite(x) & np.isfinite(y)
+    starts = []
+    for index in np.flatnonzero(finite):
+        if index == 0 or not finite[index - 1] or labels[index] != labels[index - 1]:
+            starts.append([index, index + 1])
+        else:
+            starts[-1][1] = index + 1
+    for first, stop in starts:
+        try:
+            xx, yy, ww, counts = _aggregate(x[first:stop], y[first:stop], w[first:stop])
+            minimum = 5 if smooth else 2
+            if len(xx) < minimum:
+                raise ValueError(f'At least {minimum} distinct strain locations are required')
+            if fit['support'] and xx[0] <= fit['support'][-1][1]:
+                raise ValueError('Separate acquisition segments have overlapping strain domains')
+            if smooth:
+                spline, diagnostics = _smooth_piece(xx, yy, ww, strength)
+            else:
+                spline, diagnostics = _linear_piece(xx, yy), {'selection': 'Raw piecewise linear',
+                    'noise_sigma_mpa': np.nan, 'noise_status': 'Not estimated in raw mode',
+                    'noise_model': 'Not estimated in raw mode', 'noise_window_points': 0,
+                    'noise_global_fallback_points': 0, 'noise_global_sigma_mpa': np.nan,
+                    'noise_sigma_min_mpa': np.nan, 'noise_sigma_median_mpa': np.nan, 'noise_sigma_max_mpa': np.nan,
+                    'precision_weights': ww/np.mean(ww),
+                    'residual_budget': 0., 'residual_sum_squares': 0.,
+                    'knot_count': len(xx), 'residual_rms': 0., 'residual_unweighted_rms': 0.}
+            piece = {'x': xx, 'measured_y': yy, 'weights': ww, 'counts': counts,
+                     'spline': spline, 'domain': (float(xx[0]), float(xx[-1])),
+                     'source_slice': (first, stop), **diagnostics}
+            fit['segments'].append(piece)
+            fit['support'].append(piece['domain'])
+        except (ValueError, np.linalg.LinAlgError) as error:
+            fit['omitted_segments'].append({'source_slice': (first, stop), 'reason': str(error)})
+    if fit['segments']:
+        fit['available'], fit['status'] = True, 'Available'
+        fit['x'] = np.concatenate([piece['x'] for piece in fit['segments']])
+        fit['y'], fit['slopes'] = evaluate_engineering_fit(fit, fit['x'])
+        for piece in fit['segments']:
+            piece['y'], piece['slopes'] = evaluate_engineering_fit(fit, piece['x'])
+        if len(fit['segments']) == 1:
+            fit['spline'] = fit['segments'][0]['spline']
+            for name in ('noise_sigma_mpa', 'noise_status', 'residual_rms', 'residual_budget',
+                         'residual_sum_squares', 'knot_count', 'selection', 'noise_model',
+                         'noise_window_points', 'noise_global_fallback_points', 'noise_global_sigma_mpa',
+                         'noise_sigma_min_mpa', 'noise_sigma_median_mpa', 'noise_sigma_max_mpa',
+                         'residual_unweighted_rms'):
+                fit[name] = fit['segments'][0][name]
+        if fit['omitted_segments']:
+            fit['reason'] = 'Some acquisition segments lack usable fit support'
+    else:
+        fit['reason'] = '; '.join(item['reason'] for item in fit['omitted_segments']) or 'No finite measured segment'
+    return fit
+
+
+def evaluate_engineering_fit(fit, x_pct):
+    """Return (MPa, MPa/percentage-point), with NaN outside measured support.
+
+    At a raw linear corner, stress remains defined but the derivative is NaN
+    unless adjacent slopes agree to roundoff. Endpoints use inward one-sided
+    slopes. No zero derivative is manufactured at a raw corner maximum.
+    """
+    x = np.asarray(x_pct, dtype=float)
+    values, slopes = np.full(x.shape, np.nan), np.full(x.shape, np.nan)
+    for piece in fit.get('segments', ()):
+        lo, hi = piece['domain']
+        mask = np.isfinite(x) & (x >= lo) & (x <= hi)
+        values[mask] = piece['spline'](x[mask])
+        slopes[mask] = piece['spline'](x[mask], nu=1)
+        if not fit.get('smooth', True):
+            raw_slopes = np.diff(piece['measured_y']) / np.diff(piece['x'])
+            corners = piece['x'][1:-1][~np.isclose(raw_slopes[:-1], raw_slopes[1:],
+                                                  rtol=64 * np.finfo(float).eps, atol=0.)]
+            slopes[np.isin(x, corners)] = np.nan
+    return values, slopes
+
+
+def engineering_fit_roots(fit, offset_slope=0., offset_intercept=0., derivative=False):
+    """Isolated roots of fit-minus-line, or its analytic derivative-minus-line.
+
+    Only supported roots are returned. Zero intervals have no isolated root;
+    raw derivative jumps at corners are not roots. The caller determines root
+    direction and whether an interior maximum has the required support.
+    """
+    slope, intercept = float(offset_slope), float(offset_intercept)
+    if not np.isfinite(slope) or not np.isfinite(intercept):
+        raise ValueError('Root comparison line must have finite coefficients')
+    roots = []
+    for piece in fit.get('segments', ()):
+        polynomial = piece['spline'].derivative() if derivative else piece['spline']
+        coefficients = np.zeros((max(2, len(polynomial.c)), polynomial.c.shape[1]))
+        coefficients[-len(polynomial.c):] = polynomial.c
+        coefficients[-2] -= slope
+        coefficients[-1] -= slope * polynomial.x[:-1] + intercept
+        difference = PPoly(coefficients, polynomial.x, extrapolate=False)
+        candidates = difference.roots(discontinuity=False, extrapolate=False)
+        lo, hi = piece['domain']
+        candidates = candidates[np.isfinite(candidates) & (candidates >= lo) & (candidates <= hi)]
+        flat = np.all(coefficients == 0., axis=0) & (np.diff(polynomial.x) > 0)
+        for a, b in zip(polynomial.x[:-1][flat], polynomial.x[1:][flat]):
+            candidates = candidates[(candidates < a) | (candidates > b)]
+        if derivative and not fit.get('smooth', True):
+            _, rates = evaluate_engineering_fit(fit, candidates)
+            candidates = candidates[np.isfinite(rates)]
+        roots.extend(candidates)
+    roots = np.sort(np.asarray(roots, dtype=float))
+    if len(roots) > 1:
+        tolerance = 64 * np.finfo(float).eps * max(1., np.max(np.abs(roots)))
+        roots = roots[np.r_[True, np.diff(roots) > tolerance]]
+    return roots

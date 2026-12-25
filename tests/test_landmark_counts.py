@@ -207,6 +207,7 @@ class LandmarkCountTests(unittest.TestCase):
         for log_y in (False, True):
             with patch.object(core, 'compute_landmark_work_hardening_curve', return_value=landmark_result), \
                  patch.object(core, 'compute_work_hardening_curve', return_value=specimen_result), \
+                 patch.object(core, 'shared_landmark_fit', return_value={'strain_pct': 6., 'stress_mpa': 800.}), \
                  redirect_stdout(io.StringIO()):
                 figure = core.render_landmark_work_hardening_plot(
                     {'Alloy': {'landmark': landmark}}, {'Alloy': [(engineering, stress)]}, self.output,

@@ -370,6 +370,9 @@ class PartialDataTests(unittest.TestCase):
         peak = int(np.argmax(record['_acquisition']['stress']))
         record['_acquisition']['strain'][peak] = np.nan
         record['_acquisition']['time'][:] = np.nan
+        # Changed synthetic measurements are a new source snapshot; do not
+        # retain the imported source identity of its cached shared stress fit.
+        record['source_sha256'] = 'synthetic-missing-coordinate-source'
         with patch('tensile_group_review.fracture_endpoint', return_value={'status': 'unresolved'}):
             self.assertEqual(review_marker_points(record), {})
             self.assertEqual(review_marker_points(record, 'time'), {})

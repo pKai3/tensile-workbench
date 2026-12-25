@@ -161,12 +161,18 @@ the preview’s calculation details show only a short status note.
 
 **Representative work hardening** and **Considère → Representative** use one
 specimen per group, matching **Representative tensile curves**. Change the
-selection in **Representative tensile curves → Settings**. Both stop at Calc
-UTS. Representative work hardening uses the shared work-hardening settings;
-Considère uses the preprocessing fit that defines Calc UTS.
+selection in **Representative tensile curves → Settings**. Both reuse the same fitted engineering-stress curve as that specimen’s Calc UTS.
+Work hardening uses its derivative with respect to true plastic strain; Considère
+uses its derivative with respect to total true strain. Neither refits a truncated curve.
 The curve workbook identifies the selected specimens on separate sheets.
 
-Use **Specimen properties → Group UTS fits** to review specimen cards on shared or individual axes. Try engineering-strain or true-plastic-strain smoothing, with optional Hampel despiking and rolling median before the moving polynomial. **Preview fits** does not change saved results; **Apply to all analyses** updates Calc UTS, uniform elongation and Considère. **Inspect / adjust** opens the selected specimen in **Calculation inspector → UTS detail**, where the saved fit and both sides of the crossing are visible. The standalone work-hardening plots also use the polynomial order saved here; other WH filter settings remain in WH filters.
+Use **Specimen properties → Group UTS fits** to review the shared stress fit. The processing order is: original engineering-stress readings → optional stress despiking/median filtering → cubic smoothing spline → analytic derivative. Both optional filters act on engineering stress, with windows measured in engineering-strain percentage points. The spline fits measured strain locations, including nonuniform spacing; it is not fitted to a resampled derivative.
+
+**Spline smoothing** uses adaptively placed knots and a residual allowance based on locally estimated measurement noise. The fit accounts for scatter changing along the curve, including greater stress scatter in steep regions when strain readings are noisy. **Smoothing strength (×)** defaults to 1.1, a visible 10% margin tested on synthetic curves, and multiplies the noise RMS allowance: higher values permit more smoothing and can shift yield or peak locations. Review both the stress overlay and derivative when adjusting it. Automatic noise estimation assumes approximately independent, locally varying measurement noise and is not a guarantee of an unbiased derivative. With smoothing off, the curve joins the prepared stress readings linearly. With all filters off, it retains the measured stress values; no integration anchor or hidden polynomial fit is applied.
+
+**Preview fits** changes only the review cards. Saving the shared defaults or a group override updates the calculations used by YS, UTS, uniform elongation, work hardening and Considère. Saved polynomial domain/window/order choices from earlier versions are retired, not converted into a fictitious spline window. Existing enabled stress filters and group overrides remain readable. The modulus for plastic-strain conversion is also shared through these defaults/group overrides; the former WH-only modulus controls are retired. Old settings remain in the personal file for compatibility but no longer select a separate curve or modulus. The elastic reference for offset yield is still fitted to the original measured elastic region. Fracture detection and its strain endpoint are unchanged.
+
+The two work-hardening averages describe different populations of curves: **Mean specimen work hardening** averages individual fitted derivatives; **Landmark-derived work hardening** differentiates the fitted aligned mean. Both use this same fitting workflow. A chosen group curve is fitted once and shared with its group Considère view.
 
 **Considère criterion:** tick any combination of **Group average**, **Specimens by group**, **Representative**, and **All specimens overlaid** under **Work hardening**, then
 **Update plots**. **Specimens by group** creates one panel per group; **All specimens overlaid** overlays eligible specimens with one colour and specimen count per group, without averaging. Under **Plot layouts**, choose any combination: full
@@ -178,18 +184,11 @@ The **Axis limits** tab puts Overview and Necking region side by side. Each sect
 has X and Y Min/Max fields. The overview X minimum and maximum can be set
 independently. Axis limits crop the display only. Modulus and the minimum plastic
 strain control where the dashed line starts, not the fit or intersection.
-Solid is true stress and dashed is its derivative per unit total true strain.
-Both end at the Calc UTS intersection marked by a triangle. In the group view,
-eligible preprocessing fits are aligned at the group Calc uniform strain and
-scaled together to the group mean Calc UTS. Neither curve extrapolates beyond
-the measured support. The median derivative difference is a check against the
-unsmoothed true stress curve, not an uncertainty estimate. Export plots to
-save the selected layouts and the metrics CSV; include tables to export the plotted
-curves too. **Specimens by group** instead gives each selected group its
-own plots in the selected layouts, with a colour per specimen and its own measured UTS.
-It uses measured pre-peak curves eligible for work hardening and leaves
-the group averages unchanged. Its metrics CSV and curve worksheet are separate.
+Solid is the shared fitted true stress and dashed is its derivative per unit total true strain. For a resolved smooth interior engineering-stress maximum, they intersect at that same UTS. Raw piecewise-linear curves have corners rather than a smooth stationary point; a recorded maximum does not acquire a manufactured zero derivative.
 
+The group view uses the chosen aligned engineering mean, including measured post-peak support only when the full original shape cohort supports it. Its fitted maximum can differ from the mean of individual specimen maxima. If an interior maximum lacks support, the view reports that limitation rather than forcing a crossing at the group landmark. True-coordinate material-response curves stop at their supported uniform-deformation bound; post-peak samples support the numerical fit only. The derivative-difference diagnostic compares the analytic derivative with finite differences of that same fitted stress, not a confidence interval.
+
+Export plots to save the selected layouts and metrics CSV; include tables for the plotted curves. Specimen layouts reuse each specimen’s own fitted curve and retain its identity.
 ### Calculations
 
 Imports use explicit engineering units from the column heading or units row;
@@ -240,7 +239,11 @@ fields remain blank.
 
 The chosen line supplies the modulus; shifting it by 0.2% strain gives the first eligible crossing before UTS. If no window is supported, automatic E and YS remain unavailable and flagged; the starting range above the cutoff is retained for inspection/manual adjustment. The inspector reports the actual chosen bounds separately from the starting fractions. Bounds, point count, selection tier and half-window slope difference are exported in Audit. This remains a heuristic, not independent calibration or proof that a region is elastic. This fitted modulus is not the fixed/group-specific modulus used in work-hardening calculations. Landmark plots consume the same specimen-property calculation.
 
-Calc UTS is engineering stress at the descending Considère crossing of a locally smoothed curve; uniform elongation is its engineering strain. By default Workbench uses its original local-polynomial hardening derivative in true plastic strain (quadratic, 0.75 percentage-point window), integrates it to obtain a consistent stress curve anchored to the recorded peak, then finds the strongest supported descending crossing. The alternative fits engineering stress directly. With stress and derivative from the same curve, the true-stress Considère crossing is exactly the interior engineering-stress maximum of that curve. This preprocessing is independent of plot smoothing. An unsupported crossing leaves Calc UTS and uniform elongation unavailable; the recorded peak stays in the audit and Instron values are unchanged. Equal recorded maxima spanning more than 0.1 percentage point still produce a review notice. Analysis EL uses a selected original CSV measurement: before a supported sudden load drop, otherwise immediately before load falls below 10% of peak, or a valid manual endpoint. When an export stops before the confirmation thresholds, a supported sudden-drop or terminal-unloading estimate remains usable and review-flagged. Toughness and gauge reconstruction use the same selected measurement. No calculation is replaced by an Instron summary value.
+Calc UTS is the highest supported interior maximum of the shared engineering-stress curve; uniform elongation is its engineering strain. A cubic spline’s derivative is evaluated analytically and transformed by the chain rule for work hardening and Considère. Stress is not recovered by integrating a separately smoothed derivative. The 0.2% offset-yield crossing is solved against this same stress curve, while the elastic reference line and its fit diagnostics still use raw measurements. An unresolved UTS does not automatically discard an independently supported yield intersection.
+
+The smoothing spline uses SciPy’s public [`splrep`](https://docs.scipy.org/doc/scipy/reference/generated/scipy.interpolate.splrep.html) FITPACK implementation: it reduces jumps in the cubic spline’s third derivative subject to a weighted stress-residual budget, with knots selected from measured strain locations. The local noise range, selected strength and weighted/unweighted stress-fit residual RMS are retained for inspection. The [numerical validation note](docs/validation/shared-stress-fit.md) documents the estimator, its empirical neighbourhood rule and synthetic checks. Strong smoothing can bias a sharp yield transition or a shallow maximum; correlated noise, real serrations and quantized records need inspection. This is numerical preprocessing, not a claim of standards certification.
+
+An unsupported maximum leaves Calc UTS and uniform elongation unavailable; the recorded peak remains in Audit and Instron values are unchanged. Equal recorded maxima spanning more than 0.1 percentage point still produce a review notice. Analysis EL uses the selected original CSV measurement from the fracture detector or a valid manual endpoint. Toughness and gauge reconstruction retain that same endpoint. No spline is fitted across the fracture drop to invent an elongation value.
 
 EL provenance is explicit:
 

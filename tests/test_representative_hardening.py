@@ -1,4 +1,5 @@
 from contextlib import redirect_stdout
+from copy import deepcopy
 import csv
 import io
 from pathlib import Path
@@ -32,10 +33,11 @@ class RepresentativeHardeningTests(unittest.TestCase):
             self.assertIs(app.plot_settings[REPRESENTATIVE_FAMILY], app.plot_settings[FAMILY])
             app.plot_picker.close_settings()
 
-            source = app.session.project
+            source = deepcopy(app.session.project)
             definition = source['graphs'][0]['definition']
             definition['representative_overrides'] = {'Alloy A': 'coupon_3', 'Alloy B': 'coupon_3'}
-            definition['youngs_modulus_overrides'] = {'Alloy A': 98000}
+            source['uts_processing_group_overrides'] = {
+                'Alloy A': {**app.session.uts_settings('Alloy A'), 'modulus_gpa': 98.}}
             source['specimen_data_modes'] = {'Alloy B/coupon_3.csv': {
                 'mode': 'exclude_shape', 'reason': 'Synthetic test',
             }}
@@ -59,9 +61,9 @@ class RepresentativeHardeningTests(unittest.TestCase):
                 np.testing.assert_array_equal(lines[group].get_xdata(), record['strain_pct'])
                 np.testing.assert_array_equal(lines[group].get_ydata(), record['stress_mpa'])
                 wx, theta, _ = e.compute_work_hardening_curve(*e.uniform_curve(record), use_supplied_endpoint=True,
-                    youngs_modulus_mpa=98000 if group == 'Alloy A' else state['modulus_gpa']*1000,
+                    youngs_modulus_mpa=app.session.uts_settings(group)['modulus_gpa']*1000,
                     min_plastic_strain_percent=state['min_plastic_strain'], num_points=state['wh_points'],
-                    derivative_support=prepeak_specimen_curve(e, record).get('derivative_support'),
+                    uts_fit=prepeak_specimen_curve(e, record)['uts_fit'],
                     **wh['individual_wh_settings']['wh_filter_settings'])
                 np.testing.assert_array_equal(x, wx)
                 np.testing.assert_array_equal(y, theta)
@@ -73,7 +75,7 @@ class RepresentativeHardeningTests(unittest.TestCase):
                     ue = props['Uniform elongation (%)'] / 100
                     self.assertAlmostEqual(data['strain'][-1], np.log1p(ue)*100)
                     self.assertAlmostEqual(data['uts_stress'], props['UTS (MPa)']*(1+ue))
-                    self.assertEqual(data['modulus_gpa'], 98 if group == 'Alloy A' else state['modulus_gpa'])
+                    self.assertEqual(data['modulus_gpa'], app.session.uts_settings(group)['modulus_gpa'])
             self.assertEqual(sum(bool(t.showlegend) for t in figure_to_plotly(cs[-1]['figure']).data), 2)
 
             e.PLOT_DPI = 90

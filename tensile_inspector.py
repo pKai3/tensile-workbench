@@ -6,8 +6,9 @@ from tensile_help import help_html, help_widget, control_row
 from pathlib import Path
 
 import numpy as np
-from tensile_properties import specimen_calculation, elongation_report, specimen_uts, uts_measurements
-from tensile_uts import engineering_derivative_display_end, evaluate_uts_fit
+from tensile_properties import (specimen_calculation, elongation_report, specimen_uts, uts_measurements,
+                                stress_fit_diagnostics)
+from tensile_uts import evaluate_uts_fit
 from tensile_fit import fit_display_places
 from tensile_fracture import (endpoint_available, automatic_fracture_endpoint, failure_measurements,
                               failure_row_for_strain, manual_failure_endpoint, fracture_curve,
@@ -30,6 +31,7 @@ INSPECTOR_LAYERS = {
     'reconstructed': ('Curves', True),
     'yield_calc': ('Yield & fit', True),
     'yield_instron': ('Yield & fit', True),
+    'analysis_curve': ('Yield & fit', 'yield'),
     'fit_points': ('Yield & fit', 'yield'),
     'elastic_fit': ('Yield & fit', 'yield'),
     'offset': ('Yield & fit', 'yield'),
@@ -233,6 +235,11 @@ def inspection_figure(payload, mode='yield', edit=None, show_gauge=False):
                  layer='reconstructed', dash='dash', width=2)
             points('Reconstruct EL', [preview['_gauge']['Estimated failure elongation (%)']],
                    [preview['_gauge']['Failure endpoint stress (MPa)']], '#e76f00', 'x', 12, layer='fracture_reconstructed')
+    fit = calculation['uts']
+    if 'curve' in fit and any(fit['settings'][key] for key in ('smooth', 'despike', 'median')):
+        grid, stress, _ = fit['curve']
+        line('Spline analysis curve' if fit['settings']['smooth'] else 'Filtered analysis curve',
+             grid, stress, FIT_REVIEW_COLORS['fit'], layer='analysis_curve', width=2)
     mask = calculation['elastic_mask']
     if mask.any():
         points('Fit points', x[mask], y[mask], FIT_REVIEW_COLORS['fit'], size=6, layer='fit_points')
@@ -701,10 +708,13 @@ def inspection_summary(payload):
     bracket = calculation['yield_bracket']
     if bracket is not None:
         xs = calculation['strain_pct'][list(bracket)]
-        result.append(f'<p>0.2% YS is interpolated between {xs[0]:.5f}% and {xs[1]:.5f}% strain, '
-                      'at the first eligible crossing after the elastic-fit region and before UTS.</p>')
+        result.append(f'<p>0.2% YS is the offset-line intersection with the shared analysis curve, '
+                      f'between the supporting readings at {xs[0]:.5f}% and {xs[1]:.5f}% strain. '
+                      'It is the first eligible downward crossing after the raw elastic-fit region '
+                      'and before the calculated UTS (or recorded peak if UTS is unresolved).</p>')
     result.append('<p><b>Calc UTS:</b> ' + escape(p['Calc UTS status']) +
-                  '. Uniform elongation uses the engineering strain at the Considère crossing of the preprocessed curve. '
+                  '. Uniform elongation uses the engineering strain at the shared stress maximum. '
+                  'A smooth interior maximum satisfies the Considère condition; a raw corner has no unique derivative. '
                   'Recorded peak stress: ' + number(p['Recorded peak stress (MPa)']) +
                   ' MPa. Tensile plots, fracture EL and '
                   'toughness use the selected CSV endpoint, or its reconstruction when enabled. Missing detection '
@@ -717,7 +727,9 @@ def inspection_summary(payload):
                   '</p><p>The measured line preserves original acquisition order. Elastic-fit points use the '
                   'existing property preparation: finite pairs sorted by strain, with the maximum stress retained '
                   'for repeated strain values. Fracture detection uses the original load sequence. '
-                  'No WH filters, averaging, extrapolation or landmark alignment are applied.</p><p>Instron match: ' +
+                  'The elastic fit uses these raw prepared points. Offset yield and UTS use the shared analysis curve: '
+                  'original engineering stress with repeated strains averaged, optional stress filters, then optional cubic spline smoothing. '
+                  'No averaging, extrapolation or landmark alignment is applied.</p><p>Instron match: ' +
                   escape(reference.get('status', 'Unavailable')) + '. ' + escape(reference.get('notes', '')) +
                   '</p><p>Instron source: ' + escape(reference.get('source', '') or 'Unavailable') +
                   '</p></details></div>')
@@ -745,18 +757,85 @@ def instron_uts_summary(fit, values):
 ENGINEERING_STRESS_COLOR = '#8b5cf6'
 
 
+def uts_fit_diagnostics_html(fit):
+    """Keep estimator detail inspectable without crowding the active controls."""
+    paragraphs = []
+    pieces = fit.get('engineering_fit', {}).get('segments', ())
+    if pieces and fit['settings']['smooth']:
+        diagnostics = stress_fit_diagnostics(fit)
+        low, median, high = (diagnostics.get('noise_sigma_' + part + '_mpa', np.nan)
+                             for part in ('min', 'median', 'max'))
+        if np.isfinite([low, median, high]).all():
+            paragraphs.append(f'Estimated local stress noise: median {median:.3g} MPa; '
+                              f'range {low:.3g}–{high:.3g} MPa, before the strength multiplier.')
+        else:
+            paragraphs.append('Local stress-noise range unavailable.')
+        weighted = diagnostics.get('residual_rms', np.nan)
+        unweighted = diagnostics.get('residual_unweighted_rms', np.nan)
+        if np.isfinite(weighted):
+            paragraphs.append(f'Weighted stress residual RMS: {weighted:.3g} MPa.')
+        if np.isfinite(unweighted):
+            paragraphs.append(f'Unweighted stress residual RMS: {unweighted:.3g} MPa.')
+        model = diagnostics.get('noise_model', '')
+        window = diagnostics.get('noise_window_points', np.nan)
+        fallback = diagnostics.get('noise_global_fallback_points', np.nan)
+        if model:
+            paragraphs.append('Noise model: ' + escape(model) + '.')
+        if np.isfinite(window) and window > 0:
+            paragraphs.append(f'Local noise window: {int(window)} contrast points. '
+                              'Its odd square-root point-count rule is an empirical implementation choice, '
+                              'not a user-selected strain smoothing span.')
+        if np.isfinite(fallback):
+            paragraphs.append(f'Local estimates replaced by the resolved global scale: {int(fallback)} points.')
+            global_sigma = diagnostics.get('noise_global_sigma_mpa', np.nan)
+            if fallback > 0 and np.isfinite(global_sigma):
+                paragraphs.append(f'Global scale used for those replacements: {global_sigma:.3g} MPa.')
+        status = diagnostics.get('noise_status', '')
+        if status and status != 'Estimated':
+            paragraphs.append(escape(status) + '.')
+        if len(pieces) > 1:
+            paragraphs.append(f'{len(pieces)} independently fitted acquisition segments; gaps remain unfilled. '
+                              'The noise range pools per-reading estimates; residual RMS pools squared residuals. '
+                              'A single global scale is not assigned across segments.')
+            for index, piece in enumerate(pieces, 1):
+                lo, hi = piece['domain']
+                median = piece.get('noise_sigma_median_mpa', np.nan)
+                low, high = piece.get('noise_sigma_min_mpa', np.nan), piece.get('noise_sigma_max_mpa', np.nan)
+                window = piece.get('noise_window_points', 0)
+                fallbacks = piece.get('noise_global_fallback_points', 0)
+                paragraphs.append(f'Segment {index} ({lo:.5g}–{hi:.5g}% strain): noise median {median:.3g} MPa, '
+                                  f'range {low:.3g}–{high:.3g} MPa; window {window} contrast points; '
+                                  f'{fallbacks} global-scale replacements. Weighted/unweighted residual RMS: '
+                                  f"{piece.get('residual_rms', np.nan):.3g}/{piece.get('residual_unweighted_rms', np.nan):.3g} MPa.")
+        paragraphs.append('Noise is estimated from neighbouring measured-coordinate contrasts, then allowed to vary '
+                          'along the curve. A zero local estimate can use an explicitly recorded global estimate; '
+                          'if no noise is resolved globally, the spline uses its interpolation limit. '
+                          'Weighted RMS uses mean-one local precision weights; unweighted RMS gives each prepared reading equal weight. '
+                          'Local linearity and independent approximately Gaussian measurement errors are assumptions, '
+                          'not validation of this specimen.')
+    elif not fit['settings']['smooth']:
+        paragraphs.append('Spline smoothing is off. No spline-noise allowance is estimated; '
+                          'prepared stress readings are joined linearly. Raw corners have no unique derivative.')
+    else:
+        paragraphs.append('Stress-noise diagnostics unavailable.')
+    paragraphs.append('The derivative is per unit total true strain. Post-maximum readings are shown only to inspect '
+                      'the fit, not as a post-necking material curve. Change smoothing under <b>Group UTS fits</b>.')
+    return ('<details><summary>Shared-curve diagnostics</summary>'
+            + ''.join('<p>' + text + '</p>' for text in paragraphs) + '</details>')
+
+
 def uts_inspection_figure(record, fit, *, reported_uts=np.nan, reported_uniform=np.nan,
                           full_curve=False, log_y=False, show_engineering=False):
-    """Inspect the raw and fitted true stress and the analytic Considère crossing."""
+    """Inspect measured stress, the shared stress curve and its derivative."""
     import plotly.graph_objects as go
     fig = go.Figure()
     x, y = uts_measurements(record)
-    centre = fit['strain_pct'] if 'curve' in fit else fit['raw_strain_pct']
+    centre = fit['strain_pct'] if np.isfinite(fit['strain_pct']) else fit['raw_strain_pct']
     reported_uts, instron_strain, reported = instron_uts_comparison(
         fit, {'uts': reported_uts, 'uniform': reported_uniform})
     if not np.isfinite(centre):
         centre = instron_strain
-    half_width = max(1., 2*fit['settings']['window_pct'])
+    half_width = 1.5  # Display extent only; it does not control the fit.
     if full_curve:
         # Preserve acquisition order and gaps. After necking, this conversion
         # describes the recorded curve but not the local stress in the neck.
@@ -781,28 +860,43 @@ def uts_inspection_figure(record, fit, *, reported_uts=np.nan, reported_uniform=
                                       '<br>Engineering strain: %{customdata:.3f}%'
                                       '<br>Total true strain: %{x:.3f}%<extra></extra>')
     if 'curve' in fit:
-        knots = fit['curve'][0]
-        lo, hi = max(knots[0], centre-half_width), min(knots[-1], centre+half_width)
-        grid = knots if full_curve else np.linspace(lo, hi, 400)
-        fitted_x = np.unique(np.r_[grid, fit['peak_polynomial'][:2], centre])
+        knots = np.asarray(fit['engineering_fit']['x'], float)
+        lo, hi = (knots[0], knots[-1]) if full_curve else (
+            max(knots[0], centre-half_width), min(knots[-1], centre+half_width))
+        grid = np.linspace(lo, hi, 1200 if full_curve else 400)
+        visible_knots = knots[(knots >= lo) & (knots <= hi)]
+        intervals = fit['engineering_fit'].get('support', ())
+        gaps = [(left[1]+right[0])/2 for left, right in zip(intervals[:-1], intervals[1:])
+                if lo < (left[1]+right[0])/2 < hi]
+        peak = [fit['strain_pct']] if np.isfinite(fit['strain_pct']) else []
+        if not fit['settings']['smooth']:
+            # Two finite points inside each linear interval keep a visible
+            # segment on both sides of undefined corner derivatives.
+            left, right = knots[:-1], knots[1:]
+            interior = np.r_[(2*left+right)/3, (left+2*right)/3]
+            grid = np.r_[grid, interior[(interior >= lo) & (interior <= hi)]]
+        fitted_x = np.unique(np.r_[grid, visible_knots, gaps, peak])
         fitted_y, slope = evaluate_uts_fit(fit, fitted_x)
         factor = 1 + fitted_x/100
         true_x, true_y = 100*np.log1p(fitted_x/100), factor*fitted_y
-        fig.add_scatter(x=true_x, y=true_y, mode='lines', name='Fitted true stress',
-                        line={'color': FIT_REVIEW_COLORS['fit']})
-        rate_x, rate_y = true_x, true_y + 100*factor**2*slope
-        if fit['settings']['domain'] == 'engineering':
-            last = engineering_derivative_display_end(fit)
-            if last < fitted_x[-1]:
-                keep = fitted_x < last
-                last_y, last_slope = evaluate_uts_fit(fit, last)
-                last_factor = 1 + last/100
-                rate_x = np.r_[true_x[keep], 100*np.log1p(last/100)]
-                rate_y = np.r_[rate_y[keep], last_factor*last_y + 100*last_factor**2*last_slope]
-        fig.add_scatter(x=rate_x, y=rate_y, mode='lines', name='Fitted derivative',
-                        line={'color': FIT_REVIEW_COLORS['criterion'], 'dash': 'dash'})
-        fig.add_scatter(x=[100*np.log1p(centre/100)], y=[fit['stress_mpa']*(1+centre/100)],
-                        mode='markers', name='Calc UTS crossing',
+        settings = fit['settings']
+        if any(settings[key] for key in ('smooth', 'despike', 'median')):
+            fig.add_scatter(x=true_x, y=true_y, mode='lines',
+                            name='Spline true stress' if settings['smooth'] else 'Filtered true stress',
+                            line={'color': FIT_REVIEW_COLORS['fit']}, connectgaps=False)
+        # In raw mode the corner slopes are undefined. Mid-interval samples
+        # display the measured piecewise-linear derivative without inventing
+        # a zero slope at a peak or drawing through an undefined corner.
+        rate_y = true_y + 100*factor**2*slope
+        rate_label = ('Spline derivative' if settings['smooth'] else
+                      'Filtered-stress derivative' if settings['despike'] or settings['median'] else
+                      'Raw-stress derivative')
+        fig.add_scatter(x=true_x, y=rate_y, mode='lines', name=rate_label,
+                        line={'color': FIT_REVIEW_COLORS['criterion'], 'dash': 'dash'}, connectgaps=False)
+    if np.isfinite(fit['strain_pct']):
+        fig.add_scatter(x=[100*np.log1p(fit['strain_pct']/100)],
+                        y=[fit['stress_mpa']*(1+fit['strain_pct']/100)],
+                        mode='markers', name='Calc UTS',
                         marker={'symbol': 'triangle-up', 'size': 11, 'color': FIT_REVIEW_COLORS['criterion'],
                                 'line': {'color': FIT_REVIEW_COLORS['criterion'], 'width': 1}})
     if np.isfinite(reported_uts) and reported_uts > 0 and np.isfinite(instron_strain) and instron_strain >= 0:
@@ -850,7 +944,7 @@ class SpecimenInspector:
         self.view.add_class('tw-inspector-view-switch')
         self.view.tooltips = ['Zoom to the elastic fit and 0.2% yield intersection.',
                               'Zoom to the selected failure endpoint and surrounding readings.',
-                              'Inspect the saved Calc UTS fit and its crossing.',
+                              'Inspect the shared stress curve and calculated UTS.',
                               'Show the complete measured stress–strain curve.']
         self.reset = w.Button(description='Reset zoom', icon='home', tooltip='Restore the default axes for the selected detail view.', layout=w.Layout(width='auto'))
         self.gauge_overlay = w.Checkbox(description='Overlay measured / reconstructed', value=False, indent=False,
@@ -1463,25 +1557,20 @@ class SpecimenInspector:
         record = self._payload['record']
         fit = specimen_uts(record, include_curve=True)
         settings = fit['settings']
-        coordinate = 'true plastic strain' if settings['domain'] == 'plastic' else 'engineering strain'
         prefilters = ', '.join(name for key, name in (('despike', 'Hampel'), ('median', 'rolling median')) if settings[key])
-        methodology = ((f"Moving polynomial order {settings['poly_order']} · "
-                        f"{settings['window_pct']:.2f} percentage-point window in {coordinate}."
-                        if settings['smooth'] else f"Polynomial smoothing off · {coordinate}.")
-                       + (f" Prefilters: {prefilters}." if prefilters else "")
-                       + (" Stress is reconstructed from the fitted hardening rate."
-                          if settings['domain'] == 'plastic' else ""))
-        if 'curve' in fit:
+        methodology = (f"Cubic smoothing spline · strength {settings['smoothing_strength']:g} × estimated noise allowance."
+                       if settings['smooth'] else "Spline smoothing off · piecewise-linear stress.")
+        methodology = ("Original engineering stress → " + (prefilters + " stress filters → " if prefilters else "")
+                       + methodology + " Derivatives come from this same stress curve.")
+        if np.isfinite(fit['strain_pct']):
             result = (f"<b>Calc UTS: {fit['stress_mpa']:.2f} MPa</b> at "
                       f"{fit['strain_pct']:.3f}% engineering strain. "
                       f"Recorded peak: {fit['raw_stress_mpa']:.2f} MPa.")
         else:
             result = '<b>Calc UTS unavailable:</b> ' + escape(fit['reason']) + '.'
         values = self._payload['reference'].get('values', {})
-        self.uts_summary.value = (f'<p>{result}<br>{instron_uts_summary(fit, values)}</p><p>{methodology} '
-            'The derivative excludes the elastic region and is per unit total true strain. '
-            'Post-crossing readings are shown only to inspect the fit, not as a post-necking material curve. '
-            'Change smoothing under <b>Group UTS fits</b>.</p>')
+        self.uts_summary.value = (f'<p>{result}<br>{instron_uts_summary(fit, values)}</p><p>{methodology}</p>'
+                                  + uts_fit_diagnostics_html(fit))
         self._uts_figure = uts_inspection_figure(record, fit,
             reported_uts=values.get('uts', np.nan), reported_uniform=values.get('uniform', np.nan))
         self._uts_payload = self._payload

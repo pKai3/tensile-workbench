@@ -60,7 +60,7 @@ class InspectorLayoutTests(unittest.TestCase):
         calc = next(trace for trace in overview.data if trace.name == 'Calc UTS / uniform EL')
         self.inspector.view.value = 'uts'
         detail = self.inspector.uts_chart
-        crossing = next(trace for trace in detail.data if trace.name == 'Calc UTS crossing')
+        crossing = next(trace for trace in detail.data if trace.name == 'Calc UTS')
         for theme in ('light', 'dark', 'light'):
             apply_plot_theme(overview, theme)
             apply_plot_theme(detail, theme)
@@ -79,7 +79,7 @@ class InspectorLayoutTests(unittest.TestCase):
             self.inspector._apply_theme(theme)
             chart = self.inspector.uts_chart
             marker = next(trace['marker'] for trace in chart._widget_data
-                          if trace['name'] == 'Calc UTS crossing')
+                          if trace['name'] == 'Calc UTS')
             self.assertEqual(marker['symbol'], 'triangle-up')
             self.assertEqual(marker['color'], '#d97706')
             self.assertEqual(marker['line']['color'], '#d97706')

@@ -1,65 +1,106 @@
 import unittest
 import numpy as np
 
-from tensile_uts import (MIN_FIT_PLASTIC_STRAIN_PCT, fit_uts, true_plastic_strain_pct)
+from tensile_uts import fit_uts, evaluate_uts_fit
 from tensile_properties import specimen_calculation, uniform_curve
 from tensile_filters import local_polynomial_derivative, uniform_polynomial_derivative
 
 
 class CalcUtsTests(unittest.TestCase):
-    def test_crossing_from_smooth_fit_not_highest_sample(self):
+    def test_maximum_uses_the_shared_curve_and_exact_derivative(self):
         x = np.linspace(0, 12, 1201)
         vertex = 6.237
         y = 800 - 10 * (x - vertex)**2
-        u = fit_uts(x, y, domain='engineering')
-        self.assertFalse(u['reason'])
-        self.assertAlmostEqual(u['strain_pct'], vertex, places=7)
-        self.assertAlmostEqual(u['stress_mpa'], 800, places=7)
-        self.assertNotEqual(u['strain_pct'], u['raw_strain_pct'])
-        eps = np.log1p(vertex / 100)
-        true_stress = lambda t: np.exp(t) * (800 - 10 * (100 * np.expm1(t) - vertex)**2)
-        h = 1e-7
-        self.assertAlmostEqual(true_stress(eps), (true_stress(eps+h) - true_stress(eps-h)) / (2*h), places=4)
+        fit = fit_uts(x, y, include_curve=True)
+        self.assertFalse(fit['reason'])
+        self.assertAlmostEqual(fit['strain_pct'], vertex, delta=.005)
+        self.assertAlmostEqual(fit['stress_mpa'], 800, delta=.02)
+        self.assertNotEqual(fit['strain_pct'], fit['raw_strain_pct'])
+        stress, slope = evaluate_uts_fit(fit, fit['strain_pct'])
+        self.assertAlmostEqual(float(stress), fit['stress_mpa'], places=9)
+        self.assertAlmostEqual(float(slope), 0., places=7)
+        # The total-true-strain derivative equals true stress at that same root.
+        stretch = 1+fit['strain_pct']/100
+        self.assertAlmostEqual(float(stretch*stress+stretch**2*100*slope), float(stretch*stress), places=6)
         record = {'sample': 'quadratic', 'source_file': 'synthetic.csv', 'strain_pct': x, 'stress_mpa': y}
         props = specimen_calculation(record)['properties']
         px, py = uniform_curve(record)
         self.assertEqual((px[-1], py[-1]), (props['Uniform elongation (%)'], props['UTS (MPa)']))
         self.assertTrue((px[:-1] < px[-1]).all())
 
-    def test_engineering_derivative_does_not_use_elastic_measurements(self):
+    def test_shared_curve_retains_elastic_support_for_yield(self):
         x = np.linspace(0., 12., 1201)
-        plastic_branch = 800 - 6 * (x - 7)**2
-        y = np.where(x < .48, 1150*x, plastic_branch)
-        altered = y.copy()
-        altered[x < .35] *= .5
-        fit = fit_uts(x, y, domain='engineering', include_curve=True)
-        other = fit_uts(x, altered, domain='engineering', include_curve=True)
+        y = np.minimum(1150*x, 800-6*(x-7)**2)
+        fit = fit_uts(x, y, include_curve=True)
         self.assertFalse(fit['reason'])
-        x0 = fit['curve'][0][0]
-        p0 = true_plastic_strain_pct(x0, np.interp(x0, x, y), 115000.)
-        self.assertGreaterEqual(p0, MIN_FIT_PLASTIC_STRAIN_PCT)
-        np.testing.assert_allclose(fit['curve'], other['curve'])
-        self.assertEqual(fit['strain_pct'], other['strain_pct'])
+        self.assertEqual(fit['engineering_fit']['x'][0], x[0])
+        value, slope = evaluate_uts_fit(fit, np.array([.1, .2, .3]))
+        self.assertTrue(np.isfinite(value).all())
+        self.assertTrue(np.isfinite(slope).all())
+        self.assertGreater(np.median(slope), 1000.)
 
-    def test_no_fabricated_crossing_or_fallback(self):
+    def test_no_fabricated_crossing_or_peak_fallback(self):
         x = np.linspace(0, 10, 1001)
-        y = 50 * x
-        for xx, yy, kwargs in ((x, y, {}), (x, 800 - (x-5)**2, {'last_row': 500}),
+        y = 50*x
+        for xx, yy, kwargs in ((x, y, {}), (x, 800-(x-5)**2, {'last_row': 500}),
                                (np.full_like(x, np.nan), y, {})):
             with self.subTest(kwargs=kwargs):
-                u = fit_uts(xx, yy, **kwargs)
-                self.assertTrue(u['reason'])
-                self.assertTrue(np.isnan(u['stress_mpa']))
-                self.assertEqual(u['raw_stress_mpa'], np.max(yy))
+                fit = fit_uts(xx, yy, include_curve=True, **kwargs)
+                self.assertTrue(fit['reason'])
+                self.assertTrue(np.isnan(fit['stress_mpa']))
+                self.assertEqual(fit['raw_stress_mpa'], np.max(yy))
+        rising = fit_uts(x, y, include_curve=True)
+        self.assertIn('engineering_fit', rising)
+        self.assertTrue(np.isfinite(evaluate_uts_fit(rising, 3.)[0]))
 
     def test_small_strain_reversal_does_not_truncate_the_fit(self):
         x = np.linspace(0, 10, 1001)
         x[[490, 491, 509, 510]] = x[[491, 490, 510, 509]]
-        self.assertAlmostEqual(fit_uts(x, 800 - (x - 5)**2)['strain_pct'], 5., delta=.001)
+        self.assertAlmostEqual(fit_uts(x, 800-(x-5)**2)['strain_pct'], 5., delta=.001)
 
-    def test_uniform_derivative_matches_original_work_hardening_method(self):
+    def test_smoothing_off_keeps_stress_and_does_not_invent_a_stationary_peak(self):
+        x = np.linspace(0, 10, 101)
+        y = 800-(x-5.03)**2
+        fit = fit_uts(x, y, smooth=False, include_curve=True)
+        self.assertFalse(fit['reason'])
+        stress, slope = evaluate_uts_fit(fit, x)
+        np.testing.assert_array_equal(stress, y)
+        self.assertEqual(fit['strain_pct'], x[np.argmax(y)])
+        self.assertEqual(fit['stress_mpa'], np.max(y))
+        self.assertTrue(np.isnan(slope[np.argmax(y)]))
+
+    def test_gap_near_peak_is_not_bridged(self):
+        x = np.linspace(0, 10, 101)
+        y = 800-(x-5)**2
+        x[49] = np.nan
+        fit = fit_uts(x, y, include_curve=True)
+        self.assertTrue(fit['reason'])
+        self.assertTrue(np.isnan(fit['stress_mpa']))
+        if 'engineering_fit' in fit:
+            self.assertTrue(np.isfinite(evaluate_uts_fit(fit, 4.)[0]))
+            self.assertTrue(np.isnan(evaluate_uts_fit(fit, 4.9)[0]))
+            self.assertTrue(np.isnan(fit['curve'][0]).any())
+
+    def test_raw_plateau_reports_first_supported_maximum_without_smooth_crossing(self):
+        x = np.arange(9., dtype=float)
+        y = np.array([100., 200., 400., 600., 600., 600., 550., 400., 200.])
+        fit = fit_uts(x, y, smooth=False, include_curve=True)
+        self.assertFalse(fit['reason'])
+        self.assertEqual((fit['strain_pct'], fit['stress_mpa']), (3., 600.))
+        self.assertTrue(np.isnan(evaluate_uts_fit(fit, 3.)[1]))
+
+    def test_hampel_operates_on_stress_before_the_shared_fit(self):
+        x = np.linspace(0, 10, 501)
+        y = 800-(x-5)**2
+        y[251] += 100
+        fit = fit_uts(x, y, despike=True, despike_window=.3, include_curve=True)
+        self.assertGreater(fit['despiked_points'], 0)
+        self.assertLess(abs(fit['stress_mpa']-800), .2)
+        self.assertEqual(fit['raw_stress_mpa'], y[251])
+
+    def test_legacy_polynomial_utility_remains_numerically_unchanged(self):
         x = np.linspace(.2, 8., 800)
-        y = 550 + 50*x + 3*np.sin(5*x)
+        y = 550+50*x+3*np.sin(5*x)
         for order in range(1, 6):
             np.testing.assert_allclose(uniform_polynomial_derivative(x,y,97,order),
                 local_polynomial_derivative(x,y,97,order), rtol=1e-9, atol=1e-9)

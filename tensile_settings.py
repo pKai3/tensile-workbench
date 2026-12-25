@@ -6,9 +6,15 @@ must not load the calculation stack or read specimen data.
 import math
 import re
 
-UTS_DEFAULTS = {'smooth': True, 'window_pct': .75, 'poly_order': 2, 'domain': 'plastic',
+# A visible 10% allowance above the robust noise estimate reduces undersmoothing
+# in the synthetic validation sweep; it is an empirical default, not a law.
+UTS_DEFAULTS = {'smooth': True, 'smoothing_strength': 1.1,
                 'despike': False, 'despike_window': .30, 'despike_sigma': 4.,
                 'median': False, 'median_window': .30, 'modulus_gpa': 115.}
+
+# Older projects remain readable. These controls belonged to the two retired
+# polynomial pipelines and have no numerical meaning in the shared spline fit.
+LEGACY_UTS_KEYS = {'window_pct', 'poly_order', 'domain'}
 
 
 UTS_GROUP_OVERRIDES = 'uts_processing_group_overrides'
@@ -20,27 +26,24 @@ def uts_processing_group_overrides(project):
     if not isinstance(mapping, dict):
         raise ValueError('Smoothing overrides must be keyed by sample group.')
     for group, settings in mapping.items():
-        if not valid_specimen_id(group) or not isinstance(settings, dict) or set(settings) != set(UTS_DEFAULTS):
+        if (not valid_specimen_id(group) or not isinstance(settings, dict)
+                or set(settings) - set(UTS_DEFAULTS) - LEGACY_UTS_KEYS):
             raise ValueError('Invalid sample-group smoothing override.')
         uts_processing({'uts_processing': settings})
     return mapping
 
 
 def uts_processing(project, group=None):
-    """Read and validate project-wide Calc UTS processing settings."""
+    """Read the shared engineering-stress processing policy, including old files."""
     saved = project.get('uts_processing', {})
     if not isinstance(saved, dict):
         raise ValueError('Calc UTS processing must be a settings object.')
     override = project.get(UTS_GROUP_OVERRIDES, {}).get(group, {}) if group is not None else {}
     values = {**UTS_DEFAULTS, **saved, **override}
-    width, order = values['window_pct'], values['poly_order']
-    if (isinstance(width, bool) or not isinstance(width, (int, float))
-            or not math.isfinite(width) or not .05 <= width <= 5):
-        raise ValueError('Calc UTS smoothing window must be 0.05–5 strain percentage points.')
-    if isinstance(order, bool) or not isinstance(order, int) or not 1 <= order <= 5:
-        raise ValueError('Calc UTS polynomial order must be 1–5.')
-    if values['domain'] not in ('engineering', 'plastic'):
-        raise ValueError('Choose engineering-strain or true-plastic-strain smoothing.')
+    strength = values['smoothing_strength']
+    if (isinstance(strength, bool) or not isinstance(strength, (int, float))
+            or not math.isfinite(strength) or not .01 <= strength <= 100):
+        raise ValueError('Spline smoothing strength must be 0.01–100 times the estimated noise allowance.')
     for name in ('smooth', 'despike', 'median'):
         if not isinstance(values[name], bool):
             raise ValueError('Smoothing filters must be on or off.')

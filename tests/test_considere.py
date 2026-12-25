@@ -21,113 +21,46 @@ from tensile_workbench import TensileWorkbench
 class ConsidereNumerics(unittest.TestCase):
     @staticmethod
     def landmark(end=.08):
-        e = np.linspace(.01, end, 301)
-        x = 100 * np.expm1(e)
-        y = (500 + 4000 * e) / np.exp(e)
-        return {'x': np.append(x, x[-1] + 1), 'y': np.append(y, 7000),
-                'mean_uts': y[-1], 'knots': [x[0], x[6], x[-1]]}
+        peak = 100 * np.expm1(end)
+        x = np.linspace(.5, peak + 2., 301)
+        y = 800 - 8 * (x - peak)**2
+        return {'x': x, 'y': y, 'mean_uts': 800., 'knots': [x[0], x[6], peak]}
 
-    def test_chain_rule_per_unit_strain_with_real_smoothed_hardening_and_no_extrapolation(self):
-        for E in (90000, 115000):
-            with self.subTest(E=E):
-                result = compute_considere(tensile_core, self.landmark(), youngs_modulus_mpa=E,
-                    min_plastic_strain_percent=1., num_points=350, despike_enabled=False,
-                    median_filter_enabled=False, smooth_enabled=True)
-                self.assertAlmostEqual(result['uts_strain'], 8)
-                self.assertAlmostEqual(result['uts_stress'], 820)
-                self.assertAlmostEqual(result['uts_rate'], 4000, places=5)
-                self.assertAlmostEqual(result['uts_residual'], 3180, places=5)
-                self.assertLess(result['derivative_mae'], 1e-6)
-                self.assertTrue(np.isnan(result['rate'][0]))
-                self.assertIsNone(result['intersection'])
-
-    def test_preprocessing_stress_and_rate_share_the_calc_uts_crossing(self):
-        eng = np.linspace(.02, .10, 801)
-        y = 800 - 125000*(eng-.06013)**2
-        record = {'strain_pct': eng*100, 'stress_mpa': y,
-                  '_acquisition': {'strain': eng*100, 'stress': y}}
-        model = prepeak_specimen_curve(tensile_core, record, include_fit=True)
-        a = compute_considere(tensile_core, model, youngs_modulus_mpa=115000,
-                              num_points=400, smooth_enabled=False)
-        b = compute_considere(tensile_core, model, youngs_modulus_mpa=115000,
-                              num_points=400, smooth_enabled=True)
-        self.assertAlmostEqual(a['uts_strain'], 100*np.log1p(.06013), delta=.001)
-        self.assertEqual(a['strain'][-1], a['intersection'])
-        self.assertEqual(a['stress'][-1], a['rate'][-1])
-        self.assertGreater(a['rate'][-2], a['stress'][-2])
-        np.testing.assert_array_equal(a['rate'], b['rate'])
-
-    def test_plastic_fit_preserves_the_measured_elastic_trace_without_inventing_hardening(self):
+    def test_specimen_helper_uses_shared_fit_for_both_default_and_explicit_fit_requests(self):
+        from tensile_uts import evaluate_uts_fit
         eng = np.linspace(0, .10, 1001)
         stress = np.minimum(115000*eng, 800 - 70000*(eng-.06013)**2)
         record = {'strain_pct': eng*100, 'stress_mpa': stress,
                   '_acquisition': {'strain': eng*100, 'stress': stress}}
-        model = prepeak_specimen_curve(tensile_core, record, include_fit=True)
-        fitted = model['uts_fit']
-        self.assertGreater(fitted['curve'][0][0], .2)
-        result = compute_considere(tensile_core, model, youngs_modulus_mpa=115000, num_points=400)
-        elastic = eng < .003
-        n = np.count_nonzero(elastic)
-        np.testing.assert_allclose(result['strain'][:n], 100*np.log1p(eng[elastic]))
-        np.testing.assert_allclose(result['stress'][:n], stress[elastic]*(1+eng[elastic]))
-        self.assertTrue(np.isnan(result['rate'][:n]).all())
-        self.assertTrue((np.diff(result['strain']) > 0).all())
-        self.assertEqual(result['strain'][-1], result['intersection'])
-        self.assertEqual(result['stress'][-1], result['rate'][-1])
-        trimmed = compute_considere(tensile_core, {**model, 'x': model['x'][-1:], 'y': model['y'][-1:]},
-                                    youngs_modulus_mpa=115000, num_points=400)
-        for key in ('strain', 'stress', 'rate'):
-            np.testing.assert_array_equal(result[key][-len(trimmed[key]):], trimmed[key])
-        self.assertEqual(result['derivative_mae'], trimmed['derivative_mae'])
+        ordinary = prepeak_specimen_curve(tensile_core, record)
+        explicit = prepeak_specimen_curve(tensile_core, record, include_fit=True)
+        self.assertIn('uts_fit', ordinary)
+        self.assertEqual(ordinary['uts_fit']['strain_pct'], explicit['uts_fit']['strain_pct'])
+        fit = ordinary['uts_fit']
+        self.assertEqual(fit['engineering_fit']['x'][0], 0.)
+        result = compute_considere(tensile_core, ordinary, youngs_modulus_mpa=115000, num_points=400)
+        engineering_x = 100*np.expm1(result['strain']/100)
+        fitted_stress, _ = evaluate_uts_fit(fit, engineering_x)
+        np.testing.assert_allclose(result['stress'], fitted_stress*(1+engineering_x/100), atol=1e-8)
+        self.assertAlmostEqual(result['uts_residual'], 0., places=7)
+        self.assertAlmostEqual(result['strain'][-1], result['intersection'])
 
-    def test_fit_uses_measured_neighbors_after_uts_but_does_not_plot_them(self):
+    def test_full_fit_keeps_postpeak_support_but_material_trace_ends_at_uts(self):
         eng = np.linspace(.02, .10, 801)
-        peak = 400
-        stress = 800 - 125000*(eng-eng[peak])**2
+        stress = 800 - 125000*(eng-.06013)**2
         record = {'strain_pct': eng*100, 'stress_mpa': stress,
-                  '_acquisition': {'strain': eng*100, 'stress': stress},
-                  '_fracture': {'row_before': len(eng)}, '_uts_processing': {'domain': 'engineering'}}
+                  '_acquisition': {'strain': eng*100, 'stress': stress}}
         model = prepeak_specimen_curve(tensile_core, record)
-        self.assertGreater(len(model['derivative_support'][0]), 1)
-        options = dict(youngs_modulus_mpa=115000, num_points=400,
-                       despike_enabled=False, median_filter_enabled=False, smooth_enabled=False)
-        with_support = compute_considere(tensile_core, model, **options)
-        without_support = compute_considere(tensile_core,
-            {k:v for k,v in model.items() if k != 'derivative_support'}, **options)
-        self.assertAlmostEqual(with_support['uts_strain'], 100*np.log1p(eng[peak]))
-        self.assertEqual(with_support['strain'][-1], with_support['uts_strain'])
-        self.assertEqual(with_support['uts_stress'], without_support['uts_stress'])
-        self.assertTrue(np.isfinite(with_support['uts_rate']))
-        self.assertLess(abs(with_support['uts_residual']), abs(without_support['uts_residual'])*.1)
-        prepeak_only = prepeak_specimen_curve(tensile_core, {**record, '_data_mode': 'after_uts'})
-        self.assertNotIn('derivative_support', prepeak_only)
+        fit = model['uts_fit']
+        self.assertGreater(fit['engineering_fit']['x'][-1], fit['strain_pct'])
+        result = compute_considere(tensile_core, model, youngs_modulus_mpa=115000, num_points=400)
+        self.assertAlmostEqual(result['strain'][-1], 100*np.log1p(fit['strain_pct']/100))
+        self.assertAlmostEqual(result['uts_residual'], 0., places=7)
+        self.assertFalse(np.any(result['strain'] > result['uts_strain']))
 
-    def test_prediction_uses_the_common_interval_not_the_uts_marker(self):
-        E = 115000
-        x = np.array([.04, .05, .08])
-        sigma = 500 + 4000*x
-        theta = sigma + [100, -100, -250]
-        working = Mock()
-        working.compute_landmark_work_hardening_curve.return_value = (
-            100 * (x - sigma/E), theta / (1 - theta/E), sigma)
-        result = compute_considere(working, self.landmark(), youngs_modulus_mpa=E)
-        self.assertAlmostEqual(result['intersection'], 4.5)
-        self.assertAlmostEqual(result['uts_residual'], -250)
-        self.assertEqual(working.compute_landmark_work_hardening_curve.call_args.kwargs['youngs_modulus_mpa'], E)
-
-    def test_gaps_and_missing_uts_are_not_filled(self):
+    def test_crossing_search_never_bridges_gaps(self):
         self.assertIsNone(first_necking_crossing([4, 5, 6, 7], [100, np.nan, -10, 20]))
         self.assertEqual(first_necking_crossing([4, 5], [100, 0]), 5)
-        e = np.array([.04, .05])
-        sigma = 500 + 4000*e
-        working = Mock()
-        working.compute_landmark_work_hardening_curve.return_value = (
-            (e - sigma/115000)*100, np.array([6000, 5000]), sigma)
-        result = compute_considere(working, self.landmark(), youngs_modulus_mpa=115000)
-        self.assertIsNone(result['uts_rate'])
-        self.assertIsNone(result['uts_residual'])
-        self.assertTrue(np.isnan(result['rate'][-1]))
-        self.assertEqual(result['status'], 'Hardening does not reach UTS')
 
     def test_inset_avoids_curve_segments_even_between_samples(self):
         from tensile_considere import inset_geometry
@@ -213,7 +146,7 @@ class ConsidereIntegration(unittest.TestCase):
             self.assertLess(ax.get_position().x1, detail.get_position().x0)
             self.assertEqual(detail.get_xlim(), fig._considere_window)
             self.assertTrue(fig._considere_specimen_context)
-            self.assertTrue(all(c['uts_residual'] == 0 for c in fig._considere_specimen_context.values()))
+            self.assertTrue(all(abs(c['uts_residual']) < 1e-7 for c in fig._considere_specimen_context.values()))
             state = view['state']
             session = app.session
             spec = session.graphs[state['graph_index']]
@@ -474,7 +407,7 @@ class ConsidereIntegration(unittest.TestCase):
             self.assertEqual(len(list(all_dest.glob('*_considere.csv'))), 1)
             log = (all_dest / 'calculation_log.txt').read_text(encoding='utf-8')
             self.assertEqual(log.count('Residual at UTS (MPa)'), 1)
-            self.assertIn('Predicted necking strain (%)', log)
+            self.assertIn('Considère crossing true strain (%)', log)
 
             # Shape exclusion keeps the specimen's valid landmark properties.
             project = deepcopy(app.session.project)
@@ -526,7 +459,8 @@ class ConsidereIntegration(unittest.TestCase):
             project['graphs'][0]['definition'].setdefault('workbench_titles', {})[OVERLAY_FAMILY] = 'B09 hardening'
             project['specimen_data_modes'] = {'Alloy B/coupon_3.csv': {
                 'mode': 'exclude_shape', 'reason': 'Synthetic omission'}}
-            project['graphs'][0]['definition']['youngs_modulus_overrides'] = {'Alloy B': 99000}
+            project['uts_processing_group_overrides'] = {
+                'Alloy B': {**app.session.uts_settings('Alloy B'), 'modulus_gpa': 99.}}
             app.session.set_project(project)
             app.update(save=False)
             self.assertEqual(len(app._results), 2, app.details.value)
@@ -542,7 +476,7 @@ class ConsidereIntegration(unittest.TestCase):
                 self.assertLess(curve['stress'][0], 20)
                 self.assertTrue(np.isnan(curve['rate'][0]))
                 self.assertEqual(curve['strain'][-1], curve['intersection'])
-                self.assertEqual(curve['stress'][-1], curve['rate'][-1])
+                self.assertAlmostEqual(curve['stress'][-1], curve['rate'][-1], places=7)
             self.assertEqual(len(figure.axes[0].lines), 15)
             self.assertEqual(len(inset['figure']._considere_inset.lines), 15)
             self.assertEqual(figure.axes[0].get_legend_handles_labels()[1],
@@ -592,7 +526,8 @@ class ConsidereIntegration(unittest.TestCase):
             self.assertEqual(set(by_group['Alloy B']._considere_data), {'Alloy B/coupon_2.csv', 'Alloy B/coupon_3.csv'})
             rows = by_group['Alloy A']._considere_rows
             self.assertNotEqual(rows[0]['uts_stress'], rows[1]['uts_stress'])
-            self.assertEqual({row['modulus_gpa'] for row in rows}, {app.controls['modulus_gpa'].value})
+            self.assertEqual({row['modulus_gpa'] for row in rows},
+                             {app.session.uts_settings('Alloy A')['modulus_gpa']})
             chart = figure_to_plotly(by_group['Alloy A'])
             self.assertEqual(sum(bool(trace.showlegend) for trace in chart.data), 2)
             dest = app.session.export(app._results, include_tables=True)

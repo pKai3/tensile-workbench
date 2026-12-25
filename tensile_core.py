@@ -1,7 +1,8 @@
-"""Standalone numerical library for Tensile Workbench v16.
+"""Standalone numerical library for Tensile Workbench.
 
 No batch entry point, analysis definitions, file discovery on import, or
-dependency on plot_tensile scripts. Calculations preserved from v15.
+dependency on plot_tensile scripts. Shared engineering fits provide stress
+and derivatives to the material-response calculations.
 All output writes require explicit calls with destination paths.
 """
 
@@ -258,144 +259,166 @@ def compute_uniform_properties(strain_percent, engineering_stress_mpa):
     landmark = fit_uts(strain_percent, engineering_stress_mpa)
     return landmark['stress_mpa'], landmark['strain_pct']
 
+def shared_curve_processing(processing=None, legacy_settings=None):
+    """Translate old filter arguments into the one current curve-fit policy."""
+    from tensile_settings import uts_processing
+    if processing is not None:
+        return uts_processing({'uts_processing': processing})
+    legacy_settings = legacy_settings or {}
+    aliases = {'smooth_enabled': 'smooth', 'despike_enabled': 'despike',
+               'despike_window_percent': 'despike_window', 'despike_sigma': 'despike_sigma',
+               'median_filter_enabled': 'median', 'median_filter_window_percent': 'median_window'}
+    values = {new: legacy_settings[old] for old, new in aliases.items() if old in legacy_settings}
+    obsolete = {'smooth_window_percent': WH_SMOOTH_WINDOW_PERCENT, 'poly_order': WH_POLY_ORDER}
+    if any(key in legacy_settings and legacy_settings[key] != default for key, default in obsolete.items()):
+        import warnings
+        warnings.warn('Polynomial derivative window/order no longer select a calculation method; '
+                      'use processing.smoothing_strength for the shared engineering spline.',
+                      DeprecationWarning, stacklevel=3)
+    return uts_processing({'uts_processing': values})
+
+
+def shared_landmark_fit(landmark, processing=None):
+    """Fit the chosen engineering mean once, independently of plot sampling."""
+    if landmark is None:
+        return None
+    if 'uts_fit' in landmark:
+        return landmark['uts_fit']
+    import json
+    policy = shared_curve_processing(processing)
+    key = json.dumps(policy, sort_keys=True)
+    cache = landmark.setdefault('_shared_curve_fits', {})
+    if key not in cache:
+        x, y = landmark.get('fit_support', (landmark['x'], landmark['y']))
+        cache[key] = fit_uts(x, y, include_curve=True, **policy)
+    return cache[key]
+
+
+def fitted_true_response(fit, *, youngs_modulus_mpa, num_points=WH_POINTS,
+                         min_plastic_strain_percent=0., end=None):
+    """Transform one engineering fit and its analytic slope without refitting.
+
+    Engineering strain is supplied in percent. Rates are per unit true strain.
+    The plastic rate is undefined where d(epsilon_p)/d(epsilon_true) <= 0.
+    A resolved fitted maximum bounds the material-response display. An explicit
+    loading bound can expose supported response without inventing a UTS root.
+    """
+    from tensile_uts import evaluate_uts_fit
+    if fit is None or fit.get('engineering_fit') is None:
+        return None
+    E = float(youngs_modulus_mpa)
+    if not np.isfinite(E) or E <= 0:
+        raise ValueError('The work-hardening elastic modulus must be positive and finite.')
+    curve = fit.get('curve')
+    support = np.asarray(curve[0] if curve is not None else fit['engineering_fit'].get('x', []), float)
+    support = support[np.isfinite(support) & (support > -100)]
+    if len(support) < 2:
+        return None
+    start, supported_end = max(0., float(support.min())), float(support.max())
+    peak = float(fit.get('strain_pct', np.nan))
+    resolved = np.isfinite(peak) and start < peak <= supported_end
+    if resolved:
+        end = peak
+    else:
+        loading_end = fit.get('loading_end_pct', supported_end)
+        if end is None or not np.isfinite(end):
+            end = loading_end
+        elif np.isfinite(loading_end):
+            end = min(end, loading_end)
+    end = min(float(end), supported_end)
+    if not start < end:
+        return None
+    query = np.linspace(start, end, max(2, int(num_points)))
+    intervals = fit['engineering_fit'].get('support', ())
+    separators = [(left[1] + right[0]) / 2 for left, right in zip(intervals[:-1], intervals[1:])
+                  if left[1] < right[0] and start < (left[1] + right[0]) / 2 < end]
+    if separators:
+        query = np.unique(np.r_[query, separators])
+    if not fit.get('settings', {}).get('smooth', True):
+        # Raw linear pieces have a defined slope inside each interval, not at
+        # corners. Midpoints represent those pieces without turning every
+        # measure-zero slope jump into a missing-data interval when averaging.
+        knots = np.asarray(fit['engineering_fit'].get('x', ()), float)
+        interior = (knots[:-1] + knots[1:]) / 2
+        query = np.unique(np.r_[start, interior[(interior > start) & (interior < end)], separators, end])
+    engineering, slope = evaluate_uts_fit(fit, query)
+    factor = 1 + query / 100
+    true_strain = np.log1p(query / 100)
+    stress = factor * engineering
+    total_rate = stress + 100 * factor**2 * slope
+    plastic_strain = true_strain - stress / E
+    denominator = 1 - total_rate / E
+    valid = (np.isfinite(stress) & np.isfinite(total_rate) & np.isfinite(plastic_strain)
+             & (denominator > 0) & (100 * plastic_strain >= min_plastic_strain_percent))
+    plastic_rate = np.divide(total_rate, denominator, out=np.full_like(total_rate, np.nan), where=valid)
+    # Keep gaps and invalid coordinate transformations as gaps, never sort them
+    # into a fabricated monotone plastic-strain curve.
+    displayed_plastic = np.where(valid, 100 * plastic_strain, np.nan)
+    return {'engineering_strain': query, 'strain': 100 * true_strain, 'stress': stress,
+            'rate': total_rate, 'plastic_strain': displayed_plastic, 'plastic_rate': plastic_rate,
+            'plastic_strain_unmasked': 100 * plastic_strain,
+            'plastic_valid': valid, 'resolved_uts': bool(resolved), 'fit': fit}
+
+
 def compute_work_hardening_curve(
-    strain_percent,
-    engineering_stress_mpa,
+    strain_percent, engineering_stress_mpa,
     youngs_modulus_mpa=YOUNGS_MODULUS_MPA,
     min_plastic_strain_percent=WH_MIN_PLASTIC_STRAIN_PERCENT,
-    num_points=WH_POINTS,
-    despike_enabled=WH_DESPIKE_ENABLED,
-    despike_window_percent=WH_DESPIKE_WINDOW_PERCENT,
-    despike_sigma=WH_DESPIKE_SIGMA,
-    median_filter_enabled=WH_MEDIAN_FILTER_ENABLED,
-    median_filter_window_percent=WH_MEDIAN_FILTER_WINDOW_PERCENT,
-    smooth_enabled=WH_SMOOTH_ENABLED,
-    smooth_window_percent=WH_SMOOTH_WINDOW_PERCENT,
-    poly_order=WH_POLY_ORDER,
-    derivative_support=None,
-    use_supplied_endpoint=False,
+    num_points=WH_POINTS, *, uts_fit=None, processing=None,
+    derivative_support=None, use_supplied_endpoint=False, **legacy_settings,
 ):
+    """Evaluate plastic hardening from the same fit used by UTS and Considere.
+
+    Existing array callers use the common engineering fit once. Workbench
+    specimen callers supply their cached full fit, including measured support
+    beyond UTS; truncated plot arrays never become a second fit.
     """
-    Calculate work-hardening rate up to the onset of necking.
-
-    Optional measured post-UTS samples support the numerical differentiation
-    near the endpoint only. They are never returned as a material curve.
-
-    Returns true plastic strain (%) and theta (MPa), where
-    theta = d(true stress) / d(true plastic strain).
-    """
-    s_pct = np.asarray(strain_percent, dtype=float)
-    stress_eng = np.asarray(engineering_stress_mpa, dtype=float)
-    mask = np.isfinite(s_pct) & np.isfinite(stress_eng)
-    s_pct = s_pct[mask]
-    stress_eng = stress_eng[mask]
-
-    if len(s_pct) < 10 or not np.isfinite(youngs_modulus_mpa) or youngs_modulus_mpa <= 0:
+    if uts_fit is None:
+        x, y = np.asarray(strain_percent, float), np.asarray(engineering_stress_mpa, float)
+        if derivative_support is not None:
+            sx, sy = map(np.asarray, derivative_support)
+            x, y = np.r_[x, sx], np.r_[y, sy]
+        uts_fit = fit_uts(x, y, include_curve=True, **shared_curve_processing(processing, legacy_settings))
+    response = fitted_true_response(uts_fit, youngs_modulus_mpa=youngs_modulus_mpa,
+        num_points=num_points, min_plastic_strain_percent=min_plastic_strain_percent,
+        end=(float(np.asarray(strain_percent)[-1]) if use_supplied_endpoint and len(strain_percent) else None))
+    if response is None or np.count_nonzero(response['plastic_valid']) < 2:
         return None
+    return response['plastic_strain'], response['plastic_rate'], response['stress']
 
-    order_idx = np.argsort(s_pct)
-    s_pct = s_pct[order_idx]
-    stress_eng = stress_eng[order_idx]
-    s_pct, unique_idx = np.unique(s_pct, return_index=True)
-    stress_eng = stress_eng[unique_idx]
 
-    if len(s_pct) < 10:
+def average_hardening_curves(curves, num_points=WH_POINTS):
+    """Average specimen rates on common support without bridging invalid gaps."""
+    if not curves:
         return None
-
-    # App preprocessing supplies a calculated endpoint. Raw callers can
-    # still request a diagnostic through the measured peak.
-    i_uts = len(stress_eng) - 1 if use_supplied_endpoint else int(np.nanargmax(stress_eng))
-    if i_uts < 8:
+    finite = [np.isfinite(x) & np.isfinite(y) for x, y in curves]
+    if any(np.count_nonzero(mask) < 2 for mask in finite):
         return None
-    s_pct = s_pct[:i_uts + 1]
-    stress_eng = stress_eng[:i_uts + 1]
-
-    strain_eng = s_pct / 100.0
-    stress_true = stress_eng * (1.0 + strain_eng)
-    strain_true = np.log1p(strain_eng)
-    strain_plastic = strain_true - stress_true / youngs_modulus_mpa
-
-    min_eps_p = min_plastic_strain_percent / 100.0
-    valid = (
-        np.isfinite(strain_plastic)
-        & np.isfinite(stress_true)
-        & (strain_plastic >= min_eps_p)
-    )
-    strain_plastic = strain_plastic[valid]
-    stress_true = stress_true[valid]
-
-    if len(strain_plastic) < 10:
+    left = max(float(np.min(x[mask])) for (x, _), mask in zip(curves, finite))
+    right = min(float(np.max(x[mask])) for (x, _), mask in zip(curves, finite))
+    if not left < right:
         return None
-
-    order_idx = np.argsort(strain_plastic)
-    strain_plastic = strain_plastic[order_idx]
-    stress_true = stress_true[order_idx]
-    strain_plastic, unique_idx = np.unique(strain_plastic, return_index=True)
-    stress_true = stress_true[unique_idx]
-
-    if len(strain_plastic) < 10 or strain_plastic[-1] <= strain_plastic[0]:
-        return None
-
-    grid = np.linspace(strain_plastic[0], strain_plastic[-1], int(num_points))
-    grid_percent = grid * 100.0
-    despike_window = strain_window_to_points(grid_percent, despike_window_percent, minimum_points=5)
-    median_window = strain_window_to_points(grid_percent, median_filter_window_percent, minimum_points=5)
-    smooth_window = strain_window_to_points(grid_percent, smooth_window_percent,
-                                          minimum_points=poly_order + 3)
-    n_prepeak = len(grid)
-    if derivative_support is not None:
-        support_eng, support_eng_stress = map(np.asarray, derivative_support)
-        valid_support = (np.isfinite(support_eng) & np.isfinite(support_eng_stress)
-                         & (support_eng > s_pct[-1]) & (support_eng_stress >= 0))
-        eng = support_eng[valid_support] / 100
-        extra_stress = support_eng_stress[valid_support] * (1 + eng)
-        extra_p = np.log1p(eng) - extra_stress / youngs_modulus_mpa
-        order = np.argsort(extra_p, kind='stable')
-        extra_p, unique = np.unique(extra_p[order], return_index=True)
-        extra_stress = extra_stress[order][unique]
-        # Retain exactly the old sampling grid up to the peak, with enough
-        # measured samples to supply the right half of each enabled filter.
-        step = grid[-1] - grid[-2]
-        half_windows = ((smooth_window // 2 if smooth_enabled else 1)
-                         + (median_window // 2 if median_filter_enabled else 0)
-                         + (despike_window // 2 if despike_enabled else 0))
-        extension = grid[-1] + step * np.arange(1, half_windows + 1)
-        beyond = extra_p > grid[-1]
-        if beyond.any():
-            right = extra_p[beyond]
-            # No extrapolation if the acquisition does not extend far enough.
-            extension = extension[extension <= right[-1]]
-            if not len(extension):
-                # Even a single subsequent measurement permits a centred
-                # uneven-grid difference when it is closer than one grid step.
-                extension = right[-1:]
-            grid = np.append(grid, extension)
-            strain_plastic = np.append(strain_plastic, right)
-            stress_true = np.append(stress_true, extra_stress[beyond])
-            grid_percent = grid * 100.0
-    stress_grid = np.interp(grid, strain_plastic, stress_true)
-
-    if despike_enabled:
-        stress_grid, _ = hampel_filter(
-            stress_grid,
-            window=despike_window,
-            sigma=despike_sigma,
-        )
-
-    if median_filter_enabled:
-        stress_grid = rolling_median_filter(stress_grid, median_window)
-
-    if smooth_enabled:
-        theta = local_polynomial_derivative(
-            grid,
-            stress_grid,
-            window=smooth_window,
-            order=poly_order,
-        )
-    else:
-        theta = np.gradient(stress_grid, grid)
-
-    return grid_percent[:n_prepeak], theta[:n_prepeak], stress_grid[:n_prepeak]
+    grid = np.linspace(left, right, int(num_points))
+    rows = []
+    for (x, y), mask in zip(curves, finite):
+        row = np.full_like(grid, np.nan)
+        indices = np.flatnonzero(mask)
+        for part in np.split(indices, np.flatnonzero(np.diff(indices) > 1) + 1):
+            if len(part) < 2:
+                continue
+            # The analytic positive-denominator mask guarantees increasing
+            # plastic strain inside each connected supported segment.
+            xx, yy = x[part], y[part]
+            if np.any(np.diff(xx) <= 0):
+                continue
+            inside = (grid >= xx[0]) & (grid <= xx[-1])
+            row[inside] = np.interp(grid[inside], xx, yy)
+        rows.append(row)
+    rows = np.asarray(rows)
+    valid = np.isfinite(rows).all(axis=0)
+    mean = np.full_like(grid, np.nan)
+    mean[valid] = np.mean(rows[:, valid], axis=0)
+    return (grid, mean) if valid.any() else None
 
 def require_excel_export():
     """Fail before a run writes any outputs if its Excel dependency is absent."""
@@ -1015,6 +1038,7 @@ def render_work_hardening_plot(
     group_order=(),
     representative_labels=None,
     representative_support=None, use_supplied_endpoint=False, wh_filter_overrides=None,
+    specimen_fits=None,
 ):
     """
     Plot theta = d(true stress)/d(true plastic strain) up to uniform elongation.
@@ -1047,6 +1071,8 @@ def render_work_hardening_plot(
                 youngs_modulus_mpa=modulus_overrides.get(group_name, youngs_modulus_mpa),
                 min_plastic_strain_percent=min_plastic_strain_percent,
                 num_points=num_points,
+                uts_fit=((specimen_fits or {}).get(group_name, [])[specimen_index]
+                         if specimen_index < len((specimen_fits or {}).get(group_name, [])) else None),
                 derivative_support=(representative_support or {}).get(group_name),
                 use_supplied_endpoint=use_supplied_endpoint,
                 **filters,
@@ -1055,10 +1081,8 @@ def render_work_hardening_plot(
                 continue
             eps_p_pct, theta, _ = result
             valid = np.isfinite(eps_p_pct) & np.isfinite(theta)
-            if valid.sum() < 5:
+            if valid.sum() < 2:
                 continue
-            eps_p_pct = eps_p_pct[valid]
-            theta = theta[valid]
             wh_curves.append((eps_p_pct, theta))
             wh_indices.append(specimen_index)
             all_rates.extend(theta[theta >= 0].tolist())
@@ -1070,10 +1094,10 @@ def render_work_hardening_plot(
         if representative_labels is not None:
             grid_pct, mean_theta = wh_curves[0]
         else:
-            averaged = average_group_curves(wh_curves, num_points=num_points)
-            if averaged[0] is None:
+            averaged = average_hardening_curves(wh_curves, num_points=num_points)
+            if averaged is None:
                 continue
-            grid_pct, mean_theta, _, _ = averaged
+            grid_pct, mean_theta = averaged
         figure = plt.gcf()
         if not hasattr(figure, '_export_wh'):
             figure._export_wh = []
@@ -1257,24 +1281,13 @@ def render_strength_elongation_plot(
 
 
 def compute_landmark_work_hardening_curve(landmark, **settings):
-    """Differentiate the aligned mean only through its UTS landmark.
-
-    This is a synthetic, stage-aligned diagnostic, not a population-average
-    hardening rate. Do not include the post-UTS section or a fitted tensile tail.
-    The original WH conversion and filters are reused without modification.
-    """
+    """Differentiate the chosen mean's one shared fit; preserve its identity."""
     if landmark is None:
         return None
-    end = float(landmark["knots"][2])
-    x, y = landmark["x"], landmark["y"]
-    before_peak = x < end
-    loading_x = np.append(x[before_peak], end)
-    loading_y = np.append(y[before_peak], landmark["mean_uts"])
-    support = landmark.get('derivative_support')
-    if support is not None:
-        settings = {**settings, 'derivative_support': support}
-    return compute_work_hardening_curve(loading_x, loading_y,
-        use_supplied_endpoint=landmark.get('calc_uts_endpoint', False), **settings)
+    fit = shared_landmark_fit(landmark, shared_curve_processing(settings.get('processing'), settings))
+    return compute_work_hardening_curve(landmark['x'], landmark['y'], uts_fit=fit,
+        use_supplied_endpoint=True, **settings)
+
 
 def render_landmark_work_hardening_plot(
     models, groups_curves, out_path, color_map, show_individual=False,
@@ -1284,6 +1297,7 @@ def render_landmark_work_hardening_plot(
     min_plastic_strain_percent=WH_MIN_PLASTIC_STRAIN_PERCENT, num_points=WH_POINTS,
     wh_filter_settings=None, preview=False, specimen_labels=None, group_order=(),
     use_supplied_endpoint=False, log_y=False, uts_error_bars=False, wh_filter_overrides=None,
+    specimen_fits=None,
 ):
     """Plot the derivative of each landmark mean; optional faint specimen rates."""
     from tensile_considere import uts_marker
@@ -1346,21 +1360,28 @@ def render_landmark_work_hardening_plot(
             continue
         x, theta, _ = result
         valid = np.isfinite(x) & np.isfinite(theta)
-        if valid.sum() < 5:
+        if valid.sum() < 2:
             continue
-        x, theta = x[valid], theta[valid]
         color = color_map[group]
         samples = []
         if show_individual or uts_error_bars:
             labels = (specimen_labels or {}).get(group, [])
             for specimen_index, (strain, stress) in enumerate(groups_curves[group]):
-                individual = compute_work_hardening_curve(strain, stress, use_supplied_endpoint=use_supplied_endpoint, **settings)
+                fits = (specimen_fits or {}).get(group, [])
+                specimen_fit = fits[specimen_index] if specimen_index < len(fits) else None
+                individual = compute_work_hardening_curve(strain, stress, uts_fit=specimen_fit,
+                    use_supplied_endpoint=use_supplied_endpoint, **settings)
                 if individual is not None:
                     ix, iy, _ = individual
                     iv = np.isfinite(ix) & np.isfinite(iy)
                     point = None
                     usable = np.flatnonzero(np.isfinite(strain) & np.isfinite(stress))
-                    if usable.size and iv.any():
+                    if specimen_fit is not None and iv.any():
+                        point = uts_point(ix[iv], iy[iv], specimen_fit['strain_pct'], specimen_fit['stress_mpa'],
+                                          settings['youngs_modulus_mpa'])
+                        if point is not None:
+                            samples.append(point)
+                    elif usable.size and iv.any():
                         peak = usable[-1] if use_supplied_endpoint else usable[np.argmax(np.asarray(stress)[usable])]
                         point = uts_point(ix, iy, strain[peak], stress[peak], settings['youngs_modulus_mpa'])
                         if point is not None:
@@ -1383,16 +1404,17 @@ def render_landmark_work_hardening_plot(
         mean_line._tensile_group = group
         mean_line._tensile_series_key = group
         if 'mean_uts' in landmark:
-            point = uts_point(x, theta, landmark['knots'][2], landmark['mean_uts'], settings['youngs_modulus_mpa'])
+            fitted = shared_landmark_fit(landmark, settings.get('processing'))
+            point = uts_point(x[valid], theta[valid], fitted['strain_pct'], fitted['stress_mpa'], settings['youngs_modulus_mpa'])
             mark(point, color, group, get_display_name(group, name_overrides),
                  samples=samples if uts_error_bars else ())
         all_rates.extend(theta[theta >= 0].tolist())
-        x_max = max(x_max, float(x[-1]))
+        x_max = max(x_max, float(np.nanmax(x)))
         plotted = True
         print(f"[WH LANDMARK] {Path(out_path).stem} / {group}: derivative of aligned mean; "
               f"input populations={landmark_population_suffix(landmark, prepeak_only=True)}; "
               f"mean uniform elongation={landmark['knots'][2]:.2f}%; "
-              f"ends at true plastic strain={x[-1]:.2f}%; "
+              f"ends at true plastic strain={np.nanmax(x):.2f}%; "
               f"E={settings['youngs_modulus_mpa']:.2f} MPa.")
     if not plotted:
         plt.close(figure)
@@ -1423,10 +1445,10 @@ def render_landmark_work_hardening_plot(
             ax.set_ylim(0, robust_max * 1.10)
     ax.legend()
     ax.grid(True, linestyle="--", alpha=.6)
-    note = "Derivative of landmark-aligned mean, not mean specimen hardening rate."
-    note += "\nTriangles: hardening rate at UTS."
+    note = "Derivative of the fitted landmark mean; specimen-rate averaging is a separate response."
+    note += "\nTriangles: hardening at the fitted engineering maximum."
     if uts_error_bars:
-        note += " UTS bars: ±1 specimen SD."
+        note += " Bars: specimen UTS SD about the fitted-curve marker."
     if log_y:
         note += " Log scale omits nonpositive rates."
     if show_individual:
@@ -1664,6 +1686,26 @@ def prepare_average_curves(plot_spec, selected_records, *,
             'n': len(items), 'shape_n': len(items),
             'property_counts': {key: summary['n '+key] for key in fields},
             'shape_specimens': [r.get('specimen_id', r['source_file']) for r in records]}
+        if prepeak_only:
+            # A mean's fitted maximum needs measured support to its right. Use
+            # exactly the same shape population and stage-alignment rules; an
+            # incomplete member must not silently select a different cohort.
+            try:
+                if not all(curve_allowed(record) for record in records):
+                    raise ValueError('The shape population includes specimens without eligible post-UTS data')
+                full_items = [landmark_specimen(record, fit_fractions,
+                    points_per_stage=landmark_points, prepeak_only=False) for record in records]
+                failure_values = np.asarray([p['Failure elongation (%)'] for p in values], float)
+                failure_values = failure_values[np.isfinite(failure_values)]
+                if not len(failure_values):
+                    raise ValueError('No eligible failure-elongation mean supports a post-UTS stage')
+                full_targets = [*targets, float(np.mean(failure_values))]
+                full_stresses = [*stresses, float(np.mean([item[2]['Pre-break stress (MPa)'] for item in full_items]))]
+                support_x, support_y, _ = average_landmark_shapes(full_items, full_targets, full_stresses)
+                models[group]['landmark']['fit_support'] = support_x, support_y
+                models[group]['landmark']['fit_support_diagnostic'] = 'Measured post-UTS stage from the same shape population'
+            except ValueError as error:
+                models[group]['landmark']['fit_support_diagnostic'] = 'No shared post-UTS support: ' + str(error)
         if include_landmark_contributions:
             components = aligned[3]
             models[group]['landmark']['contributions'] = [
