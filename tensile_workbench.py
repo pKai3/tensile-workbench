@@ -1393,7 +1393,7 @@ class TensileWorkbench:
         self._check("considere_uts_bars", "Landmark UTS error bars (±1 SD)")
         self._check("landmark_wh_uts_bars", "Landmark UTS error bars (±1 SD)")
         self.controls['considere_uts_bars'].tooltip = 'Spread in individual UTS true strain and true stress among included shape specimens.'
-        self.controls['landmark_wh_uts_bars'].tooltip = 'Spread in individual UTS plastic strain and hardening rate among included shape specimens.'
+        self.controls['landmark_wh_uts_bars'].tooltip = 'Spread in individual UTS true plastic strain and true stress among included shape specimens.'
         self.controls['considere_log_y'].tooltip = 'Nonpositive values are hidden on log scale; data are unchanged.'
         self.controls['considere_specimen_context'] = w.Dropdown(
             options=[('Off', 'off'), ('Hardening only', 'rate'), ('Stress and hardening', 'both')],

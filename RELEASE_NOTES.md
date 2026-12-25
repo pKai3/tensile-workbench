@@ -1,6 +1,6 @@
 # Upcoming changes
 
-- Interactive plots retain their sampled curve paths at every zoom level, avoiding angular-looking overviews caused by Plotly's extra line simplification. Calculations and exported numerical values are unchanged.
+- Work-hardening UTS triangles now show calculated UTS stress and strain in the plot's true coordinates. Markers and error bars no longer use derivative heights, leaving disagreements visible. The attempted Plotly simplification change was reverted after user review.
 - Landmark work hardening and group Considère now derive their response directly from the aligned specimen fits, removing the second smoothing step that could distort the group derivative. Considère stress traces again include the measured elastic region; hardening remains restricted to fitted plastic support.
 - Opening, switching or reloading an analysis shows the controls before specimen calculations finish. Initial tables load in the background even with auto-update paused, and completed fits are reused when opening specimen reviews.
 - Plot updates explain save conflicts beside the plots instead of leaving a misleading empty-selection message. An identical autosave from a refreshed session no longer blocks editing; changed settings and restored files remain protected from stale overwrites.

@@ -207,7 +207,7 @@ class LandmarkCountTests(unittest.TestCase):
         for log_y in (False, True):
             with patch.object(core, 'compute_landmark_work_hardening_curve', return_value=landmark_result), \
                  patch.object(core, 'compute_work_hardening_curve', return_value=specimen_result), \
-                 patch.object(core, 'shared_landmark_fit', return_value={'strain_pct': 6., 'stress_mpa': 800.}), \
+                 patch.object(core, 'shared_landmark_fit', side_effect=AssertionError('Marker must use the UTS property landmark')), \
                  redirect_stdout(io.StringIO()):
                 figure = core.render_landmark_work_hardening_plot(
                     {'Alloy': {'landmark': landmark}}, {'Alloy': [(engineering, stress)]}, self.output,
@@ -217,10 +217,12 @@ class LandmarkCountTests(unittest.TestCase):
             specimen, specimen_uts, mean, mean_uts = ax.lines
             self.assertLess(specimen.get_alpha(), .3)
             self.assertEqual(mean.get_linestyle(), '-')
-            for marker, expected in ((specimen_uts, specimen_result), (mean_uts, landmark_result)):
+            for marker, expected, height in ((specimen_uts, specimen_result, 780.*1.058),
+                                             (mean_uts, landmark_result, 800.*1.06)):
                 self.assertEqual(marker.get_marker(), '^')
                 self.assertAlmostEqual(marker.get_xdata()[0], expected[0][-1])
-                self.assertEqual(marker.get_ydata()[0], expected[1][-1])
+                self.assertAlmostEqual(marker.get_ydata()[0], height)
+                self.assertNotEqual(marker.get_ydata()[0], expected[1][-1])
             self.assertEqual(ax.get_yscale(), 'log' if log_y else 'linear')
             self.assertEqual(np.isnan(specimen.get_ydata()[2]), log_y)
             self.assertEqual(figure._export_wh[0][-1][2], -30.)
@@ -232,6 +234,41 @@ class LandmarkCountTests(unittest.TestCase):
                 self.assertGreater(ax.get_ylim()[0], 0)
                 self.assertEqual(chart.layout.yaxis.type, 'log')
                 np.testing.assert_allclose(10**np.asarray(chart.layout.yaxis.range), ax.get_ylim())
+
+    def test_uts_markers_and_error_bars_are_independent_of_derivative_and_its_support(self):
+        landmark = {**synthetic_landmark(), 'mean_uts': 800.}
+        modulus = 115000.
+        fits = [{'strain_pct': 5.8, 'stress_mpa': 780.},
+                {'strain_pct': 6.2, 'stress_mpa': 820.}]
+        curves = [(np.array([0., f['strain_pct']]), np.array([0., f['stress_mpa']])) for f in fits]
+        points = [(100*(np.log1p(f['strain_pct']/100) -
+                       f['stress_mpa']*(1+f['strain_pct']/100)/modulus),
+                   f['stress_mpa']*(1+f['strain_pct']/100)) for f in fits]
+        positions = []
+        for height in (250., 2500.):
+            # Deliberately short, unrelated derivative: markers must remain at
+            # the calculator's UTS coordinates even outside that line's support.
+            derivative = (np.array([.2, .4]), np.array([height, height]), None)
+            with patch.object(core, 'compute_landmark_work_hardening_curve', return_value=derivative), \
+                 patch.object(core, 'compute_work_hardening_curve', return_value=derivative), \
+                 patch.object(core, 'shared_landmark_fit', side_effect=AssertionError('Marker refitted')), \
+                 redirect_stdout(io.StringIO()):
+                figure = core.render_landmark_work_hardening_plot(
+                    {'Alloy': {'landmark': landmark}}, {'Alloy': curves}, self.output,
+                    {'Alloy': '#336699'}, show_individual=True, uts_error_bars=True,
+                    specimen_fits={'Alloy': fits}, youngs_modulus_mpa=modulus, preview=True)
+            markers = [line for line in figure.axes[0].lines if line.get_marker() == '^']
+            actual = [(line.get_xdata()[0], line.get_ydata()[0]) for line in markers]
+            np.testing.assert_allclose(actual[:2], points)
+            self.assertAlmostEqual(actual[2][1], 848.)
+            self.assertGreater(figure.axes[0].get_xlim()[1], max(x for x, _ in actual))
+            self.assertGreater(figure.axes[0].get_ylim()[1], max(y for _, y in actual))
+            chart = figure_to_plotly(figure)
+            triangle = next(t for t in chart.data if t.error_y.array is not None)
+            self.assertAlmostEqual(triangle.error_y.array[0], np.std(points, axis=0, ddof=1)[1])
+            self.assertAlmostEqual(triangle.error_x.array[0], np.std(points, axis=0, ddof=1)[0])
+            positions.append(actual)
+        np.testing.assert_array_equal(*positions)
 
     def test_landmark_tensile_and_hardening_specimen_settings_are_independent(self):
         from selection_fixture import make_fixture

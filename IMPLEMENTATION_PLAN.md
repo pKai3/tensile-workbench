@@ -2,7 +2,20 @@
 
 ## Change notes — 2026-12-25
 
-### Interactive curve fidelity — implemented
+### UTS stress markers — implemented
+
+- WH triangles use the calculated specimen UTS stress and strain, converted
+  to true stress and true plastic strain. Group triangles use the existing
+  group UTS/UE property landmarks. Neither ordinate is sampled from a derivative,
+  and derivative support no longer hides or relocates a valid UTS marker.
+- Optional bars use specimen UTS stress/strain scatter, not hardening-rate
+  scatter. Labels identify the displayed stress basis. Fits, derivatives,
+  table properties and Considère calculations are unchanged.
+- Verification: 49 focused tests pass. Marker regressions change derivative
+  height and truncate its support while checking unchanged UTS coordinates,
+  SD bars, automatic bounds and static/interactive consistency.
+
+### Interactive curve fidelity — reverted after user review
 
 - Disable Plotly's additional screen-space line simplification so the existing
   sampled curve is retained when zooming out. This changes drawing only: no
@@ -11,6 +24,7 @@
   the current 800-point WH traces are below that cap.
 - Verification: 21 plot/Considère tests pass; an 800-point synthetic curve keeps
   identical coordinates at two view widths with renderer simplification off.
+- User reported no visual improvement; restored Plotly's default simplification.
 
 ### Landmark derivative fidelity and elastic stress display — implemented
 
