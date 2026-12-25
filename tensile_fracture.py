@@ -1,8 +1,10 @@
 """Automatic, auditable load-history endpoints, independent of Instron EL."""
+from statistics import NormalDist
+
 import numpy as np
 from tensile_settings import validate_failure_override
 
-FRACTURE_METHOD = 'Acquisition-order endpoint selection (v11)'
+FRACTURE_METHOD = 'Acquisition-order endpoint selection (v12)'
 ISO_DROP_RATIO = 5.0
 ISO_CONFIRM_FRACTION = .02
 ASTM_END_FRACTION = .10
@@ -14,6 +16,52 @@ TERMINAL_LOAD_FRACTION = .50
 TERMINAL_DECLINE_WINDOW = 8
 RAPID_RATE_CONTRAST = 6.0
 RAPID_BACKGROUND_READINGS = 8
+# Normal consistency of MAD; this is not a fitted fracture threshold.
+GAUSSIAN_MAD_SCALE = 1.0 / NormalDist().inv_cdf(0.75)
+MIN_NOISE_TRIPLES = 5  # Availability guard, not a precision guarantee.
+
+
+def _load_noise_estimate(z, contiguous, *, time=None):
+    """Robust noise scale from locally linear, variance-normalized contrasts.
+
+    Czesla, Molle & Schmitt (2018), A&A 609 A39, sections 2.4/2.6,
+    doi:10.1051/0004-6361/201730618. Equal spacing gives MAD(second
+    differences) / (Phi^-1(.75) * sqrt(6)). Unlike DER_SNR's lag-two
+    contrasts (Stoehr et al. 2008), these use adjacent original readings.
+    Independent, equal-variance noise and a locally linear signal are
+    assumptions, not properties established by this calculation. Overlapping
+    triples are correlated; their count is not an independent sample size.
+    """
+    z = np.asarray(z, float)
+    contiguous = np.asarray(contiguous, bool)
+    if z.ndim != 1 or contiguous.shape != (max(0, len(z) - 1),):
+        raise ValueError('Noise samples and continuity flags are not aligned')
+    basis = 'Acquisition time' if time is not None else 'Original measurement row'
+    valid = contiguous[:-1] & contiguous[1:]
+    if time is None:
+        a = np.full(max(0, len(z) - 2), .5)
+    else:
+        time = np.asarray(time, float)
+        if time.shape != z.shape:
+            raise ValueError('Noise samples and acquisition times are not aligned')
+        dt = np.diff(time)
+        valid &= np.isfinite(dt[:-1]) & np.isfinite(dt[1:]) & (dt[:-1] > 0) & (dt[1:] > 0)
+        # Scaling each pair first avoids overflow in its sum. a weights the
+        # right reading; 1-a weights the left, so a linear time trend cancels.
+        scale = np.maximum(dt[:-1], dt[1:])
+        with np.errstate(divide='ignore', invalid='ignore'):
+            left, right = dt[:-1] / scale, dt[1:] / scale
+            a = left / (left + right)
+    b = 1. - a
+    with np.errstate(over='ignore', invalid='ignore'):
+        residual = (b * (z[:-2] - z[1:-1]) + a * (z[2:] - z[1:-1])) / np.sqrt(1. + a*a + b*b)
+    residual = residual[valid & np.isfinite(residual)]
+    count = len(residual)
+    estimate = (float(GAUSSIAN_MAD_SCALE * np.median(np.abs(residual - np.median(residual))))
+                if count >= MIN_NOISE_TRIPLES else np.nan)
+    return {'noise_estimate_fraction': estimate,
+            'noise_estimate_status': 'Estimated' if np.isfinite(estimate) else 'Unavailable',
+            'noise_estimate_basis': basis, 'noise_triplet_count': count}
 
 
 def _strain_collapse_evidence(x, z, onset, end, noise):
@@ -297,10 +345,13 @@ def detect_drop_onset(strain, stress, slope_fraction=None, *, force=None, time=N
     if clock_ok:
         dt = np.diff(clock[ids])
         contiguous &= dt <= MAX_TIME_GAP_RATIO * np.median(dt)
-    # Robust noise estimate from contiguous three-reading differences only.
-    second = np.diff(z, n=2)[contiguous[:-1] & contiguous[1:]]
-    noise = (float(1.4826 * np.median(np.abs(second - np.median(second))) / np.sqrt(6))
-             if len(second) >= 5 else 0.)
+    estimate = _load_noise_estimate(z, contiguous, time=clock[ids] if clock_ok else None)
+    result.update(estimate)
+    noise_available = estimate['noise_estimate_status'] == 'Estimated'
+    # Absolute loss/recovery safeguards still operate when scale is unavailable;
+    # an available endpoint then requires review. Zero is never exported as an
+    # estimated noise value in this insufficient-support case.
+    noise = estimate['noise_estimate_fraction'] if noise_available else 0.
     boundaries = np.r_[0, np.flatnonzero(~contiguous) + 1, n]
     peak_strain = x[ids[peak]]
     notes = []
@@ -338,7 +389,14 @@ def detect_drop_onset(strain, stress, slope_fraction=None, *, force=None, time=N
         candidate.update(search_segment_first_row=int(ids[start]) + 1,
                          search_segment_last_row=int(ids[stop - 1]) + 1,
                          post_peak_gaps_skipped=post_peak_gaps)
+        if not noise_available:
+            candidate['noise_floor_fraction'] = np.nan
         if endpoint_available(candidate):
+            if not noise_available:
+                candidate.update(review_required=True, review_reason=' '.join(filter(None, [
+                    candidate.get('review_reason'),
+                    'Load-noise estimate unavailable: fewer than five usable contiguous triples. '
+                    'Endpoint uses absolute load safeguards; review Failure detail.'])))
             if gap_loss_unresolved:
                 candidate.update(review_required=True, review_reason=' '.join(filter(None, [
                     candidate.get('review_reason'),
@@ -625,6 +683,10 @@ def fracture_audit(record):
             'Fracture search segment last row': end.get('search_segment_last_row', np.nan),
             'Fracture post-peak gaps skipped': end.get('post_peak_gaps_skipped', 0),
             'Fracture noise floor (% of peak)': 100 * end.get('noise_floor_fraction', np.nan),
+            'Fracture noise estimate (% of peak)': 100 * end.get('noise_estimate_fraction', np.nan),
+            'Fracture noise estimate status': end.get('noise_estimate_status', 'Not applicable'),
+            'Fracture noise estimate basis': end.get('noise_estimate_basis', ''),
+            'Fracture noise contiguous triples': end.get('noise_triplet_count', 0),
             'Fracture unconfirmed sudden-drop minimum (% of peak)': 100 * PARTIAL_DROP_MIN_FRACTION,
             'Fracture terminal estimate load ceiling (% of peak)': 100 * TERMINAL_LOAD_FRACTION,
             'Fracture terminal decline window (rows)': TERMINAL_DECLINE_WINDOW,

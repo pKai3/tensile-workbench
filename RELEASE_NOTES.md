@@ -7,6 +7,8 @@
 - Deselecting a plot type removes it immediately without recalculating tables or the remaining plots. Interactive zoom and open previews for retained plots are preserved, and exports omit removed plots.
 - Plot updates run in a separate local background worker, keeping controls usable. Each affected plot shows updating, stale or failed status; results from superseded settings cannot overwrite the latest request.
 - Auto-update plots is enabled for new analyses and can be paused. Existing analyses retain their saved preference. Unchanged plots retain their interactive view, and stale results cannot be exported.
+- Fracture noise estimation now respects unequal acquisition-time spacing, so changing sample intervals do not turn a linear load trend into apparent noise. Equal-spacing behavior retains the same statistical basis.
+- Failure details and audit exports distinguish an unavailable noise estimate from zero and show its sampling basis and supporting count. Automatic endpoints with insufficient noise support require review.
 
 # Tensile Workbench 1.0.30
 

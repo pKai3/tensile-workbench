@@ -185,6 +185,9 @@ class EndpointRegressionTests(unittest.TestCase):
         summary = inspection_summary(payload)
         self.assertIn('Rapid multi-reading load loss (heuristic)', summary)
         self.assertIn('not ISO confirmation', summary)
+        self.assertIn('Load-noise estimate: <b>Estimated</b>', summary)
+        self.assertIn('Basis: Acquisition time', summary)
+        self.assertIn('usable contiguous triples:', summary)
 
     def test_distributed_collapse_selects_leading_edge_not_terminal(self):
         for density in (1, 5, 20):
