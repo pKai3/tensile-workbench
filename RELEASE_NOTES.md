@@ -1,5 +1,6 @@
 # Upcoming changes
 
+- Considère axes explicitly identify true stress. UTS marker hovers show both true stress at Calc UTS and the engineering Calc UTS used in the tables.
 - Work-hardening UTS triangles now show calculated UTS stress and strain in the plot's true coordinates. Markers and error bars no longer use derivative heights, leaving disagreements visible. The attempted Plotly simplification change was reverted after user review.
 - Landmark work hardening and group Considère now derive their response directly from the aligned specimen fits, removing the second smoothing step that could distort the group derivative. Considère stress traces again include the measured elastic region; hardening remains restricted to fitted plastic support.
 - Opening, switching or reloading an analysis shows the controls before specimen calculations finish. Initial tables load in the background even with auto-update paused, and completed fits are reused when opening specimen reviews.

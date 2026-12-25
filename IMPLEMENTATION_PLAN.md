@@ -2,6 +2,14 @@
 
 ## Change notes — 2026-12-25
 
+### Explicit Considère stress basis — implemented
+
+- Label main and inset axes as true stress and work-hardening rate. UTS hover
+  labels say "True stress at Calc UTS" and include engineering Calc UTS for
+  direct comparison with the tables. No plotted coordinates or calculations
+  change; a read-only check confirms the reported discrepancy is exactly the
+  engineering-to-true stress conversion at the group's UTS strain.
+
 ### UTS stress markers — implemented
 
 - WH triangles use the calculated specimen UTS stress and strain, converted

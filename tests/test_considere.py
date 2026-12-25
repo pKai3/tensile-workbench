@@ -111,6 +111,11 @@ class ConsidereIntegration(unittest.TestCase):
             self.assertEqual(chart.layout.yaxis.type, 'log')
             self.assertEqual(chart.layout.yaxis2.type, 'log')
             triangle = next(t for t in chart.data if t.error_y.array is not None and t.yaxis in (None, 'y'))
+            engineering_uts = next(iter(figure._considere_data.values()))['uts_engineering_stress']
+            self.assertIn('True stress at Calc UTS', triangle.hovertemplate)
+            self.assertIn(f'Engineering Calc UTS: {engineering_uts:.2f} MPa', triangle.hovertemplate)
+            self.assertIn('True stress', chart.layout.yaxis.title.text)
+            self.assertIn('True stress', figure._considere_inset.get_ylabel())
             stress_sd = np.std([c['uts_stress'] for c in individuals.values()], ddof=1)
             strain_sd = np.std([c['uts_strain'] for c in individuals.values()], ddof=1)
             self.assertAlmostEqual(triangle.error_x.array[0], strain_sd)

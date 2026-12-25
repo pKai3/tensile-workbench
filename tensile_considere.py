@@ -72,6 +72,7 @@ def matched_fit_result(fit, end, modulus, *, loading=None, points=800, min_plast
               'No resolved fitted UTS: ' + fit.get('reason', 'no supported descending crossing'))
     return {'strain': x, 'stress': stress, 'rate': rate, 'modulus_gpa': modulus / 1000,
             'uts_strain': float(x[-1]) if resolved else np.nan,
+            'uts_engineering_stress': float(fit['stress_mpa']) if resolved else np.nan,
             'uts_stress': float(stress[-1]) if resolved else np.nan,
             'uts_rate': float(rate[-1]) if at_uts else None, 'uts_residual': residual,
             'intersection': crossing, 'derivative_mae': derivative_mae, 'status': status}
@@ -157,7 +158,9 @@ def plot_response(ax, group, label, result, color, *, overlay=False, legend=None
                       alpha=.50 if overlay else 1, ls='--')
     peak_marker = uts_marker(ax, result['uts_strain'], result['uts_stress'], color,
                              size=3.3 if overlay else 6, zorder=4 if overlay else 2, samples=uts_samples)
-    for artist, quantity in ((solid, 'True stress'), (dashed, 'Hardening rate'), (peak_marker, 'Calc UTS landmark')):
+    marker_label = ('True stress at Calc UTS · Engineering Calc UTS: '
+                    f"{result['uts_engineering_stress']:.2f} MPa")
+    for artist, quantity in ((solid, 'True stress'), (dashed, 'Hardening rate'), (peak_marker, marker_label)):
         artist._tensile_group = group
         artist._tensile_series_key = group
         artist._tensile_hover_label = f'{label} · {quantity}'
@@ -370,7 +373,8 @@ def render_considere(engine, models, *, title, region, color_map, name_overrides
                 artists.append((stress, 'True stress'))
             marker, = axis.plot(result['uts_strain'], result['uts_stress'], '^', color=color,
                                 ms=3.7, alpha=.40, zorder=1.7)
-            artists.append((marker, 'Calc UTS'))
+            artists.append((marker, 'True stress at Calc UTS · Engineering Calc UTS: '
+                            f"{result['uts_engineering_stress']:.2f} MPa"))
             for line, kind in artists:
                 line._tensile_series_key = group
                 line._tensile_hover_label = f'{label} · {kind}'
@@ -421,14 +425,15 @@ def render_considere(engine, models, *, title, region, color_map, name_overrides
             limits = lo, hi
         axis.set_ylim(limits)
     apply_y_limits(ax, necking_ylim if region == 'necking' else overview_ylim)
-    ax.set(xlabel='Total true strain (%)', ylabel='Stress and hardening rate (MPa)')
+    ax.set(xlabel='Total true strain (%)', ylabel='True stress and work-hardening rate (MPa)')
     if side_by_side:
         fig._tensile_plot_title = title
         fig.suptitle(title, y=.975)
         ax.set_title('A   Full strain range', pad=10)
     else:
         ax.set_title(title, pad=32 if (faint or any(len(points) >= 2 for points in samples_by_group.values())) else 22)
-    marker_label = 'Calc UTS' if is_specimen or any(m.get('representative') for m in models.values()) else 'Fitted mean maximum'
+    marker_label = ('True stress at Calc UTS' if is_specimen or any(m.get('representative') for m in models.values())
+                    else 'True stress at mean Calc UTS')
     caption = 'Solid: true stress   ·   Dashed: hardening   ·   ▲: ' + marker_label
     extra_caption = []
     if faint:
@@ -497,7 +502,7 @@ def render_considere(engine, models, *, title, region, color_map, name_overrides
         draw_curves(inset)
         fit_window(inset, axis_data, detail_window)
         apply_y_limits(inset, necking_ylim)
-        inset.set(xlabel='Total true strain (%)', ylabel='Stress and hardening rate (MPa)')
+        inset.set(xlabel='Total true strain (%)', ylabel='True stress and work-hardening rate (MPa)')
         inset.xaxis.label.set_visible(False)
         inset.yaxis.label.set_visible(False)
         for spine in inset.spines.values():
