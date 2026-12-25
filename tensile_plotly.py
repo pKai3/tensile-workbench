@@ -10,7 +10,7 @@ from tensile_display import preview_indices
 from tensile_plot_theme import apply_plot_theme, dark_color, DARK_BACKGROUND
 from tensile_considere import DETAIL_INK, detail_bounds, inset_geometry
 from tensile_popup import SettingsPopup
-from tensile_plot_gallery import GalleryGroups, plot_entry_heading
+from tensile_plot_gallery import GalleryGroups, plot_entry_heading, plot_entry_status, plot_entry_warning
 
 
 def limit_zoom(figure, ranges=None):
@@ -731,6 +731,7 @@ class PlotlyView:
         w = widgets
         self._items, self._owned, self._charts, self._frames, self._base_figures = [], [], {}, {}, {}
         self._item_widgets, self._cards = {}, {}
+        self._item_parts = {}
         self._popup_widgets, self._popup_chart = [], None
         self._focused_key = None
         self._viewport_height = 0
@@ -744,7 +745,8 @@ class PlotlyView:
         self.gallery = GalleryGroups(w, self.board, {} if folds is None else folds)
         self.choice = w.Dropdown(description='Plot:', layout=w.Layout(width='min(100%, 650px)'))
         self.focus_content = w.VBox(layout=w.Layout(width='100%', min_width='0', overflow='hidden'))
-        self.focus = w.VBox([self.choice, self.focus_content], layout=w.Layout(
+        self.focus_status = w.HTML(layout=w.Layout(display='none'))
+        self.focus = w.VBox([self.choice, self.focus_status, self.focus_content], layout=w.Layout(
             width='100%', min_width='0', overflow='hidden', grid_gap='10px'))
         self.focus_popup = SettingsPopup(w, on_close=self._focus_closed, width='1100px')
         self.focus_popup.bind_plot_picker(self.choice)
@@ -772,52 +774,113 @@ class PlotlyView:
             widget.close()
         self._owned, self._items, self._charts, self._frames, self._base_figures = [], [], {}, {}, {}
         self._item_widgets, self._cards = {}, {}
+        self._item_parts = {}
         self.empty.value = escape(message)
         self.empty.layout.display = ''
+
+    def _build_card(self, item):
+        owned_start = len(self._owned)
+        heading, status, warning = self.w.HTML(), self.w.HTML(), self.w.HTML()
+        self._item_parts[item['key']] = {'heading': heading, 'status': status, 'warning': warning}
+        self._owned.extend((heading, status, warning))
+        body = [heading, status, warning]
+        if item.get('result') is not None:
+            frame = self.w.VBox(layout=self.w.Layout(width='100%', min_width='0'))
+            frame.add_class('tw-lazy-plot')
+            frame.add_class('tw-plot-theme-host')
+            self._frames[item['key']] = frame
+            probe = visibility_probe(lambda key=item['key'], owner=frame: self._ensure_chart(key, owner))
+            placeholder = self.w.HTML('Plot loads when visible.', layout=self.w.Layout(
+                height=f'{max(300, int(self.plot_width.value * 2 / 3))}px'))
+            frame.children = (probe, placeholder)
+            button = self.w.Button(description='Enlarge plot', icon='expand', layout=self.w.Layout(width='auto'))
+            button.on_click(lambda _, key=item['key']: self.open_focus(key))
+            body.extend((button, frame))
+            self._owned.extend((button, probe, placeholder, frame))
+        card = self.w.VBox(body, layout=self.w.Layout(width='100%', min_width='0'))
+        self._owned.append(card)
+        self._cards[item['key']] = card
+        self._item_widgets[item['key']] = self._owned[owned_start:]
+        self._refresh_card(item)
+        return card
+
+    def _refresh_card(self, item):
+        parts = self._item_parts[item['key']]
+        parts['heading'].value = plot_entry_heading(item)
+        for name, value in (('status', plot_entry_status(item)), ('warning', plot_entry_warning(item))):
+            parts[name].value = value
+            parts[name].layout.display = '' if value else 'none'
+        if item['key'] == self._focused_key:
+            self.focus_status.value = plot_entry_status(item)
+            self.focus_status.layout.display = '' if self.focus_status.value else 'none'
+
+    def _sync_choices(self):
+        self._selecting = True
+        try:
+            self.focus_popup.set_plot_choices([item for item in self._items if item['key'] in self._frames])
+            if self._focused_key in [value for _, value in self.choice.options]:
+                self.choice.value = self._focused_key
+        finally:
+            self._selecting = False
 
     def set_items(self, items):
         self.clear()
         self._items = list(items)
-        cards = []
-        for item in items:
-            owned_start = len(self._owned)
-            heading = self.w.HTML(plot_entry_heading(item))
-            self._owned.append(heading)
-            if item.get('result') is not None:
-                frame = self.w.VBox(layout=self.w.Layout(width='100%', min_width='0'))
-                frame.add_class('tw-lazy-plot')
-                frame.add_class('tw-plot-theme-host')
-                self._frames[item['key']] = frame
-                probe = visibility_probe(lambda key=item['key'], owner=frame: self._ensure_chart(key, owner))
-                placeholder = self.w.HTML('Plot loads when visible.', layout=self.w.Layout(
-                    height=f'{max(300, int(self.plot_width.value * 2 / 3))}px'))
-                frame.children = (probe, placeholder)
-                button = self.w.Button(description='Enlarge plot', icon='expand', layout=self.w.Layout(width='auto'))
-                button.on_click(lambda _, key=item['key']: self.open_focus(key))
-                body = [heading, button, frame]
-                self._owned += [button, probe, placeholder, frame]
-            else:
-                message = self.w.HTML('Waiting to calculate.' if item.get('pending') else
-                                      'Unavailable: ' + escape(item.get('error', 'No valid curves.')))
-                self._owned.append(message)
-                body = [heading, message]
-            if item.get('warning'):
-                warning = self.w.HTML('<div style="background:var(--tw-warning-bg,#fff7e6);color:var(--tw-warning-text,inherit);'
-                                      'border-left:3px solid var(--tw-warning-border,#d97706);padding:8px;white-space:normal">'
-                                      + escape(item['warning']) + '</div>')
-                body.insert(1, warning)
-                self._owned.append(warning)
-            card = self.w.VBox(body, layout=self.w.Layout(width='100%', min_width='0'))
-            self._owned.append(card)
-            cards.append(card)
-            self._cards[item['key']] = card
-            self._item_widgets[item['key']] = self._owned[owned_start:]
+        cards = [self._build_card(item) for item in self._items]
         self.gallery.show(self._items, cards)
-        self._selecting = True
-        self.focus_popup.set_plot_choices([item for item in self._items if item['key'] in self._frames])
-        self._selecting = False
-        self.empty.layout.display = 'none' if items else ''
+        self._sync_choices()
+        self.empty.layout.display = 'none' if self._items else ''
         self.apply_layout()
+
+    def reconcile_items(self, items):
+        """Replace only changed cards, retaining peers and their interactive state."""
+        items = list(items)
+        self.retain_items({item['key'] for item in items})
+        existing = {item['key']: item for item in self._items}
+        focused = self._focused_key
+        replaced = set()
+        for item in items:
+            old = existing.get(item['key'])
+            if old is None or old.get('result') is not item.get('result'):
+                if old is not None:
+                    if item['key'] == focused:
+                        self._dispose_popup_chart()
+                        self._focused_key = None
+                    widgets = {id(widget) for widget in self._item_widgets.pop(item['key'])}
+                    for mapping in (self._cards, self._frames, self._charts, self._base_figures):
+                        mapping.pop(item['key'], None)
+                    for widget in reversed(self._owned):
+                        if id(widget) in widgets:
+                            widget.close()
+                    self._owned = [widget for widget in self._owned if id(widget) not in widgets]
+                self._build_card(item)
+                replaced.add(item['key'])
+            else:
+                self._refresh_card(item)
+        self._items = items
+        self.gallery.reconcile_items(items, [self._cards[item['key']] for item in items])
+        self._sync_choices()
+        if focused in replaced:
+            if focused in self._frames:
+                self.open_focus(focused)
+                if self._focused_key != focused:
+                    self.close_focus()
+            else:
+                self.close_focus()
+        self.empty.layout.display = 'none' if items else ''
+
+    def mark_pending(self, keys):
+        keys = set(keys)
+        self._items = [{**item, 'updating': True} if item['key'] in keys else item for item in self._items]
+        for item in self._items:
+            if item['key'] in keys:
+                self._refresh_card(item)
+
+    def replace_item(self, item):
+        items = [item if existing['key'] == item['key'] else existing for existing in self._items]
+        if not any(existing['key'] == item['key'] for existing in self._items):
+            items.append(item)
+        self.reconcile_items(items)
 
     def retain_items(self, keys, message='Choose plots and click Update plots.'):
         """Keep existing interactive charts, zoom and popup when removing peers."""
@@ -828,6 +891,7 @@ class PlotlyView:
         self.gallery.retain_items(keys)
         widgets = {id(widget) for key in removed for widget in self._item_widgets.pop(key)}
         for key in removed:
+            self._item_parts.pop(key, None)
             self._cards.pop(key, None)
             self._frames.pop(key, None)
             self._charts.pop(key, None)
@@ -980,6 +1044,9 @@ class PlotlyView:
         self.choice.value = key
         self._selecting = False
         self._build_popup_chart(key)
+        item = next(item for item in self._items if item['key'] == key)
+        self.focus_status.value = plot_entry_status(item)
+        self.focus_status.layout.display = '' if self.focus_status.value else 'none'
         if self.focus_popup.overlay.layout.display == 'none':
             self.focus_popup.open('Interactive plot', [self.focus])
         self.apply_layout()
@@ -990,6 +1057,8 @@ class PlotlyView:
     def _focus_closed(self):
         self._dispose_popup_chart()
         self._focused_key = None
+        self.focus_status.value = ''
+        self.focus_status.layout.display = 'none'
 
     def _choose(self, _):
         if not self._selecting and self.choice.value is not None:

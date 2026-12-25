@@ -11,7 +11,7 @@ import uuid
 from tensile_group_picker import GroupCheckboxes
 from tensile_activity import busy
 from tensile_popup import SettingsPopup
-from tensile_plot_gallery import GalleryGroups, plot_entry_heading
+from tensile_plot_gallery import GalleryGroups, plot_entry_heading, plot_entry_status, plot_entry_warning
 
 
 class PlotView:
@@ -20,6 +20,7 @@ class PlotView:
         self.columns, self.plot_width = columns, plot_width
         self._items, self._cards, self._owned = [], [], []
         self._item_widgets = {}
+        self._item_parts = {}
         self._setting_focus = False
         self._focused_key = None
         self._scope = 'tensile-view-' + uuid.uuid4().hex
@@ -35,7 +36,8 @@ class PlotView:
         self.viewport = w.Box([self.focus_image], layout=w.Layout(width='100%',
                               overflow='hidden', align_items='center', justify_content='center'))
         self.viewport.add_class('tw-static-plot-viewport')
-        self.focus = w.VBox([self.choice, self.viewport], layout=w.Layout(
+        self.focus_status = w.HTML(layout=w.Layout(display='none'))
+        self.focus = w.VBox([self.choice, self.focus_status, self.viewport], layout=w.Layout(
             width='100%', min_width='0', overflow='hidden', grid_gap='10px'))
         self.focus_popup = SettingsPopup(w, on_close=self._focus_closed, width='1600px')
         self.focus_popup.bind_plot_picker(self.choice)
@@ -60,6 +62,7 @@ class PlotView:
         self._owned = []
         self._cards = []
         self._item_widgets = {}
+        self._item_parts = {}
 
     def clear(self, message='Choose plots and click Update plots.'):
         self.close_focus()
@@ -71,63 +74,118 @@ class PlotView:
         self.empty.value = escape(message)
         self.empty.layout.display = ''
 
+    def _build_card(self, item):
+        owned_start = len(self._owned)
+        heading, status, warning = self.w.HTML(), self.w.HTML(), self.w.HTML()
+        self._item_parts[item['key']] = {'heading': heading, 'status': status, 'warning': warning}
+        self._owned.extend((heading, status, warning))
+        body = [heading, status, warning]
+        if item.get('result') is not None:
+            result = item['result']
+            scope = self._scope + '-plot-' + uuid.uuid4().hex
+            width, height = result['figure'].get_size_inches()
+            source = b64encode(result['svg']).decode('ascii')
+            css = self.w.HTML('<style>.' + scope + '.jupyter-button {'
+                'background-image:url("data:image/svg+xml;base64,' + source + '");'
+                'background-repeat:no-repeat;background-position:center;background-size:contain;'
+                'background-color:white;border:0;border-radius:0;box-shadow:none;'
+                'padding:0;display:block;width:100%;height:auto;min-height:0;'
+                f'aspect-ratio:{float(width)}/{float(height)};'
+                'font-size:0;cursor:zoom-in;}'
+                '.' + scope + '.jupyter-button:focus-visible{outline:2px solid var(--tw-accent,var(--jp-brand-color1,#1976d2));outline-offset:2px;}'
+                '</style>', layout=self.w.Layout(height='0px', min_height='0px', margin='0', overflow='hidden'))
+            thumb = self.w.Button(description='Enlarge ' + item['label'], tooltip='Click to enlarge: ' + item['label'],
+                                 layout=self.w.Layout(width='100%', height='auto', margin='0'))
+            thumb.add_class(scope)
+            thumb.add_class('tw-plot-thumbnail')
+            thumb.on_click(lambda _, key=item['key']: self.open_focus(key))
+            body.extend((css, thumb))
+            self._owned.extend((css, thumb))
+        card = self.w.VBox(body, layout=self.w.Layout(width='100%', min_width='0'))
+        self._owned.append(card)
+        self._item_widgets[item['key']] = self._owned[owned_start:]
+        self._refresh_card(item)
+        return card
+
+    def _refresh_card(self, item):
+        parts = self._item_parts[item['key']]
+        parts['heading'].value = plot_entry_heading(item)
+        for name, value in (('status', plot_entry_status(item)), ('warning', plot_entry_warning(item))):
+            parts[name].value = value
+            parts[name].layout.display = '' if value else 'none'
+        if item['key'] == self._focused_key:
+            self.focus_status.value = plot_entry_status(item)
+            self.focus_status.layout.display = '' if self.focus_status.value else 'none'
+
+    def _sync_choices(self):
+        self._setting_focus = True
+        try:
+            self.focus_popup.set_plot_choices([item for item in self._items if item.get('result') is not None])
+            if self._focused_key in [value for _, value in self.choice.options]:
+                self.choice.value = self._focused_key
+        finally:
+            self._setting_focus = False
+
     def set_items(self, items):
         """Each item has key, label and result (or error). Reuse computed figures."""
         previous = self._focused_key
         self.gallery.clear()
         self._dispose_cards()
         self._items = list(items)
-        for index, item in enumerate(items):
-            owned_start = len(self._owned)
-            heading = self.w.HTML(plot_entry_heading(item))
-            self._owned.append(heading)
-            if item.get('result') is None:
-                message = ('Waiting to calculate.' if item.get('pending') else
-                           'Unavailable: ' + escape(item.get('error', 'No valid curves.')))
-                body = self.w.HTML(message)
-                card = self.w.VBox([heading, body], layout=self.w.Layout(width='100%', min_width='0'))
-                self._owned.extend([body, card])
-            else:
-                result = item['result']
-                scope = self._scope + '-plot-' + str(index)
-                width, height = result['figure'].get_size_inches()
-                source = b64encode(result['svg']).decode('ascii')
-                css = self.w.HTML('<style>.' + scope + '.jupyter-button {'
-                    'background-image:url("data:image/svg+xml;base64,' + source + '");'
-                    'background-repeat:no-repeat;background-position:center;background-size:contain;'
-                    'background-color:white;border:0;border-radius:0;box-shadow:none;'
-                    'padding:0;display:block;width:100%;height:auto;min-height:0;'
-                    f'aspect-ratio:{float(width)}/{float(height)};'
-                    'font-size:0;cursor:zoom-in;}'
-                    '.' + scope + '.jupyter-button:focus-visible{outline:2px solid var(--tw-accent,var(--jp-brand-color1,#1976d2));outline-offset:2px;}'
-                    '</style>', layout=self.w.Layout(height='0px', min_height='0px', margin='0', overflow='hidden'))
-                thumb = self.w.Button(description='Enlarge ' + item['label'], tooltip='Click to enlarge: ' + item['label'],
-                                     layout=self.w.Layout(width='100%', height='auto', margin='0'))
-                thumb.add_class(scope)
-                thumb.add_class('tw-plot-thumbnail')
-                thumb.on_click(lambda _, key=item['key']: self.open_focus(key))
-                card = self.w.VBox([heading, css, thumb], layout=self.w.Layout(width='100%', min_width='0'))
-                self._owned.extend([css, thumb, card])
-            if item.get('warning'):
-                warning = self.w.HTML('<div style="background:var(--tw-warning-bg,#fff7e6);color:var(--tw-warning-text,inherit);'
-                                      'border-left:3px solid var(--tw-warning-border,#d97706);padding:8px;white-space:normal">'
-                                      + escape(item['warning']) + '</div>')
-                card.children = (card.children[0], warning, *card.children[1:])
-                self._owned.append(warning)
-            self._cards.append(card)
-            self._item_widgets[item['key']] = self._owned[owned_start:]
+        self._cards = [self._build_card(item) for item in self._items]
         self.gallery.show(self._items, self._cards)
-        self.empty.layout.display = 'none' if items else ''
-        self._setting_focus = True
-        try:
-            self.focus_popup.set_plot_choices([item for item in self._items if item.get('result') is not None])
-        finally:
-            self._setting_focus = False
+        self.empty.layout.display = 'none' if self._items else ''
+        self._sync_choices()
         self.apply_layout()
         if previous in [value for _, value in self.choice.options]:
             self.open_focus(previous)
         else:
             self.close_focus()
+
+    def reconcile_items(self, items):
+        """Apply changed results while preserving every unchanged card."""
+        items = list(items)
+        self.retain_items({item['key'] for item in items})
+        existing = {item['key']: (item, card) for item, card in zip(self._items, self._cards)}
+        cards, replaced = [], set()
+        for item in items:
+            old, card = existing.get(item['key'], ({}, None))
+            if card is None or old.get('result') is not item.get('result'):
+                if card is not None:
+                    widgets = set(self._item_widgets.pop(item['key']))
+                    for widget in reversed(self._owned):
+                        if widget in widgets:
+                            widget.close()
+                    self._owned = [widget for widget in self._owned if widget not in widgets]
+                card = self._build_card(item)
+                replaced.add(item['key'])
+            else:
+                self._refresh_card(item)
+            cards.append(card)
+        self._items, self._cards = items, cards
+        self.gallery.reconcile_items(items, cards)
+        self._sync_choices()
+        if self._focused_key in replaced:
+            focused = next(item for item in items if item['key'] == self._focused_key)
+            if focused.get('result') is not None:
+                self.open_focus(self._focused_key)
+            else:
+                self.close_focus()
+        self.empty.layout.display = 'none' if items else ''
+        self.apply_layout()
+
+    def mark_pending(self, keys):
+        keys = set(keys)
+        self._items = [{**item, 'updating': True} if item['key'] in keys else item for item in self._items]
+        for item in self._items:
+            if item['key'] in keys:
+                self._refresh_card(item)
+
+    def replace_item(self, item):
+        items = [item if existing['key'] == item['key'] else existing for existing in self._items]
+        if not any(existing['key'] == item['key'] for existing in self._items):
+            items.append(item)
+        self.reconcile_items(items)
 
     def retain_items(self, keys, message='Choose plots and click Update plots.'):
         """Discard deselected previews without rebuilding surviving widgets."""
@@ -139,6 +197,8 @@ class PlotView:
             self.focus_image.value = ''
         self.gallery.retain_items(keys)
         widgets = {widget for key in removed for widget in self._item_widgets.pop(key)}
+        for key in removed:
+            self._item_parts.pop(key, None)
         for widget in reversed(self._owned):
             if widget in widgets:
                 widget.close()
@@ -185,6 +245,8 @@ class PlotView:
             self.focus_image.value = ('<img alt="' + escape(item['label'], quote=True) +
                 '" src="data:image/svg+xml;base64,' + source +
                 '" style="display:block;width:100%;height:auto;max-height:calc(90dvh - 130px);object-fit:contain;margin:auto;">')
+            self.focus_status.value = plot_entry_status(item)
+            self.focus_status.layout.display = '' if self.focus_status.value else 'none'
         finally:
             self._setting_focus = False
         if self.focus_popup.overlay.layout.display == 'none':
@@ -195,6 +257,8 @@ class PlotView:
 
     def _focus_closed(self):
         self._focused_key = None
+        self.focus_status.value = ''
+        self.focus_status.layout.display = 'none'
 
     def _select_focus(self, _):
         if not self._setting_focus and self.choice.value is not None:
@@ -207,6 +271,7 @@ class DualPlotView:
         self.w, self.columns, self.plot_width, self.renderer = widgets, columns, plot_width, renderer
         self.alignment, self.sizing = alignment, sizing
         self.on_unfold = None
+        self.on_clear = None
         self._folds = {}
         self.static = PlotView(widgets, columns, plot_width, folds=self._folds)
         self.static.gallery.on_fold_change = self._fold_changed
@@ -249,6 +314,8 @@ class DualPlotView:
         self._switch()
 
     def clear(self, message='Choose plots and click Update plots.'):
+        if self.on_clear is not None:
+            self.on_clear()
         self._items = []
         self.ui.children = (self.active.ui,)
         self.static.clear(message)
@@ -263,6 +330,33 @@ class DualPlotView:
         self.static.retain_items(keys, message)
         if self.plotly is not None:
             self.plotly.retain_items(keys, message)
+
+    def reconcile_items(self, items):
+        self._items = list(items)
+        self.static.reconcile_items(self._items)
+        if self.plotly is not None:
+            self.plotly.reconcile_items(self._items)
+            self._plotly_current = True
+        elif self.renderer.value == 'plotly':
+            self._switch()
+        alignment = self.alignment.value if self.alignment is not None else 'left'
+        sizing = self.sizing.value if self.sizing is not None else 'same'
+        for view in (self.static, self.plotly):
+            if view is not None:
+                view.gallery.apply_layout(alignment, sizing)
+
+    def mark_pending(self, keys):
+        keys = set(keys)
+        self._items = [{**item, 'updating': True} if item['key'] in keys else item for item in self._items]
+        self.static.mark_pending(keys)
+        if self.plotly is not None:
+            self.plotly.mark_pending(keys)
+
+    def replace_item(self, item):
+        items = [item if existing['key'] == item['key'] else existing for existing in self._items]
+        if not any(existing['key'] == item['key'] for existing in self._items):
+            items.append(item)
+        self.reconcile_items(items)
 
     def is_folded(self, location):
         category, card, _ = location

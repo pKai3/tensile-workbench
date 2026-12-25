@@ -272,9 +272,9 @@ class ProjectStore:
             base['definition'].pop('specimen_exclusions', None)
             base['definition'].pop('specimen_inclusion_overrides', None)
             # Older personal projects retain their own new-analysis template.
-            # Apply the safe default to new analyses without changing saved ones
+            # Enable background updates for new analyses without changing saved ones
             # or an explicitly duplicated analysis's live-preview preference.
-            base['settings']['live_update'] = False
+            base['settings']['live_update'] = True
         existing = {g['name'].casefold() for g in project['graphs']}
         stem = base['name'] + ' copy' if template else 'New analysis'
         name, number = stem, 2
@@ -299,7 +299,7 @@ class ProjectStore:
             draft['definition'].pop('specimen_exclusions', None)
             draft['definition'].pop('specimen_inclusion_overrides', None)
             draft['definition'].pop(DISABLED, None)
-            draft['settings'].update(groups=[], live_update=False)
+            draft['settings'].update(groups=[], live_update=True)
             project['graphs'].append(draft)
             entry['replacement'] = deepcopy(draft)
         if project['selected_graph'] == ident:

@@ -130,6 +130,107 @@ class PlotRemovalViewTests(unittest.TestCase):
         self.assertEqual([item['key'] for item in view.plotly._items], ['b'])
         self.assertTrue(view._plotly_current)
 
+    def test_static_progress_and_completion_replace_only_the_target_card(self):
+        view = PlotView(w, *self.controls())
+        self.addCleanup(view.clear)
+        items = self.items()[:2]
+        view.set_items(items)
+        old_a, kept_b = view._cards
+        section = view.gallery._panels['Response',]
+        grid = view.gallery._panels['Response', 'mean'].children[0]
+        view.open_focus('a')
+        view.reconcile_items([{**item, 'updating': True, 'render_key': 'next'} for item in items])
+        self.assertIs(view._cards[0], old_a)
+        self.assertIs(view._cards[1], kept_b)
+        status = view._item_parts['a']['status'].value
+        self.assertIn('Updating…', status)
+        self.assertIn('Previous plot shown', status)
+        self.assertIn('@keyframes', status)
+        self.assertIn('role="status"', status)
+        self.assertEqual(view.focus_status.value, status)
+        updated = {**items[0], 'result': {**items[0]['result'], 'svg': b'<svg>updated</svg>'}}
+        with patch.object(view.gallery, 'show', side_effect=AssertionError('Gallery rebuilt')):
+            view.replace_item(updated)
+        self.assertIsNone(old_a.comm)
+        self.assertIs(view._cards[1], kept_b)
+        self.assertIs(view.gallery._panels['Response',], section)
+        self.assertIs(view.gallery._panels['Response', 'mean'].children[0], grid)
+        self.assertEqual(view._focused_key, 'a')
+        self.assertEqual(view.focus_status.layout.display, 'none')
+        self.assertEqual(view._item_parts['a']['status'].layout.display, 'none')
+        extra = {**items[1], 'key': 'extra', 'label': 'Extra', 'gallery': ('New section', 'extra', 'Extra')}
+        view.reconcile_items([extra, updated, view._items[1]])
+        self.assertIs(view._cards[2], kept_b)
+        self.assertIs(view.gallery._panels['Response',], section)
+        self.assertEqual([panel.titles[0] for panel in view.board.children],
+                         ['New section (1 plot)', 'Response (2 plots)'])
+        view.replace_item({key: value for key, value in {**updated, 'error': 'Synthetic failure'}.items() if key != 'result'})
+        self.assertIsNone(view._focused_key)
+        self.assertIn('Synthetic failure', view._item_parts['a']['status'].value)
+        self.assertIn('role="alert"', view._item_parts['a']['status'].value)
+
+    def test_plotly_incremental_completion_preserves_other_zoom_and_popup(self):
+        view = PlotlyView(w, *self.controls())
+        self.addCleanup(view.clear)
+        items = self.items()[:2]
+        view.set_items(items)
+        view._ensure_chart('a')
+        view._ensure_chart('b')
+        old_a, kept_b = view._charts['a'], view._charts['b']
+        kept_card, kept_frame = view._cards['b'], view._frames['b']
+        kept_b.update_xaxes(range=[.2, .8])
+        view.open_focus('b')
+        popup = view._popup_chart
+        popup.update_xaxes(range=[.3, .7])
+        view.mark_pending({'a', 'b'})
+        self.assertIs(view._popup_chart, popup)
+        self.assertIn('Updating…', view.focus_status.value)
+        with patch('tensile_plotly.figure_to_plotly', side_effect=AssertionError('Peer converted')):
+            view.replace_item({**items[0], 'result': dict(items[0]['result'])})
+        self.assertIsNone(old_a.comm)
+        self.assertIs(view._charts['b'], kept_b)
+        self.assertIs(view._cards['b'], kept_card)
+        self.assertIs(view._frames['b'], kept_frame)
+        self.assertIs(view._popup_chart, popup)
+        self.assertEqual(kept_b.layout.xaxis.range, (.2, .8))
+        self.assertEqual(popup.layout.xaxis.range, (.3, .7))
+        view.reconcile_items([{**item, 'updating': False, 'stale': True} if item['key'] == 'b' else item
+                              for item in view._items])
+        self.assertIs(view._charts['b'], kept_b)
+        self.assertIs(view._popup_chart, popup)
+        self.assertIn('Not up to date', view.focus_status.value)
+        self.assertNotIn('tw-plot-spinner', view.focus_status.value)
+        view.replace_item({**items[1], 'result': dict(items[1]['result'])})
+        self.assertIsNot(view._charts['b'], kept_b)
+        self.assertIsNot(view._popup_chart, popup)
+        self.assertEqual(view._focused_key, 'b')
+        self.assertEqual(view.focus_status.layout.display, 'none')
+        self.assertIsNone(popup.comm)
+        view.replace_item({'key': 'b', 'label': 'B', 'gallery': items[1]['gallery'], 'error': 'Failed'})
+        self.assertIsNone(view._focused_key)
+        self.assertNotIn('b', view._charts)
+        self.assertIn('Failed', view._item_parts['b']['status'].value)
+
+    def test_dual_background_operations_do_not_call_public_clear_callback(self):
+        renderer = w.Dropdown(options=['static', 'plotly'], value='plotly')
+        view = DualPlotView(w, *self.controls(), renderer)
+        self.addCleanup(view.clear)
+        cleared = []
+        view.on_clear = lambda: cleared.append(True)
+        items = self.items()[:2]
+        view.reconcile_items([{**item, 'updating': True} for item in items])
+        self.assertIsNotNone(view.plotly)
+        self.assertIs(view.active, view.plotly)
+        view.mark_pending({'a'})
+        self.assertIn('Updating…', view.static._item_parts['a']['status'].value)
+        self.assertIn('Updating…', view.plotly._item_parts['a']['status'].value)
+        view.replace_item(items[0])
+        view.retain_items({'a'})
+        view.set_items(items)
+        self.assertEqual(cleared, [])
+        view.clear()
+        self.assertEqual(cleared, [True])
+
 
 if __name__ == '__main__':
     unittest.main()

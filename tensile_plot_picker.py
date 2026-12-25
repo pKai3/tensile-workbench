@@ -237,7 +237,7 @@ class PlotPicker:
         self.clicks = CardClicks(layout=w.Layout(display='none'))
         self.popup = SettingsPopup(w, on_close=self._settings_closed, width='960px')
         self.settings_title, self.settings_close = self.popup.title, self.popup.done
-        self.settings_close.tooltip = 'Apply changes and close. Plots update once after closing.'
+        self.settings_close.tooltip = 'Close settings. Automatic updates run in the background; when paused, closing starts one update.'
         self.settings_body, self.settings_overlay = self.popup.body, self.popup.overlay
         self.settings_buttons = {}
         self._settings_family = None

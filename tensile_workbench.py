@@ -200,6 +200,7 @@ class PreviewSession:
         self.reload_data()
 
     def reload_data(self, *, preserve_groups=(), sample_visibility_only=False):
+        self.data_generation = uuid.uuid4().hex
         if not sample_visibility_only and not self.data_dir.is_dir() and not self._explicit_sources:
             raise FileNotFoundError(f"Tensile data directory not found: {self.data_dir}")
         # This is the existing script's scoped data-folder discovery, not a
@@ -820,8 +821,8 @@ class PreviewSession:
             if pair is not None and (len(pair) != 2 or not all(math.isfinite(v) for v in pair) or pair[0] >= pair[1]):
                 raise ValueError(f"{key}: lower limit must be smaller than upper limit.")
 
-    def render(self, state):
-        """Cache unaffected plots when another control or panel changes."""
+    def _preview_context(self, state, *, resolve_variables=True):
+        """Normalize a plot request and identify its numerical inputs."""
         state = {**state, 'group_order': state.get('group_order', []),
                  'poly_order': self.uts_settings()['poly_order']}
         state.pop('properties_by_group_order', None)
@@ -878,7 +879,19 @@ class PreviewSession:
                     key_state.pop(setting, None)
         key = json.dumps([key_state, self.graphs[state["graph_index"]], self.project.get("display_names", {}),
                           self.selection_signature(state['groups'], self.graphs[state['graph_index']]),
-                          self.fit_signature(state['groups']), self.variable_signature(state)], sort_keys=True)
+                          self.fit_signature(state['groups']),
+                          self.variable_signature(state, resolve_defaults=resolve_variables)], sort_keys=True)
+        return state, key
+
+    def preview_key(self, state):
+        # UI requests identify saved inputs without loading curves to resolve
+        # default specimen locations. Their caller also includes data_generation;
+        # the worker's render/cache/export signatures retain verified defaults.
+        return self._preview_context(state, resolve_variables=False)[1]
+
+    def render(self, state):
+        """Cache unaffected plots when another control or panel changes."""
+        state, key = self._preview_context(state)
         if key not in self._previews:
             self._previews[key] = self._render_uncached(state)
             if len(self._previews) > 12:
@@ -892,7 +905,7 @@ class PreviewSession:
                 'selection_signature': self.selection_signature(),
                 'fit_signature': self.fit_signature(), 'specimen_fit_policy': self.fit_provenance(state)}
 
-    def variable_signature(self, state):
+    def variable_signature(self, state, *, resolve_defaults=True):
         if state.get('family') not in (GROUP_FAMILY, SPECIMEN_FAMILY):
             return None
         ident = state.get('properties_by_group_x_variable')
@@ -901,7 +914,9 @@ class PreviewSession:
         from tensile_measured_properties import reduction_area_values
         ids = self._group_specimen_ids(state['groups'])
         ra = {key: value for key, value in reduction_area_values(self.project).items() if key in ids}
-        return json.dumps([self.variables_for(state).get(ident),
+        variables = (self.variables_for(state) if resolve_defaults
+                     else self.project.get(scope + '_variables', {}))
+        return json.dumps([variables.get(ident),
             ra if state.get('properties_by_group_show_ra') else None,
             {g: counts.get(g) for g in state['groups']} if scope == 'specimen' else None], sort_keys=True)
 
@@ -1316,6 +1331,7 @@ class TensileWorkbench:
             self.session.set_project(self.store.data)
         self._paused, self._busy = True, False
         self._results, self._signature = [], None
+        self._live_scheduler = self._live_context = self._live_snapshot = None
         self._pending_delete = None
         self._plot_settings_pending = False
         self.controls, self.axes, self.title_inputs = {}, {}, {}
@@ -1424,8 +1440,8 @@ class TensileWorkbench:
             control_row(w, [self.display_order_up, self.display_order_down, order_help])
         ])], selected_index=None, layout=w.Layout(width='100%', min_width='0'))
         self.display_order_panel.set_title(0, 'Sample group order · tables and plots')
-        self._check("live_update", "Live preview (may be very slow)")
-        self.controls["live_update"].tooltip = "Automatically update plots when settings change, including on slider release."
+        self._check("live_update", "Auto-update plots")
+        self.controls["live_update"].tooltip = "Update plots in the background when settings change. Controls stay available; turn off to pause automatic updates."
         self._check("export_tables", "Include Excel tables when exporting")
         self.controls["columns"] = w.Dropdown(options=[("Stacked", 1), ("Up to 2 columns", 2), ("Up to 3 columns", 3), ("Automatic grid", 0)],
                                               description="Layout:", layout=w.Layout(width="270px"))
@@ -1586,6 +1602,7 @@ class TensileWorkbench:
         self.viewer = DualPlotView(w, self.controls["columns"], self.controls["plot_width"], self.controls["renderer"],
                                    alignment=self.controls['gallery_alignment'], sizing=self.controls['gallery_sizing'])
         self.viewer.on_unfold = self._refresh_open_plots
+        self.viewer.on_clear = self._cancel_background
         self.board = self.viewer.board
         self.details = w.Textarea(disabled=True, layout=w.Layout(width="98%", height="180px"))
         self.tables = PropertyTablesView(w, on_selection=self._specimen_changed,
@@ -2442,6 +2459,7 @@ class TensileWorkbench:
         self._plot_settings_pending = False
         self.export_button.disabled = True
         keys = {item['key'] for item in self.viewer.items if item['family'] in families}
+        removed_keys = {item['key'] for item in self.viewer.items} - keys
         self.viewer.retain_items(keys, message='No plot types selected. Property tables remain available above.')
         self._results = [result for result in self._results if result['state']['family'] in families]
         self._sync_disabled()
@@ -2458,6 +2476,16 @@ class TensileWorkbench:
                 ready = previous_snapshot == current_snapshot
             if ready:
                 self._signature = current
+        if self._live_context is not None:
+            previous = json.loads(self._live_context['signature'])
+            current = json.loads(self._current_signature())
+            previous[0]['settings']['families'] = current[0]['settings']['families']
+            if saved and previous == current:
+                self._live_context['signature'] = self._current_signature()
+                for key in removed_keys:
+                    self._live_scheduler.remove(key)
+            else:
+                self._cancel_background(mark_stale=True)
         for result in self._results:
             result['state']['families'] = list(families)
         self._refresh_considere_axis_readouts(self.plot_picker._settings_family)
@@ -2469,9 +2497,11 @@ class TensileWorkbench:
             self.status.value = 'No plot types selected. Property tables remain available above.'
         elif ready:
             folded = sum(bool(item.get('pending')) for item in self.viewer.items)
-            self.status.value = (f'{len(self._results)} plots ready'
+            self.status.value = (f'{len(self._results)} plot{"s" if len(self._results) != 1 else ""} ready'
                 + (f' · {folded} folded (calculate when opened)' if folded else '')
                 + ' · no results exported.')
+        elif self._live_context is not None and self._live_scheduler.busy:
+            self.status.value = 'Plot removed. Remaining plots are updating in the background.'
         else:
             self.status.value = 'Plot removed. Update plots to apply the remaining pending settings.'
 
@@ -2483,6 +2513,10 @@ class TensileWorkbench:
             self.export_button.disabled = True
             self._sync_plot_controls()
             self._refresh_considere_axis_readouts(self.plot_picker._settings_family)
+            if self.controls['live_update'].value and self._background_scheduler() is not None:
+                self._apply_analysis_changes()
+            else:
+                self._cancel_background(mark_stale=True)
             return
         self._apply_analysis_changes()
 
@@ -2501,12 +2535,14 @@ class TensileWorkbench:
         self._sync_disabled()
         self.export_button.disabled = True
         if not self.save_current():
+            self._cancel_background(mark_stale=True)
             return
         if refresh_on_close and self._results and self._signature == self._current_signature():
             self.export_button.disabled = False
         elif refresh_on_close or self.controls["live_update"].value:
             self.update(save=False)
         else:
+            self._cancel_background(mark_stale=True)
             self._refresh_properties()
             self.status.value = "Settings saved. Click <b>Update plots</b>; displayed plots may reflect previous settings."
 
@@ -2532,6 +2568,10 @@ class TensileWorkbench:
         self.export_button.disabled = not ready
         if change and change.get('owner') is self.controls['live_update'] and change['new'] and not ready:
             self.update(save=False)
+        elif change and change.get('owner') is self.controls['live_update'] and not change['new']:
+            self._cancel_background(mark_stale=True)
+            if not ready:
+                self.status.value = 'Automatic plot updates paused. Click Update plots when ready.'
 
     @busy('Loading analysis and sample groups…')
     def _graph_changed(self, change):
@@ -2720,6 +2760,8 @@ class TensileWorkbench:
 
     def _specimen_reason_changed(self, ident, reason, scope, mode):
         """Save annotation-only edits without invalidating displayed plots."""
+        background_active = (self._live_context is not None
+                             and (self._live_scheduler.busy or self._signature is None))
         project = deepcopy(self.store.data)
         spec = project['graphs'][self._index()]['definition']
         selection = selection_state({'specimen_id': ident, 'source_file': ident}, spec, project)
@@ -2732,9 +2774,12 @@ class TensileWorkbench:
             project['specimen_exclusions'][ident] = reason.strip()
         else:
             project['specimen_data_modes'][ident]['reason'] = reason.strip()
-        if project != self.store.data:
+        changed = project != self.store.data
+        if changed:
             self.store.save(project)
             self.session.set_project(self.store.data)
+            if background_active:
+                self._cancel_background(mark_stale=True)
         # Export provenance must use the saved note, while stale numerical
         # results must remain stale if some other setting already changed.
         if ready:
@@ -2755,6 +2800,8 @@ class TensileWorkbench:
         self._load_overrides()
         self._show_saved()
         self.status.value = 'Exclusion reason saved. Plots unchanged.'
+        if changed and background_active and self.controls['live_update'].value:
+            self.update(save=False)
 
     def _sync_gauge_rows(self, force=False):
         """Rebuild only on analysis/group changes, not while a row is being edited."""
@@ -2863,7 +2910,23 @@ class TensileWorkbench:
         if any('nickname' in fields for fields in edits.values()):
             if self.group_search.value.strip():
                 self._filter_groups()
-            self._refresh_properties()
+            table_pending = (self._live_scheduler is not None
+                             and '__tables__' in self._live_scheduler.pending_keys)
+            if table_pending:
+                # Update presentation without duplicating the running numerical
+                # calculation or making the previous table look current.
+                state = self.state()
+                colors = self.session.color_map(state, spec)
+                nicknames = spec.get('nickname_overrides', {})
+                labels = {**spec.get('name_overrides', {}), **nicknames}
+                self.group_picker.set_presentation(colors, labels, nicknames)
+                if self.tables.frames:
+                    status = self.tables.status.value
+                    self.tables.set_frames(self.tables.frames, color_map=colors, group_labels=labels,
+                        group_order=state.get('group_order', []), group_nicknames=nicknames)
+                    self.tables.status.value = status
+            else:
+                self._refresh_properties()
             self._refresh_gallery_short_names(spec.get('nickname_overrides', {}))
         if any(field != 'nickname' for fields in edits.values() for field in fields):
             self._changed()
@@ -3030,8 +3093,16 @@ class TensileWorkbench:
                        for source, path in changed):
                     affected.add(group)
             selected = self.controls['groups'].value
+            background_active = (self._live_context is not None
+                                 and (self._live_scheduler.busy or self._signature is None))
+            ready = bool(self._results) and self._signature == self._current_signature()
             if set(selected) & affected:
                 self._invalidate_watched_outputs()
+            elif background_active:
+                # Every reload advances the session epoch, even when only an
+                # unselected folder changed. Retire the old request before its
+                # callbacks can become permanently ineligible under that epoch.
+                self._cancel_background(mark_stale=True)
             self.session.reload_data(preserve_groups=set(self.session.files) - affected)
             affected.update(set(self.session.files) ^ previously_available)
             self._save_reconciled_counts()
@@ -3047,6 +3118,14 @@ class TensileWorkbench:
                 self._paused = old
             if set(selected) & affected:
                 self._invalidate_watched_outputs()
+            elif background_active:
+                # Preserve the user's pending Update request, including an
+                # explicit update made while automatic updates are paused.
+                self.update(save=False)
+            elif ready:
+                # Reconciled counts in unrelated groups can change the global
+                # signature without changing these completed selected plots.
+                self._signature = self._current_signature()
             self._folder_changes.accept(current)
             missing = [s['name'] for s in self.session.sources if not Path(s['path']).is_dir()]
             self.folder_status.value = ('<small>Project folder unavailable: ' + escape(', '.join(missing))
@@ -3063,6 +3142,8 @@ class TensileWorkbench:
     def close(self):
         """Detach timers when the launcher replaces/restores a workspace."""
         self._paused = True
+        if self._live_scheduler is not None:
+            self._live_scheduler.close()
         if hasattr(self, '_folder_watch'):
             self._folder_watch.enabled = False
             self._folder_watch.close()
@@ -3097,17 +3178,23 @@ class TensileWorkbench:
             return
         previous = self.session.show_sample_data
         selected = tuple(self.controls['groups'].value)
+        background_active = (self._live_context is not None
+                             and (self._live_scheduler.busy or self._signature is None))
         self.sample_data_toggle.disabled = True
         try:
             if not self.save_current():
                 raise RuntimeError('Resolve the analysis-save warning before changing sample visibility.')
             ready = bool(self._results) and self._signature == self._current_signature()
+            if background_active:
+                self._cancel_background(mark_stale=True)
             self.session.show_sample_data = change['new']
             self.session.reload_data(sample_visibility_only=True)
             self._save_reconciled_counts()
             folder_backup_warning = save_sample_data_visibility(self.project_dir, change['new'])
         except Exception as error:
             self.session.show_sample_data = previous
+            if background_active:
+                self._cancel_background(mark_stale=True)
             try:
                 self.session.reload_data(sample_visibility_only=True)
             except Exception:
@@ -3142,6 +3229,8 @@ class TensileWorkbench:
                 # New example counts do not alter existing experimental plots.
                 if ready:
                     self._signature = self._current_signature()
+                elif background_active and self.controls['live_update'].value:
+                    self.update(save=False)
             if folder_backup_warning:
                 self.status.value += '<br><b>' + escape(folder_backup_warning) + '</b> Open Backups & restore to retry.'
         finally:
@@ -3163,7 +3252,10 @@ class TensileWorkbench:
         self.export_button.disabled = True
         self.viewer.clear('Specimen calculation settings changed. Update plots to use the saved settings.')
         self._show_saved()
-        self._refresh_properties()
+        if self.controls['live_update'].value and self._background_scheduler() is not None:
+            self.update(save=False)
+        else:
+            self._refresh_properties()
 
     def _saved_overrides_applied(self):
         """Invalidate results without doing expensive calculations on the settings page."""
@@ -3382,7 +3474,7 @@ class TensileWorkbench:
         labels.update(nicknames)
         self.group_picker.set_presentation(colors, labels, nicknames)
         table_key = self.session.property_table_key(state, spec)
-        signature = json.dumps([table_key, state.get('group_order', []), colors, labels, nicknames,
+        signature = json.dumps([self.session.data_generation, table_key, state.get('group_order', []), colors, labels, nicknames,
                                 state['landmark_points']], sort_keys=True)
         if (self.tables.frames and table_key in self.session._property_frames
                 and signature == getattr(self, '_table_view_signature', None)):
@@ -3483,11 +3575,252 @@ class TensileWorkbench:
         if not self._paused:
             self.update(save=False, reuse_ready=True)
 
-    @busy('Preparing selected plots…')
+    def _background_scheduler(self):
+        """Notebook callbacks use the running UI loop; headless calls stay synchronous."""
+        if self._live_scheduler is None:
+            import asyncio
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                return None
+            from tensile_background import BackgroundPlots
+            from tensile_live_plots import LivePlotScheduler
+            self._live_scheduler = LivePlotScheduler(BackgroundPlots(), loop=loop)
+        return self._live_scheduler
+
+    def _cancel_background(self, *, mark_stale=False):
+        table_pending = (self._live_scheduler is not None
+                         and '__tables__' in self._live_scheduler.pending_keys)
+        if self._live_scheduler is not None:
+            self._live_scheduler.cancel()
+        self._live_context = None
+        if table_pending:
+            self.tables.status.value = 'Not up to date. Update tables or plots to refresh.'
+            self.table_export_button.disabled = True
+        if mark_stale and any(item.get('updating') for item in self.viewer.items):
+            self.viewer.reconcile_items([
+                {**item, 'updating': False, 'stale': True} if item.get('updating') else item
+                for item in self.viewer.items])
+
+    def _live_is_current(self, generation):
+        context = self._live_context
+        return (not self._paused and context is not None
+                and self._live_scheduler.is_current(generation)
+                and context['generation'] == generation
+                and context['data_generation'] == self.session.data_generation
+                and context['signature'] == self._current_signature())
+
+    def _update_background(self, state, scheduler):
+        from tensile_background import capture_session
+        self.export_button.disabled = True
+        self._signature = None
+        if not state['groups']:
+            self.viewer.clear('Select sample groups to calculate plots.')
+            self._results = []
+            self.tables.clear()
+            return
+        epoch = self.session.data_generation
+        if self._live_snapshot is None or self._live_snapshot[0] != epoch:
+            self._live_snapshot = (epoch, capture_session(self.session))
+        spec = deepcopy(self._current()['definition'])
+        colors = self.session.color_map(state, spec)
+        labels = {**spec.get('name_overrides', {}), **spec.get('nickname_overrides', {})}
+        nicknames = spec.get('nickname_overrides', {})
+        table_key = self.session.property_table_key(state, spec)
+        table_signature = json.dumps([epoch, table_key, state.get('group_order', []), colors, labels, nicknames,
+                                      state['landmark_points']], sort_keys=True)
+        context = {'signature': self._current_signature(), 'data_generation': epoch,
+                   'start': perf_counter(), 'table_key': table_key, 'table_signature': table_signature,
+                   'colors': colors, 'labels': labels, 'nicknames': nicknames,
+                   'table_state': deepcopy(state)}
+        jobs = []
+        if not self.tables.frames or table_signature != getattr(self, '_table_view_signature', None):
+            jobs.append({'key': '__tables__', 'kind': 'tables', 'state': deepcopy(state), 'spec': spec})
+            self.tables.status.value = 'Updating specimen tables…'
+            self.table_export_button.disabled = True
+        existing = {item['key']: item for item in self.viewer.items}
+        items = []
+        for item, render_state in self._plot_requests(state):
+            previous = existing.get(item['key'], {})
+            if self.viewer.is_folded(item['gallery']):
+                items.append({**item, 'pending': True})
+            elif (previous.get('result') is not None and previous.get('result_key') == item['render_key']
+                  and previous['result'].get('fit_signature') == self.session.fit_signature()
+                  and previous['result'].get('selection_signature') == self.session.selection_signature()):
+                previous['result']['state']['families'] = list(state['families'])
+                items.append({**item, 'result': previous['result'], 'result_key': item['render_key'],
+                              'warning': previous.get('warning', '')})
+            else:
+                if previous.get('result') is not None:
+                    item.update(result=previous['result'], result_key=previous.get('result_key'))
+                items.append({**item, 'updating': True})
+                jobs.append({'key': item['key'], 'kind': 'plot', 'state': render_state})
+        self.viewer.reconcile_items(items)
+        self._results = [item['result'] for item in items if item.get('result') is not None and not item.get('updating')]
+        self._live_context = context
+        self.group_picker.set_presentation(colors, labels, nicknames)
+        self.status.value = ('Updating plots in the background. Controls remain available.' if jobs else
+                             'Selected plots are up to date.')
+        context['generation'] = scheduler.request(
+            {'snapshot': self._live_snapshot[1], 'project': deepcopy(self.session.project), 'data_generation': epoch},
+            jobs, on_result=self._live_plot_result, on_done=self._live_plots_done)
+
+    def _live_plot_result(self, generation, job, result, error):
+        if not self._live_is_current(generation):
+            return
+        if job['kind'] == 'tables':
+            state, spec = self.state(), self._current()['definition']
+            table_key = self.session.property_table_key(state, spec)
+            submitted_key = result['table_key'] if error is None else self._live_context['table_key']
+            if submitted_key != table_key:
+                # Review acknowledgements can change table values while leaving
+                # plot calculations valid. Never overwrite a newer table with
+                # an earlier result (or an earlier calculation's error).
+                frames = self.session._property_frames.get(table_key)
+                if frames is None:
+                    self.update(save=False)
+                    return
+            elif error is not None:
+                self.tables.status.value = '<b>Table update failed:</b> ' + escape(str(error))
+                return
+            else:
+                frames = result['frames']
+            self.session._property_frames[table_key] = frames
+            frames = {name: sort_group_frame(frame, state.get('group_order', []))
+                      for name, frame in frames.items()}
+            # Nicknames and display order can change without invalidating the
+            # numerical job. Apply its frozen frames with current presentation.
+            colors = self.session.color_map(state, spec)
+            nicknames = spec.get('nickname_overrides', {})
+            labels = {**spec.get('name_overrides', {}), **nicknames}
+            self.tables.set_threshold(self.store.data.get('yield_r2_warning', .98))
+            self.tables.set_frames(frames, color_map=colors, group_labels=labels,
+                group_order=state.get('group_order', []), group_nicknames=nicknames)
+            self._table_view_signature = json.dumps([self.session.data_generation, table_key,
+                state.get('group_order', []), colors, labels, nicknames, state['landmark_points']], sort_keys=True)
+            self._update_fit_warning(frames)
+            self.table_export_button.disabled = frames['tensile_samples'].empty and frames['import_diagnostics'].empty
+            return
+        previous = next((item for item in self.viewer.items if item['key'] == job['key']), None)
+        if (previous is None or not self.family_boxes[previous['family']].value
+                or self.viewer.is_folded(previous['gallery'])):
+            return
+        item = {key: value for key, value in previous.items()
+                if key not in ('result', 'result_key', 'error', 'updating', 'stale')}
+        if error is not None:
+            item['error'] = str(error)
+        else:
+            result['state']['families'] = self.state()['families']
+            for key in VIEW_ONLY_SETTINGS:
+                result['state'][key] = self.controls[key].value
+            item.update(result=result, result_key=item['render_key'])
+            item['warning'] = result.get('preview_warning', '') or getattr(result['figure'], '_tensile_variable_warning', '')
+        self.viewer.replace_item(item)
+        self._results = [entry['result'] for entry in self.viewer.items
+                         if entry.get('result') is not None and not entry.get('updating') and not entry.get('stale')]
+        self._refresh_considere_axis_readouts(self.plot_picker._settings_family)
+
+    def _live_plots_done(self, generation, errors):
+        if not self._live_is_current(generation):
+            return
+        if any(item.get('updating') and not item.get('pending') for item in self.viewer.items):
+            self._signature = None
+            self.export_button.disabled = True
+            self.viewer.reconcile_items([{**item, 'updating': False, 'stale': True}
+                if item.get('updating') else item for item in self.viewer.items])
+            self.status.value = '<b>Plot update could not be displayed.</b> Click Update plots to retry.'
+            return
+        self._signature = self._live_context['signature']
+        self._results = [item['result'] for item in self.viewer.items
+                         if item.get('result') is not None and not item.get('updating') and not item.get('stale')]
+        folded = sum(bool(item.get('pending')) for item in self.viewer.items)
+        failed = sum(bool(item.get('error')) for item in self.viewer.items)
+        self.details.value = '\n\n'.join(item['label'] + ':\n' +
+            (item['result']['log'] if item.get('result') else item.get('error', 'Waiting to calculate.'))
+            for item in self.viewer.items)
+        self.status.value = (f'{len(self._results)} plot{"s" if len(self._results) != 1 else ""} ready'
+            + (f' · {folded} folded (calculate when opened)' if folded else '')
+            + (f' · {failed} unavailable (see details)' if failed else '')
+            + ' · no results exported.')
+        self.export_button.disabled = not self._results
+
+    def _plot_requests(self, state):
+        """Describe selected plot cards without calculating their curves."""
+        definition = self._current()['definition']
+        nicknames = definition.get('nickname_overrides', {})
+        colors = self.session.color_map(state, definition)
+        variants = [False, True] if state["show_both_versions"] else [state["show_individuals"]]
+        charts = []
+        for family in PLOT_OUTPUT_ORDER:
+            if family not in state['families']:
+                continue
+            if family == GROUP_FAMILY:
+                charts.extend((family, chart, None) for chart in state[VARIANTS_KEY])
+            elif family == SPECIMEN_FAMILY:
+                charts.extend((family, chart, group) for chart in state[SPECIMEN_VARIANTS_KEY]
+                              for group in ordered_groups(state['groups'], state.get('group_order', []))
+                              if chart['settings'].get('properties_by_specimen_groups') is None
+                              or group in chart['settings']['properties_by_specimen_groups'])
+            elif family == CONSIDERE_SPECIMEN:
+                charts.extend((family, None, group) for group in ordered_groups(state['groups'], state.get('group_order', [])))
+            else:
+                charts.append((family, None, None))
+        for family, chart, group in charts:
+            chart_state = {**state, **chart['settings']} if chart else state
+            individual_chart = family == SPECIMEN_FAMILY
+            family_variants = INDIVIDUAL_PLOT_VARIANTS.get(state.get(f'{family}_specimen_display'), variants)
+            plot_variants = ([(False, region) for region in selected_layouts(state)] if family in CONSIDERE_FAMILIES else
+                             [(v, None) for v in ([True] if individual_chart else
+                               [False] if family == 'work_hardening_representative' else family_variants)])
+            for individuals, region in plot_variants:
+                label = dict((value, label) for label, value in FAMILIES)[family]
+                location = gallery_location(family, label)
+                chart_state = {**state, **chart['settings']} if chart else state
+                chart_key = ''
+                if chart:
+                    label = 'Properties · ' + chart['name']
+                    chart_key = '_' + chart['id']
+                    chart_state['property_chart_id'] = chart['id']
+                    chart_state['property_chart_name'] = chart['name']
+                if group is not None:
+                    chart_state = {**chart_state, 'groups': [group]}
+                    prefix = label + ' · '
+                    full_label = self.session.engine.get_display_name(group, definition.get('name_overrides', {}))
+                    group_label = nicknames.get(group) or full_label
+                    label = prefix + group_label
+                    chart_key += '_' + hashlib.sha256(group.encode()).hexdigest()[:12]
+                subtitle = 'individual specimens' if individual_chart else ("with individuals" if individuals else "without individuals")
+                item = {"key": family + chart_key + ("_with" if individuals else "_without"), "label": label + " · " + subtitle}
+                if family == 'work_hardening_representative':
+                    item['label'] = label
+                if region:
+                    label += ' · ' + CONSIDERE_LABELS[region]
+                    item = {"key": family + chart_key + '_' + region, "label": label}
+                    chart_state = {**chart_state, 'considere_region': region}
+                item['family'] = family
+                item['gallery'] = location
+                item['hover_groups'] = self._hover_groups(nicknames)
+                if group is not None:
+                    item['group_color'] = colors.get(group)
+                    item['group_caption'] = (group, full_label, prefix,
+                                             item['label'][len(prefix) + len(group_label):])
+                render_state = {**chart_state, "graph_index": self._index(), "family": family, "show_individuals": individuals}
+                item['render_key'] = (self.session.data_generation, self.session.preview_key(render_state))
+                yield item, render_state
+
     def update(self, save=True, *, reuse_ready=False):
         if self._busy or (save and not self.save_current()):
             return
         state = self.state()
+        scheduler = self._background_scheduler()
+        if scheduler is not None:
+            try:
+                self._update_background(state, scheduler)
+            except Exception as error:
+                self._cancel_background(mark_stale=True)
+                self.export_button.disabled = True
+                self.status.value = '<b>Plot update failed:</b> ' + escape(str(error))
+            return
         previous = ({item['key']: item for item in self.viewer.items if item.get('result') is not None}
                     if reuse_ready and self._signature == self._current_signature() else {})
         self._results, self._signature = [], None
@@ -3503,89 +3836,34 @@ class TensileWorkbench:
         self.status.value = "Updating selected plots…"
         start, items, messages, failed, deferred = perf_counter(), [], [], 0, 0
         try:
-            definition = self._current()['definition']
-            nicknames = definition.get('nickname_overrides', {})
-            colors = self.session.color_map(state, definition)
-            variants = [False, True] if state["show_both_versions"] else [state["show_individuals"]]
-            charts = []
-            for family in PLOT_OUTPUT_ORDER:
-                if family not in state['families']:
+            requests = list(self._plot_requests(state))
+            for item, render_state in requests:
+                family, label, location = item['family'], item['label'], item['gallery']
+                if self.viewer.is_folded(location):
+                    items.append({**item, 'pending': True})
+                    deferred += 1
                     continue
-                if family == GROUP_FAMILY:
-                    charts.extend((family, chart, None) for chart in state[VARIANTS_KEY])
-                elif family == SPECIMEN_FAMILY:
-                    charts.extend((family, chart, group) for chart in state[SPECIMEN_VARIANTS_KEY]
-                                  for group in ordered_groups(state['groups'], state.get('group_order', []))
-                                  if chart['settings'].get('properties_by_specimen_groups') is None
-                                  or group in chart['settings']['properties_by_specimen_groups'])
-                elif family == CONSIDERE_SPECIMEN:
-                    charts.extend((family, None, group) for group in ordered_groups(state['groups'], state.get('group_order', [])))
-                else:
-                    charts.append((family, None, None))
-            for family, chart, group in charts:
-                chart_state = {**state, **chart['settings']} if chart else state
-                individual_chart = family == SPECIMEN_FAMILY
-                family_variants = INDIVIDUAL_PLOT_VARIANTS.get(state.get(f'{family}_specimen_display'), variants)
-                plot_variants = ([(False, region) for region in selected_layouts(state)] if family in CONSIDERE_FAMILIES else
-                                 [(v, None) for v in ([True] if individual_chart else
-                                   [False] if family == 'work_hardening_representative' else family_variants)])
-                for individuals, region in plot_variants:
-                    label = dict((value, label) for label, value in FAMILIES)[family]
-                    location = gallery_location(family, label)
-                    chart_state = {**state, **chart['settings']} if chart else state
-                    chart_key = ''
-                    if chart:
-                        label = 'Properties · ' + chart['name']
-                        chart_key = '_' + chart['id']
-                        chart_state['property_chart_id'] = chart['id']
-                        chart_state['property_chart_name'] = chart['name']
-                    if group is not None:
-                        chart_state = {**chart_state, 'groups': [group]}
-                        prefix = label + ' · '
-                        full_label = self.session.engine.get_display_name(group, definition.get('name_overrides', {}))
-                        group_label = nicknames.get(group) or full_label
-                        label = prefix + group_label
-                        chart_key += '_' + hashlib.sha256(group.encode()).hexdigest()[:12]
-                    subtitle = 'individual specimens' if individual_chart else ("with individuals" if individuals else "without individuals")
-                    item = {"key": family + chart_key + ("_with" if individuals else "_without"), "label": label + " · " + subtitle}
-                    if family == 'work_hardening_representative':
-                        item['label'] = label
-                    if region:
-                        label += ' · ' + CONSIDERE_LABELS[region]
-                        item = {"key": family + chart_key + '_' + region, "label": label}
-                        chart_state = {**chart_state, 'considere_region': region}
-                    item['family'] = family
-                    item['gallery'] = location
-                    item['hover_groups'] = self._hover_groups(nicknames)
-                    if group is not None:
-                        item['group_color'] = colors.get(group)
-                        item['group_caption'] = (group, full_label, prefix,
-                                                 item['label'][len(prefix) + len(group_label):])
-                    if self.viewer.is_folded(location):
-                        items.append({**item, 'pending': True})
-                        deferred += 1
-                        continue
-                    if item['key'] in previous:
-                        ready = previous[item['key']]
-                        items.append(ready)
-                        self._results.append(ready['result'])
-                        messages.append(label + ":\n" + ready['result']['log'])
-                        continue
-                    try:
-                        if family in PROPERTY_FAMILIES:
-                            item['warning'] = self.session.scatter_omission_warning(state, self._current()['definition'], family)
-                        result = self.session.render({**chart_state, "graph_index": self._index(), "family": family, "show_individuals": individuals})
-                        if chart:
-                            item['warning'] = getattr(result['figure'], '_tensile_variable_warning', '')
-                        self._results.append(result)
-                        items.append({**item, "result": result})
-                        messages.append(label + ":\n" + result["log"])
-                    except Exception as error:
-                        failed += 1
-                        message = str(error)
-                        items.append({**item, "error": message})
-                        messages.append(label + ": " + message)
-            if not charts:
+                if item['key'] in previous:
+                    ready = previous[item['key']]
+                    items.append(ready)
+                    self._results.append(ready['result'])
+                    messages.append(label + ":\n" + ready['result']['log'])
+                    continue
+                try:
+                    if family in PROPERTY_FAMILIES:
+                        item['warning'] = self.session.scatter_omission_warning(state, self._current()['definition'], family)
+                    result = self.session.render(render_state)
+                    if 'property_chart_id' in render_state:
+                        item['warning'] = getattr(result['figure'], '_tensile_variable_warning', '')
+                    self._results.append(result)
+                    items.append({**item, "result": result, 'result_key': item['render_key']})
+                    messages.append(label + ":\n" + result["log"])
+                except Exception as error:
+                    failed += 1
+                    message = str(error)
+                    items.append({**item, "error": message})
+                    messages.append(label + ": " + message)
+            if not requests:
                 self.viewer.clear('No sample groups selected for specimen plots. Tick All sample groups or individual groups in their Settings.')
                 self.status.value = 'Choose sample groups for the specimen plots. Workspace tables are unchanged.'
                 return
@@ -3595,7 +3873,7 @@ class TensileWorkbench:
             if any(r['state']['family'] in CONSIDERE_FAMILIES for r in self._results):
                 messages.insert(0, 'Considère: UTS and necking metrics are included in the calculation log and CSV when exporting plots.')
             self.details.value = "\n\n".join(messages)
-            self.status.value = (f"{len(self._results)} plots ready in {perf_counter()-start:.2f} s"
+            self.status.value = (f"{len(self._results)} plot{'s' if len(self._results) != 1 else ''} ready in {perf_counter()-start:.2f} s"
                                  + (f" · {deferred} folded (calculate when opened)" if deferred else "")
                                  + (f" · {failed} unavailable (see details)" if failed else "")
                                  + " · no results exported.")

@@ -1,5 +1,5 @@
 """Shared category/card folding and responsive packing for the plot results."""
-from collections import Counter, OrderedDict
+from collections import OrderedDict
 from html import escape
 
 
@@ -100,55 +100,72 @@ class GalleryGroups:
         kept = [(item, card) for item, card in zip(self._items, self._cards) if item['key'] in keys]
         if len(kept) == len(self._items):
             return
-        self._items = [item for item, _ in kept]
-        self._cards = [card for _, card in kept]
-        if not self.grouped:
-            self.board.children = tuple(self._cards)
+        self.reconcile_items([item for item, _ in kept], [card for _, card in kept])
+
+    def reconcile_items(self, items, cards):
+        """Update memberships without replacing surviving sections or grids."""
+        if not items:
+            self.clear()
             return
-        retained = set(self._cards)
-        labels, counts = {}, Counter()
-        for item in self._items:
+        grouped = all('gallery' in item for item in items)
+        if grouped != self.grouped:
+            self.show(items, cards)
+            return
+        self._items, self._cards = list(items), list(cards)
+        if not grouped:
+            if tuple(cards) != self.board.children:
+                self.board.children = tuple(cards)
+            return
+        hierarchy = OrderedDict()
+        for item, card in zip(items, cards):
             category, key, label = item['gallery']
-            labels[category, key] = label
-            counts[category, key] += 1
-            counts[category,] += 1
+            hierarchy.setdefault(category, OrderedDict()).setdefault((key, label), []).append(card)
+        previous = dict(self._panels)
         owned, panels, grids = set(), {}, []
         previous_syncing, self._syncing = self._syncing, True
         try:
-            for grid, cards in self._grids:
-                members = [card for card in cards if card in retained]
-                if members:
+            sections = []
+            for category, entries in hierarchy.items():
+                subgroups, total = [], 0
+                for (key, label), members in entries.items():
+                    identity = (category, key)
+                    panel = previous.get(identity)
+                    if panel is None:
+                        grid = self.w.Box(layout=self.w.Layout(width='100%', min_width='0', grid_gap='16px',
+                            align_items='flex-start', display='flex', flex_flow='row wrap'))
+                        self._owned.append(grid)
+                        panel = self._panel(identity, '', grid, 'card')
+                    else:
+                        grid = panel.children[0]
                     if tuple(members) != grid.children:
                         grid.children = tuple(members)
+                    panel.set_title(0, f'{label} ({len(members)})')
+                    total += len(members)
+                    subgroups.append(panel)
+                    panels[identity] = panel
                     grids.append((grid, members))
-                    owned.add(grid)
-            for key, panel in self._panels.items():
-                if len(key) == 2 and counts[key]:
-                    panel.set_title(0, f'{labels[key]} ({counts[key]})')
-                    panels[key] = panel
-                    owned.add(panel)
-            for key, panel in self._panels.items():
-                if len(key) != 1 or not counts[key]:
-                    continue
-                body = panel.children[0]
-                members = tuple(child for child in body.children if child in owned)
-                if members != body.children:
-                    body.children = members
-                unit = 'plot' if counts[key] == 1 else 'plots'
-                panel.set_title(0, f'{key[0]} ({counts[key]} {unit})')
-                panels[key] = panel
+                    owned.update((grid, panel))
+                panel = previous.get((category,))
+                if panel is None:
+                    body = self.w.VBox(layout=self.w.Layout(width='100%', min_width='0', grid_gap='6px'))
+                    self._owned.append(body)
+                    panel = self._panel((category,), '', body, 'category')
+                else:
+                    body = panel.children[0]
+                if tuple(subgroups) != body.children:
+                    body.children = tuple(subgroups)
+                unit = 'plot' if total == 1 else 'plots'
+                panel.set_title(0, f'{category} ({total} {unit})')
+                panels[category,] = panel
                 owned.update((body, panel))
-            sections = tuple(panel for panel in self.board.children if panel in owned)
-            if sections != self.board.children:
-                self.board.children = sections
+                sections.append(panel)
+            if tuple(sections) != self.board.children:
+                self.board.children = tuple(sections)
             for widget in reversed(self._owned):
                 if widget not in owned:
                     widget.close()
             self._owned = [widget for widget in self._owned if widget in owned]
             self._panels, self._grids = panels, grids
-            if not self._items:
-                self.grouped = False
-                self.board.remove_class('tw-grouped-plot-board')
         finally:
             self._syncing = previous_syncing
 
@@ -162,3 +179,34 @@ def plot_entry_heading(item):
               'border:1px solid var(--tw-control-border,#94a3b8);margin-right:.45em"></span>'
               if color else '')
     return '<b>' + swatch + escape(item['label']) + '</b>'
+
+
+def plot_entry_status(item):
+    """Visible, accessible progress and error text shared by cards and popups."""
+    if item.get('updating'):
+        previous = ' Previous plot shown.' if item.get('result') is not None else ''
+        return ('<style>@keyframes tw-plot-spin{to{transform:rotate(360deg)}}'
+                '.tw-plot-spinner{display:inline-block;width:.8em;height:.8em;margin-right:.45em;'
+                'border:2px solid currentColor;border-right-color:transparent;border-radius:50%;'
+                'animation:tw-plot-spin .8s linear infinite;vertical-align:-.1em}'
+                '@media(prefers-reduced-motion:reduce){.tw-plot-spinner{animation:none}}</style>'
+                '<div role="status" aria-live="polite"><span class="tw-plot-spinner" aria-hidden="true"></span>'
+                'Updating…' + previous + '</div>')
+    if item.get('error'):
+        return '<div role="alert"><b>Unavailable:</b> ' + escape(str(item['error'])) + '</div>'
+    if item.get('stale'):
+        previous = ' Previous plot shown.' if item.get('result') is not None else ''
+        return '<div role="status">Not up to date.' + previous + '</div>'
+    if item.get('pending'):
+        return '<div role="status">Waiting to calculate.</div>'
+    if item.get('result') is None:
+        return '<div role="alert">Unavailable: No valid curves.</div>'
+    return ''
+
+
+def plot_entry_warning(item):
+    if not item.get('warning'):
+        return ''
+    return ('<div style="background:var(--tw-warning-bg,#fff7e6);color:var(--tw-warning-text,inherit);'
+            'border-left:3px solid var(--tw-warning-border,#d97706);padding:8px;white-space:normal">'
+            + escape(item['warning']) + '</div>')

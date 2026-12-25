@@ -53,8 +53,8 @@ class DemoDeploymentTests(unittest.TestCase):
         self.assertEqual(set(groups), set(defaults['display_names']))
         self.assertTrue(all(group.startswith(SAMPLE_GROUP_PREFIX) for group in groups))
         self.assertEqual(defaults['new_graph_defaults']['settings']['groups'], [])
-        self.assertFalse(defaults['graphs'][0]['settings']['live_update'])
-        self.assertFalse(defaults['new_graph_defaults']['settings']['live_update'])
+        self.assertTrue(defaults['graphs'][0]['settings']['live_update'])
+        self.assertTrue(defaults['new_graph_defaults']['settings']['live_update'])
         self.assertEqual({key: defaults[key] for key in DEFAULT_FOLDERS}, DEFAULT_FOLDERS)
         target = migrate(self.root)
         personal = deepcopy(json.loads(target.read_text()))
@@ -65,19 +65,19 @@ class DemoDeploymentTests(unittest.TestCase):
         migrate(self.root)
         self.assertEqual(target.read_bytes(), before)
 
-    def test_new_graph_disables_live_preview_even_with_old_personal_template(self):
+    def test_new_graph_enables_background_updates_without_changing_saved_preferences(self):
         target = migrate(self.root)
         personal = json.loads(target.read_text())
-        personal['graphs'][0]['settings']['live_update'] = True
-        personal['new_graph_defaults']['settings']['live_update'] = True
+        personal['graphs'][0]['settings']['live_update'] = False
+        personal['new_graph_defaults']['settings']['live_update'] = False
         target.write_text(json.dumps(personal))
         store = ProjectStore(target, self.root / 'tensile_workbench_defaults.json')
         original = deepcopy(store.data['graphs'][0])
         project = store.add_graph()
-        self.assertFalse(project['graphs'][-1]['settings']['live_update'])
+        self.assertTrue(project['graphs'][-1]['settings']['live_update'])
         self.assertEqual(project['graphs'][0], original)
         duplicate = store.add_graph(template=original)
-        self.assertTrue(duplicate['graphs'][-1]['settings']['live_update'])
+        self.assertFalse(duplicate['graphs'][-1]['settings']['live_update'])
 
     def test_folder_setup_keeps_primary_path_and_saves_hidden_sample_source(self):
         target = migrate(self.root)
@@ -122,9 +122,10 @@ class DemoDeploymentTests(unittest.TestCase):
         self.assertEqual(launcher.app.session.data_dir, self.root / 'data')
         self.assertTrue(launcher.app.sample_data_toggle.value)
         self.assertEqual(len(launcher.app.group_picker.boxes), 3)
-        self.assertFalse(launcher.app.controls['live_update'].value)
-        self.assertEqual(launcher.app.controls['live_update'].description, 'Live preview (may be very slow)')
-        self.assertEqual(len(launcher.app._results), 0)
+        self.assertTrue(launcher.app.controls['live_update'].value)
+        self.assertEqual(launcher.app.controls['live_update'].description, 'Auto-update plots')
+        self.assertEqual({result['state']['family'] for result in launcher.app._results},
+                         set(launcher.app.state()['families']))
         self.assertTrue(all(group.startswith(SAMPLE_GROUP_PREFIX) for group in launcher.app.state()['groups']))
         self.assertFalse(list((self.root / 'data').iterdir()))
         self.assertFalse(list((self.root / 'output').iterdir()))
