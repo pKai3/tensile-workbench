@@ -17,6 +17,8 @@ Use **Show sample data** beside the sample-group selector. It adds **Ductile (sa
 
 ## Choosing analyses
 
+Deselecting a plot type immediately removes its generated plots, including all specimen and layout variants. Remaining plots keep their current view without recalculation. Removed plots are omitted from subsequent exports; unrelated pending settings still require an update before export.
+
 An **analysis** is a saved setup containing its selected sample groups, settings,
 plots and tables. A **plot** is one figure produced within that analysis. Older
 project files remain compatible; their internal field names are unchanged.

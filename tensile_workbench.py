@@ -1362,6 +1362,10 @@ class TensileWorkbench:
         self.project_filter.observe(self._filter_groups, names='value')
         self.group_search.observe(self._filter_groups, names='value')
         self.family_boxes = {family: w.Checkbox(description=label, indent=False, layout=w.Layout(width="auto")) for label, family in FAMILIES}
+        # Handle removal before PlotPicker closes a deselected settings popup:
+        # closing that popup must not trigger a calculation of the other plots.
+        for widget in self.family_boxes.values():
+            widget.observe(self._family_changed, names='value')
         self._check("show_individuals", "Show individual specimens")
         self._check("show_both_versions", "Display both with/without-individuals versions")
         self._check("landmark_error_bars", "Landmark ±1 SD bars")
@@ -1861,7 +1865,7 @@ class TensileWorkbench:
         self.name.observe(self._changed, names="value")
         for key, widget in self.controls.items():
             widget.observe(self._view_changed if key in VIEW_ONLY_SETTINGS else self._changed, names="value")
-        for widget in list(self.family_boxes.values()) + [v for k, v in self.title_inputs.items() if k != SPECIMEN_FAMILY]:
+        for widget in [v for k, v in self.title_inputs.items() if k != SPECIMEN_FAMILY]:
             widget.observe(self._changed, names="value")
         for auto, lo, hi, _ in self.axes.values():
             for widget in (auto, lo, hi):
@@ -2426,6 +2430,50 @@ class TensileWorkbench:
             self.save_status.value = "<b>Not saved:</b> " + escape(str(error))
             self.export_button.disabled = True
             return False
+
+    def _family_changed(self, change):
+        """Deselecting output is a display edit, never a new calculation."""
+        if self._paused:
+            return
+        if change['new']:
+            self._changed(change)
+            return
+        families = [family for family, box in self.family_boxes.items() if box.value]
+        self._plot_settings_pending = False
+        self.export_button.disabled = True
+        keys = {item['key'] for item in self.viewer.items if item['family'] in families}
+        self.viewer.retain_items(keys, message='No plot types selected. Property tables remain available above.')
+        self._results = [result for result in self._results if result['state']['family'] in families]
+        self._sync_disabled()
+        saved = self.save_current()
+        ready = False
+        if saved and self._signature is not None:
+            current = self._current_signature()
+            previous_snapshot, current_snapshot = json.loads(self._signature), json.loads(current)
+            previous_families = previous_snapshot[0]['settings']['families']
+            # Removing a family cannot make unrelated stale settings current,
+            # or make an added but uncalculated family ready for export.
+            if set(families) <= set(previous_families):
+                previous_snapshot[0]['settings']['families'] = current_snapshot[0]['settings']['families']
+                ready = previous_snapshot == current_snapshot
+            if ready:
+                self._signature = current
+        for result in self._results:
+            result['state']['families'] = list(families)
+        self._refresh_considere_axis_readouts(self.plot_picker._settings_family)
+        self.details.value = '\n\n'.join(
+            item['label'] + ':\n' + (item['result']['log'] if item.get('result') else item.get('error', 'Waiting to calculate.'))
+            for item in self.viewer.items)
+        self.export_button.disabled = not (saved and ready and self._results)
+        if not families:
+            self.status.value = 'No plot types selected. Property tables remain available above.'
+        elif ready:
+            folded = sum(bool(item.get('pending')) for item in self.viewer.items)
+            self.status.value = (f'{len(self._results)} plots ready'
+                + (f' · {folded} folded (calculate when opened)' if folded else '')
+                + ' · no results exported.')
+        else:
+            self.status.value = 'Plot removed. Update plots to apply the remaining pending settings.'
 
     def _changed(self, _=None):
         if self._paused:
@@ -3506,6 +3554,7 @@ class TensileWorkbench:
                         label += ' · ' + CONSIDERE_LABELS[region]
                         item = {"key": family + chart_key + '_' + region, "label": label}
                         chart_state = {**chart_state, 'considere_region': region}
+                    item['family'] = family
                     item['gallery'] = location
                     item['hover_groups'] = self._hover_groups(nicknames)
                     if group is not None:

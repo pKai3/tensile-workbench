@@ -19,6 +19,7 @@ class PlotView:
         w = self.w = widgets
         self.columns, self.plot_width = columns, plot_width
         self._items, self._cards, self._owned = [], [], []
+        self._item_widgets = {}
         self._setting_focus = False
         self._focused_key = None
         self._scope = 'tensile-view-' + uuid.uuid4().hex
@@ -58,6 +59,7 @@ class PlotView:
             widget.close()
         self._owned = []
         self._cards = []
+        self._item_widgets = {}
 
     def clear(self, message='Choose plots and click Update plots.'):
         self.close_focus()
@@ -76,6 +78,7 @@ class PlotView:
         self._dispose_cards()
         self._items = list(items)
         for index, item in enumerate(items):
+            owned_start = len(self._owned)
             heading = self.w.HTML(plot_entry_heading(item))
             self._owned.append(heading)
             if item.get('result') is None:
@@ -112,6 +115,7 @@ class PlotView:
                 card.children = (card.children[0], warning, *card.children[1:])
                 self._owned.append(warning)
             self._cards.append(card)
+            self._item_widgets[item['key']] = self._owned[owned_start:]
         self.gallery.show(self._items, self._cards)
         self.empty.layout.display = 'none' if items else ''
         self._setting_focus = True
@@ -124,6 +128,33 @@ class PlotView:
             self.open_focus(previous)
         else:
             self.close_focus()
+
+    def retain_items(self, keys, message='Choose plots and click Update plots.'):
+        """Discard deselected previews without rebuilding surviving widgets."""
+        keys = set(keys)
+        kept = [(item, card) for item, card in zip(self._items, self._cards) if item['key'] in keys]
+        removed = set(self._item_widgets) - keys
+        if self._focused_key is not None and self._focused_key not in keys:
+            self.close_focus()
+            self.focus_image.value = ''
+        self.gallery.retain_items(keys)
+        widgets = {widget for key in removed for widget in self._item_widgets.pop(key)}
+        for widget in reversed(self._owned):
+            if widget in widgets:
+                widget.close()
+        self._owned = [widget for widget in self._owned if widget not in widgets]
+        self._items = [item for item, _ in kept]
+        self._cards = [card for _, card in kept]
+        self._setting_focus = True
+        try:
+            self.focus_popup.set_plot_choices([item for item in self._items if item.get('result') is not None])
+            if self._focused_key is not None:
+                self.choice.value = self._focused_key
+        finally:
+            self._setting_focus = False
+        if not self._items:
+            self.empty.value = escape(message)
+        self.empty.layout.display = 'none' if self._items else ''
 
     def apply_layout(self):
         if self.gallery.grouped:
@@ -224,6 +255,14 @@ class DualPlotView:
         if self.plotly is not None:
             self.plotly.clear(message)
         self._plotly_current = False
+
+    def retain_items(self, keys, message='Choose plots and click Update plots.'):
+        """Prune both existing views without rendering or creating either view."""
+        keys = set(keys)
+        self._items = [item for item in self._items if item['key'] in keys]
+        self.static.retain_items(keys, message)
+        if self.plotly is not None:
+            self.plotly.retain_items(keys, message)
 
     def is_folded(self, location):
         category, card, _ = location

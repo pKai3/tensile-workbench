@@ -730,6 +730,7 @@ class PlotlyView:
         self.w, self.columns, self.plot_width = widgets, columns, plot_width
         w = widgets
         self._items, self._owned, self._charts, self._frames, self._base_figures = [], [], {}, {}, {}
+        self._item_widgets, self._cards = {}, {}
         self._popup_widgets, self._popup_chart = [], None
         self._focused_key = None
         self._viewport_height = 0
@@ -770,6 +771,7 @@ class PlotlyView:
         for widget in reversed(self._owned):
             widget.close()
         self._owned, self._items, self._charts, self._frames, self._base_figures = [], [], {}, {}, {}
+        self._item_widgets, self._cards = {}, {}
         self.empty.value = escape(message)
         self.empty.layout.display = ''
 
@@ -778,6 +780,7 @@ class PlotlyView:
         self._items = list(items)
         cards = []
         for item in items:
+            owned_start = len(self._owned)
             heading = self.w.HTML(plot_entry_heading(item))
             self._owned.append(heading)
             if item.get('result') is not None:
@@ -807,12 +810,43 @@ class PlotlyView:
             card = self.w.VBox(body, layout=self.w.Layout(width='100%', min_width='0'))
             self._owned.append(card)
             cards.append(card)
+            self._cards[item['key']] = card
+            self._item_widgets[item['key']] = self._owned[owned_start:]
         self.gallery.show(self._items, cards)
         self._selecting = True
         self.focus_popup.set_plot_choices([item for item in self._items if item['key'] in self._frames])
         self._selecting = False
         self.empty.layout.display = 'none' if items else ''
         self.apply_layout()
+
+    def retain_items(self, keys, message='Choose plots and click Update plots.'):
+        """Keep existing interactive charts, zoom and popup when removing peers."""
+        keys = set(keys)
+        removed = set(self._item_widgets) - keys
+        if self._focused_key is not None and self._focused_key not in keys:
+            self.close_focus()
+        self.gallery.retain_items(keys)
+        widgets = {id(widget) for key in removed for widget in self._item_widgets.pop(key)}
+        for key in removed:
+            self._cards.pop(key, None)
+            self._frames.pop(key, None)
+            self._charts.pop(key, None)
+            self._base_figures.pop(key, None)
+        for widget in reversed(self._owned):
+            if id(widget) in widgets:
+                widget.close()
+        self._owned = [widget for widget in self._owned if id(widget) not in widgets]
+        self._items = [item for item in self._items if item['key'] in keys]
+        self._selecting = True
+        try:
+            self.focus_popup.set_plot_choices([item for item in self._items if item['key'] in self._frames])
+            if self._focused_key is not None:
+                self.choice.value = self._focused_key
+        finally:
+            self._selecting = False
+        if not self._items:
+            self.empty.value = escape(message)
+        self.empty.layout.display = 'none' if self._items else ''
 
     def _ensure_chart(self, key, owner=None):
         frame = self._frames.get(key)
@@ -823,6 +857,7 @@ class PlotlyView:
         import plotly.graph_objects as go
         item = next(item for item in self._items if item['key'] == key)
         old = frame.children
+        owned_start = len(self._owned)
         try:
             figure = item['result']['figure']
             base = figure_to_plotly(figure, width=self.plot_width.value, hover_groups=item.get('hover_groups'))
@@ -848,6 +883,7 @@ class PlotlyView:
             self._owned.append(message)
             return False
         finally:
+            self._item_widgets[key].extend(self._owned[owned_start:])
             for widget in old:
                 widget.close()
 
