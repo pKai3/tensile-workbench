@@ -584,6 +584,11 @@ def inspection_summary(payload):
                       '; below-2% confirmation reading: ' + row_number(el['Fracture confirmation row (1-based)']) +
                       '. Consecutive-drop ratio: ' + number(el['Fracture observed consecutive-drop ratio']) +
                       '; noise floor: ' + number(el['Fracture noise floor (% of peak)'], 5) + '% of peak.</p>')
+        result.append('<p>Load-noise estimate: <b>' + escape(el['Fracture noise estimate status']) +
+                      '</b>; ' + number(el['Fracture noise estimate (% of peak)'], 5) +
+                      '% of peak. Basis: ' + escape(el['Fracture noise estimate basis'] or 'Unavailable') +
+                      '; usable contiguous triples: ' + row_number(el['Fracture noise contiguous triples']) +
+                      '. The triple count is not an independent sample size.</p>')
     if np.isfinite(el['Fracture multi-reading event loss (% of peak)']):
         result.append('<p><b>Multi-reading event:</b> sustained loss ' +
                       number(el['Fracture multi-reading event loss (% of peak)']) + '% of peak; supporting window ' +
