@@ -686,7 +686,11 @@ def _axis_to_plotly(ax, *, width=640, allow_empty=False, hover_groups=None):
             showlegend=visible_label, legendgroup=group, connectgaps=False,
             legendrank=getattr(line, '_tensile_legend_rank', 1000),
             opacity=1 if line.get_alpha() is None else float(line.get_alpha()),
-            line=dict(color=color, width=float(line.get_linewidth()) * 1.3, dash=dashes.get(line.get_linestyle(), 'solid')),
+            # Keep the calculated display samples at every zoom level. Plotly's
+            # screen-space simplification can make smooth derivatives look
+            # angular in an overview even though zooming shows a smooth curve.
+            line=dict(color=color, width=float(line.get_linewidth()) * 1.3,
+                      dash=dashes.get(line.get_linestyle(), 'solid'), simplify=False),
             marker=dict(color=color, size=float(line.get_markersize()) * 1.3, symbol=markers.get(marker, 'circle')),
             hovertemplate=(escape(plain(short_hover_label(hover_name, hover_groups))) + '<br>' + x_hover + '<br>'
                            + escape(plain(ax.get_ylabel())) + ': %{y:.2f}'

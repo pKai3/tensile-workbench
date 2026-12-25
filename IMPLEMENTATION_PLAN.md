@@ -2,6 +2,16 @@
 
 ## Change notes — 2026-12-25
 
+### Interactive curve fidelity — implemented
+
+- Disable Plotly's additional screen-space line simplification so the existing
+  sampled curve is retained when zooming out. This changes drawing only: no
+  added smoothing, numerical-method change, marker movement or export-value
+  change. The existing 4,000-point cap for dense interactive previews remains;
+  the current 800-point WH traces are below that cap.
+- Verification: 21 plot/Considère tests pass; an 800-point synthetic curve keeps
+  identical coordinates at two view widths with renderer simplification off.
+
 ### Landmark derivative fidelity and elastic stress display — implemented
 
 - Remove the independent spline/noise estimate on the resampled landmark mean.
