@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,7 +18,7 @@ installer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(installer)
 
 
-class MacAppTests(unittest.TestCase):
+class MacAppTests(WidgetTestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix='tensile app tests ')
         self.addCleanup(temporary.cleanup)

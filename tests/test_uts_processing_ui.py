@@ -4,24 +4,123 @@ import io
 from pathlib import Path
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 
 import numpy as np
 
 from selection_fixture import make_fixture
-from tensile_considere import FAMILY
-from tensile_inspector import uts_inspection_figure
-from tensile_uts import evaluate_uts_fit, true_plastic_strain_pct, uts_post_peak_span
-from tensile_workbench import TensileWorkbench
-from workbench_project import validate_project
+from tensile.plotting.considere import FAMILY
+from tensile.ui.inspector import uts_inspection_figure
+from tensile.analysis.uts import evaluate_uts_fit
+from tensile.storage.settings import UTS_DEFAULTS
+from tensile.storage.project import validate_project
 
 
-class UtsProcessingControlsTests(unittest.TestCase):
+class UtsProcessingControlsTests(WidgetTestCase):
+    def test_method_controls_preview_save_and_propagate_to_plot_policy(self):
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            root = Path(tmp)
+            make_fixture(root)
+            app = self.make_workbench(root)
+            self.addCleanup(app.tables.clear)
+            app.tables.show_group_uts()
+            view = app.tables.uts_review
+            c = view.uts_controls
+            rows = view.uts_preprocessing.children[0].children
+            positions = {key: next(i for i, row in enumerate(rows) if control in getattr(row, 'children', ()))
+                         for key, control in c.items() if key in ('modulus_gpa', 'despike', 'median', 'smooth')}
+            self.assertLess(positions['modulus_gpa'], positions['despike'])
+            self.assertLess(positions['despike'], positions['median'])
+            self.assertLess(positions['median'], positions['smooth'])
+            self.assertEqual(c['smoothing_method'].value, 'savgol')
+            self.assertEqual(c['smoothing_strength'].layout.display, 'none')
+            self.assertFalse(c['sg_window_pct'].disabled)
+            c['sg_window_pct'].value = 1.1
+            c['sg_poly_order'].value = 3
+            self.assertNotIn('peak_tolerance_pct', c)
+            view.uts_preview.click()
+            self.assertNotIn('uts_processing', app.store.data)
+            self.assertTrue(all(e['calculation']['fit']['settings']['sg_window_pct'] == 1.1 for e in view.entries))
+            view.uts_apply.click()
+            state, spec = app.state(), app._current()['definition']
+            policy = app.session._wh_settings(state, spec)['wh_filter_settings']['processing']
+            self.assertEqual(policy['smoothing_method'], 'savgol')
+            self.assertEqual(policy['sg_window_pct'], 1.1)
+            self.assertEqual(policy['sg_poly_order'], 3)
+            self.assertNotIn('peak_tolerance_pct', policy)
+            c['smoothing_method'].value = 'spline'
+            self.assertEqual(c['sg_window_pct'].layout.display, 'none')
+            self.assertTrue(c['smoothing_strength'].disabled)
+            self.assertFalse(c['spline_scale_pct'].disabled)
+            c['spline_scale_pct'].value = .75
+            c['spline_adaptive'].value = False
+            view.uts_apply.click()
+            self.assertEqual(app.session._wh_settings(state, spec)['wh_filter_settings']['processing']['smoothing_method'], 'spline')
+            self.assertEqual(app.store.data['uts_processing']['sg_window_pct'], 1.1)
+            self.assertEqual(app.store.data['uts_processing']['spline_scale_pct'], .75)
+            self.assertFalse(app.store.data['uts_processing']['spline_adaptive'])
+            self.assertEqual(app.session._wh_settings(state, spec)['wh_filter_settings']['processing']['spline_scale_pct'], .75)
+            self.assertNotIn('peak_tolerance_pct', app.store.data['uts_processing'])
+
+    def test_derivative_outlier_does_not_control_default_display_bounds(self):
+        import plotly.graph_objects as go
+        from tensile.ui.yield_review import GroupYieldReview
+        for log in (False, True):
+            figure = go.Figure([
+                go.Scatter(x=[0., 4., 8.], y=[0., 700., 750.], name='Raw true stress'),
+                go.Scatter(x=[1., 4., 8.], y=[40000., 800., -16000000.], name='Fitted derivative'),
+                go.Scatter(x=[4.], y=[800.], name='Calc UTS')])
+            if log:
+                figure.update_yaxes(type='log')
+            original = figure.to_json()
+            bounds = GroupYieldReview._uts_ranges(figure)
+            all_bounds = GroupYieldReview._uts_ranges(figure, all_values=True)
+            self.assertEqual(bounds[0], all_bounds[0])
+            lo, hi = 10**np.asarray(bounds[1]) if log else bounds[1]
+            self.assertLess(hi, 6000.)
+            self.assertGreaterEqual(hi, 800.)
+            if not log:
+                self.assertGreater(lo, -2000.)
+                self.assertLess(all_bounds[1][0], -16000000.)
+            else:
+                self.assertGreater(10**all_bounds[1][1], 40000.)
+            self.assertEqual(figure.to_json(), original)
+
+    def test_all_values_reuses_traces_without_refitting_or_saving(self):
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            root = Path(tmp)
+            make_fixture(root)
+            app = self.make_workbench(root)
+            self.addCleanup(app.tables.clear)
+            app.tables.show_group_uts()
+            view = app.tables.uts_review
+            view.uts_extent.value = 'full'
+            saved = deepcopy(app.store.data)
+            figures = [e['figure'] for e in view.entries]
+            before = [[np.asarray(t.y).copy() for t in f.data] for f in figures]
+            bounded = [tuple(f.layout.yaxis.range) for f in figures]
+            self.assertIn('Derivative values extend', view.uts_range_note.value)
+            with patch('tensile_yield_review.specimen_uts', side_effect=AssertionError('Unexpected refit')):
+                view.uts_all_values.value = True
+                for figure in figures:
+                    values = np.concatenate([np.asarray(t.y, float) for t in figure.data])
+                    self.assertLessEqual(figure.layout.yaxis.range[0], np.nanmin(values))
+                    self.assertGreaterEqual(figure.layout.yaxis.range[1], np.nanmax(values))
+                self.assertEqual(view.uts_range_note.value, '')
+                view.uts_all_values.value = False
+            self.assertEqual([tuple(f.layout.yaxis.range) for f in figures], bounded)
+            for entry, figure, arrays in zip(view.entries, figures, before):
+                self.assertIs(entry['figure'], figure)
+                for trace, original in zip(figure.data, arrays):
+                    np.testing.assert_array_equal(trace.y, original)
+            self.assertEqual(app.store.data, saved)
+
     def test_matched_instron_uts_marker_uses_csv_peak_and_yield_review_colours(self):
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
             root = Path(tmp)
             make_fixture(root)
-            app = TensileWorkbench(root)
+            app = self.make_workbench(root)
             self.addCleanup(app.tables.clear)
             view = app.tables.uts_review
             def match(group, record):
@@ -41,13 +140,13 @@ class UtsProcessingControlsTests(unittest.TestCase):
             self.assertEqual(traces['Raw true stress'].marker.color, '#334155')
             self.assertEqual(traces['Fitted true stress'].line.color, '#16a085')
             self.assertEqual(traces['Fitted derivative'].line.color, '#d97706')
-            self.assertEqual(traces['Calc UTS crossing'].marker.color, '#d97706')
+            self.assertEqual(traces['Calc UTS'].marker.color, '#d97706')
             marker = traces['Instron UTS']
             self.assertEqual(marker.marker.symbol, 'triangle-up-open')
             self.assertEqual(marker.marker.color, '#dc2626')
-            self.assertGreater(marker.marker.size, traces['Calc UTS crossing'].marker.size)
-            self.assertGreater(marker.zorder, traces['Calc UTS crossing'].zorder or 0)
-            self.assertEqual(traces['Calc UTS crossing'].marker.symbol, 'triangle-up')
+            self.assertGreater(marker.marker.size, traces['Calc UTS'].marker.size)
+            self.assertGreater(marker.zorder, traces['Calc UTS'].zorder or 0)
+            self.assertEqual(traces['Calc UTS'].marker.symbol, 'triangle-up')
             strain = .0645
             self.assertNotAlmostEqual(fit['raw_strain_pct'], 6.45)
             self.assertAlmostEqual(marker.x[0], 100 * np.log1p(strain))
@@ -80,42 +179,45 @@ class UtsProcessingControlsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
             root = Path(tmp)
             make_fixture(root)
-            app = TensileWorkbench(root)
+            app = self.make_workbench(root)
             self.addCleanup(app.tables.clear)
             app.tables.show_group_uts()
             view = app.tables.uts_review
             saved = deepcopy(app.store.data)
-            view.uts_controls['domain'].value = 'engineering'
+            view.uts_controls['smoothing_method'].value = 'spline'
+            view.uts_controls['spline_scale_pct'].value = .75
             view.uts_preview.click()
             self.assertEqual(view.uts_extent.value, 'zoom')
+            # Full numeric range is now an explicit display option.
+            view.uts_all_values.value = True
+            zoom_bounds = view.entries[0]['figure'].layout.xaxis.range
             zoom_raw = view.entries[0]['figure'].data[0]
-            zoom_cross = next(t for t in view.entries[0]['figure'].data if t.name == 'Calc UTS crossing')
+            zoom_cross = next(t for t in view.entries[0]['figure'].data if t.name == 'Calc UTS')
             zoom_rate = next(t for t in view.entries[0]['figure'].data if t.name == 'Fitted derivative')
             view.uts_extent.value = 'full'
             full = view.entries[0]['figure']
             raw = full.data[0]
-            cross = next(t for t in full.data if t.name == 'Calc UTS crossing')
+            cross = next(t for t in full.data if t.name == 'Calc UTS')
             full_rate = next(t for t in full.data if t.name == 'Fitted derivative')
             full_fit = next(t for t in full.data if t.name == 'Fitted true stress')
             fit = view.entries[0]['calculation']['fit']
             strain_grid = fit['curve'][0]
             self.assertAlmostEqual(full_rate.x[0], 100*np.log1p(strain_grid[0]/100))
             self.assertAlmostEqual(full_fit.x[-1], 100*np.log1p(strain_grid[-1]/100))
-            self.assertLess(min(full_rate.x), min(zoom_rate.x))
+            self.assertEqual(min(full_rate.x), min(zoom_rate.x))
+            self.assertEqual(max(full_rate.x), max(zoom_rate.x))
+            self.assertLess(min(zoom_rate.x), zoom_bounds[0])
+            self.assertGreater(max(zoom_rate.x), zoom_bounds[1])
             self.assertGreater(full_rate.x[-1], cross.x[0])
-            self.assertLess(full_rate.x[-1], full_fit.x[-1])
-            endpoint_eng = 100*np.expm1(full_rate.x[-1]/100)
-            endpoint_stress, _ = evaluate_uts_fit(fit, endpoint_eng)
-            E = 1000 * fit['settings']['modulus_gpa']
-            self.assertAlmostEqual(true_plastic_strain_pct(endpoint_eng, endpoint_stress, E)
-                                   - true_plastic_strain_pct(fit['strain_pct'], fit['stress_mpa'], E),
-                                   uts_post_peak_span(fit['settings']), places=4)
+            self.assertAlmostEqual(full_rate.x[-1], full_fit.x[-1])
             self.assertGreaterEqual(full.layout.yaxis.range[1], max(full_rate.y))
             self.assertEqual(raw.mode, 'lines')
             self.assertFalse(raw.connectgaps)
             self.assertEqual(raw.x[0], 0)
-            self.assertGreater(raw.x[-1], max(zoom_raw.x))
-            self.assertLess(min(raw.x), min(zoom_raw.x))
+            np.testing.assert_allclose(raw.x, zoom_raw.x)
+            np.testing.assert_allclose(raw.y, zoom_raw.y)
+            self.assertLess(min(raw.x), zoom_bounds[0])
+            self.assertGreater(max(raw.x), zoom_bounds[1])
             np.testing.assert_allclose(cross.x, zoom_cross.x)
             np.testing.assert_allclose(cross.y, zoom_cross.y)
             self.assertGreaterEqual(full.layout.xaxis.range[1], raw.x[-1])
@@ -132,7 +234,10 @@ class UtsProcessingControlsTests(unittest.TestCase):
                 self.assertEqual(logarithmic.layout.yaxis.type, 'log')
                 for original, trace in zip(baseline, logarithmic.data):
                     np.testing.assert_allclose(trace.y, np.where(original > 0, original, np.nan))
-                highest = max(np.nanmax(v) for v in baseline)
+                xr = logarithmic.layout.xaxis.range
+                highest = max(np.nanmax(v[(np.asarray(t.x) >= xr[0]) &
+                                           (np.asarray(t.x) <= xr[1])])
+                              for t, v in zip(logarithmic.data, baseline))
                 view.shared_axes.value = False
                 view.reset.click()
                 self.assertGreaterEqual(10**logarithmic.layout.yaxis.range[1], highest)
@@ -146,7 +251,7 @@ class UtsProcessingControlsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
             root = Path(tmp)
             make_fixture(root)
-            app = TensileWorkbench(root)
+            app = self.make_workbench(root)
             self.addCleanup(app.tables.clear)
             app.tables.show_group_uts()
             view = app.tables.uts_review
@@ -165,10 +270,10 @@ class UtsProcessingControlsTests(unittest.TestCase):
             self.assertEqual(view.uts_full_note.layout.display, '')
             self.assertEqual(focus.layout.xaxis.range, full_x)
             self.assertLess(np.ptp(focus.layout.yaxis.range), np.ptp(full_y))
-            marker = next(t for t in focus.data if t.name == 'Calc UTS crossing')
+            marker = next(t for t in focus.data if t.name == 'Calc UTS')
             self.assertLess(focus.layout.yaxis.range[0], marker.y[0])
             self.assertGreater(focus.layout.yaxis.range[1], marker.y[0])
-            for name in ('Raw true stress', 'Fitted true stress', 'Fitted derivative', 'Calc UTS crossing'):
+            for name in ('Raw true stress', 'Fitted true stress', 'Fitted derivative', 'Calc UTS'):
                 a = next(t for t in full.data if t.name == name)
                 b = next(t for t in focus.data if t.name == name)
                 np.testing.assert_allclose(a.x, b.x)
@@ -194,7 +299,7 @@ class UtsProcessingControlsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
             root = Path(tmp)
             make_fixture(root)
-            app = TensileWorkbench(root)
+            app = self.make_workbench(root)
             self.addCleanup(app.tables.clear)
             app.tables.show_group_uts()
             view = app.tables.uts_review
@@ -219,7 +324,7 @@ class UtsProcessingControlsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
             root = Path(tmp)
             make_fixture(root)
-            app = TensileWorkbench(root)
+            app = self.make_workbench(root)
             self.addCleanup(app.tables.clear)
             app.tables.show_group_uts()
             view = app.tables.uts_review
@@ -263,7 +368,7 @@ class UtsProcessingControlsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
             root = Path(tmp)
             make_fixture(root)
-            app = TensileWorkbench(root)
+            app = self.make_workbench(root)
             self.addCleanup(app.tables.clear)
             self.assertNotIn('processing', app.workspace_tool_buttons)
             self.assertNotIn('poly_order', app.controls)
@@ -272,36 +377,48 @@ class UtsProcessingControlsTests(unittest.TestCase):
             self.assertEqual(app.tables.tabs.get_title(app.tables.tabs.selected_index), 'Group UTS fits')
             self.assertEqual(len(view.entries), 3)
             settings = view.uts_controls
-            self.assertEqual(settings['poly_order'].value, 2)
-            self.assertEqual(settings['window_pct'].value, .75)
+            self.assertEqual(settings['spline_scale_pct'].value, UTS_DEFAULTS['spline_scale_pct'])
+            self.assertNotIn('domain', settings)
+            self.assertNotIn('window_pct', settings)
+            self.assertNotIn('poly_order', settings)
             state, spec = app.state(), app._current()['definition']
             before = app.session.property_tables(state, spec)
             first = before['tensile_samples'].iloc[0]
-            settings['domain'].value = 'plastic'
-            settings['window_pct'].value = 1.45
-            settings['poly_order'].value = 4
+            settings['smoothing_method'].value = 'spline'
+            settings['spline_scale_pct'].value = 4.
+            settings['modulus_gpa'].value = 130.
             settings['despike'].value = True
             settings['median'].value = True
             view.uts_preview.click()
             self.assertIn('Preview only', view.uts_status.value)
             self.assertNotIn('uts_processing', app.store.data)
-            self.assertTrue(all(entry['calculation']['fit']['settings']['domain'] == 'plastic' for entry in view.entries))
+            self.assertTrue(all(entry['calculation']['fit']['settings']['spline_scale_pct'] == 4. for entry in view.entries))
             view.uts_apply.click()
             self.assertIn('Analysis defaults saved', view.uts_status.value)
-            self.assertEqual(app.store.data['uts_processing']['domain'], 'plastic')
-            self.assertEqual(app.session._wh_settings(state, spec)['wh_filter_settings']['poly_order'], 4)
+            self.assertEqual(app.store.data['uts_processing']['spline_scale_pct'], 4.)
+            self.assertEqual(app.session._wh_settings(state, spec)['wh_filter_settings']['processing']['spline_scale_pct'], 4)
+            self.assertEqual(app.session._wh_settings({**state, 'modulus_gpa': 40.}, spec)['youngs_modulus_mpa'], 130000.)
             self.assertNotIn('poly_order', app._current()['settings'])
             after = app.session.property_tables(state, spec)
             self.assertFalse(np.isclose(first['Uniform Elongation (%)'],
                                         after['tensile_samples'].iloc[0]['Uniform Elongation (%)']))
-            self.assertTrue((after['specimen_diagnostics']['Calc UTS polynomial order'] == 4).all())
+            self.assertTrue((after['specimen_diagnostics']['Calc UTS spline requested scale (pp)'] == 4).all())
+            diagnostics = after['specimen_diagnostics']
+            for field in ('Calc UTS weighted stress fit RMS (MPa)',
+                          'Calc UTS unweighted stress fit RMS (MPa)',
+                          'Calc UTS spline effective scale (pp)'):
+                self.assertTrue(diagnostics[field].notna().all(), field)
+            self.assertTrue(diagnostics['Calc UTS standardized stress noise scale (MPa)'].isna().all())
             plot = app.session.render({**state, 'family': FAMILY, 'graph_index': app._index()})
             row = plot['figure']._considere_rows[0]
-            self.assertNotEqual(row['status'], 'Calc UTS crossing')
+            self.assertNotEqual(row['status'], 'Calc UTS')
             self.assertAlmostEqual(row['uts_residual'], row['uts_rate'] - row['uts_stress'])
-            self.assertAlmostEqual(row['uts_strain'],
-                100*np.log1p(after['tensile_samples']['Uniform Elongation (%)'].mean()/100))
-            self.assertEqual(plot['specimen_fit_policy']['uts_processing']['poly_order'], 4)
+            model = plot['export_models'][state['groups'][0]]
+            group_fit = app.session.engine.shared_landmark_fit(
+                model['landmark'], app.session.uts_settings(state['groups'][0]))
+            self.assertAlmostEqual(row['uts_strain'], 100*np.log1p(group_fit['strain_pct']/100))
+            self.assertEqual(row['status'], 'Shared selected stress-slope crossing')
+            self.assertEqual(plot['specimen_fit_policy']['uts_processing']['spline_scale_pct'], 4)
             button = view.grid.children[0].children[-1]
             self.assertEqual(button.description, 'Inspect / adjust')
             button.click()
@@ -309,22 +426,27 @@ class UtsProcessingControlsTests(unittest.TestCase):
             self.assertEqual(inspector.choice.value, first['Specimen ID'])
             self.assertEqual(inspector.view.value, 'uts')
             self.assertEqual(app.tables.tabs.get_title(app.tables.tabs.selected_index), 'Calculation inspector')
-            self.assertIn('order 4', inspector.uts_summary.value)
-            self.assertIn('true plastic strain', inspector.uts_summary.value)
-            self.assertEqual(inspector.uts_chart.data[-1].name, 'Calc UTS crossing')
+            self.assertIn('scale 4', inspector.uts_summary.value)
+            self.assertIn('Original engineering stress', inspector.uts_summary.value)
+            self.assertIn('<details><summary>Shared-curve diagnostics</summary>', inspector.uts_summary.value)
+            self.assertIn('Strain-cell weights', inspector.uts_summary.value)
+            self.assertIn('Strain-weighted stress RMS:', inspector.uts_summary.value)
+            self.assertIn('per-reading RMS:', inspector.uts_summary.value)
+            self.assertNotIn('<details open', inspector.uts_summary.value)
+            self.assertEqual(inspector.uts_chart.data[-1].name, 'Calc UTS')
             self.assertAlmostEqual(inspector.uts_chart.data[-1].x[0],
                 100*np.log1p(after['tensile_samples'].iloc[0]['Uniform Elongation (%)']/100))
             inspector.uts_settings_button.click()
             self.assertEqual(app.tables.tabs.get_title(app.tables.tabs.selected_index), 'Group UTS fits')
             rejected = deepcopy(app.store.data)
-            rejected['uts_processing']['poly_order'] = 6
-            with self.assertRaisesRegex(ValueError, 'order'):
+            rejected['uts_processing']['spline_scale_pct'] = 101
+            with self.assertRaisesRegex(ValueError, 'spline_scale_pct'):
                 validate_project(rejected)
 
     def test_group_smoothing_inherits_and_overrides_across_calculations(self):
         import json
         import shutil
-        from tensile_settings import UTS_GROUP_OVERRIDES, uts_processing
+        from tensile.storage.settings import UTS_GROUP_OVERRIDES, uts_processing
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
             root = Path(tmp)
             project = make_fixture(root)
@@ -339,46 +461,52 @@ class UtsProcessingControlsTests(unittest.TestCase):
                 graph['settings']['groups'] = ['Alloy A', 'Alloy B']
             for name in ('tensile_workbench_defaults.json', 'tensile_workbench.project.json'):
                 (root / name).write_text(json.dumps(project))
-            app = TensileWorkbench(root)
+            app = self.make_workbench(root)
             self.addCleanup(app.tables.clear)
             app.tables.show_group_uts()
             view = app.tables.uts_review
             view.group.value = 'Alloy A'
             view.uts_scope.value = 'group'
-            view.uts_controls['poly_order'].value = 4
+            view.uts_controls['smoothing_method'].value = 'spline'
+            view.uts_controls['spline_scale_pct'].value = 4
+            view.uts_controls['modulus_gpa'].value = 125.
             view.uts_controls['median'].value = True
             view.uts_controls['smooth'].value = False
-            self.assertTrue(view.uts_controls['window_pct'].disabled)
+            self.assertTrue(view.uts_controls['spline_scale_pct'].disabled)
             view.uts_preview.click()
             self.assertNotIn(UTS_GROUP_OVERRIDES, app.store.data)
-            self.assertEqual(view.entries[0]['calculation']['fit']['settings']['poly_order'], 4)
+            self.assertEqual(view.entries[0]['calculation']['fit']['settings']['spline_scale_pct'], 4)
             view.uts_apply.click()
             self.assertIn('Group override saved', view.uts_status.value)
-            self.assertEqual(app.store.data[UTS_GROUP_OVERRIDES]['Alloy A']['poly_order'], 4)
-            self.assertEqual(app.session._load('Alloy A')[0]['_uts_processing']['poly_order'], 4)
-            self.assertEqual(app.session._load('Alloy B')[0]['_uts_processing']['poly_order'], 2)
+            self.assertEqual(app.store.data[UTS_GROUP_OVERRIDES]['Alloy A']['spline_scale_pct'], 4)
+            self.assertEqual(app.session._load('Alloy A')[0]['_uts_processing']['spline_scale_pct'], 4)
+            self.assertEqual(app.session._load('Alloy B')[0]['_uts_processing']['spline_scale_pct'], UTS_DEFAULTS['spline_scale_pct'])
             view.group.value = 'Alloy B'
             self.assertIn('inherits', view.uts_status.value)
-            self.assertEqual(view.uts_controls['poly_order'].value, 2)
-            view.uts_controls['poly_order'].value = 3
+            self.assertEqual(view.uts_controls['spline_scale_pct'].value, UTS_DEFAULTS['spline_scale_pct'])
+            view.uts_controls['smoothing_method'].value = 'spline'
+            view.uts_controls['spline_scale_pct'].value = 3
+            view.uts_controls['modulus_gpa'].value = 118.
             view.uts_apply.click()
             state, spec = app.state(), app._current()['definition']
-            wh = app.session._wh_settings(state, spec)
-            self.assertEqual(wh['wh_filter_settings']['poly_order'], 3)
-            self.assertEqual(wh['wh_filter_overrides']['Alloy A']['poly_order'], 4)
-            self.assertTrue(wh['wh_filter_overrides']['Alloy A']['median_filter_enabled'])
-            self.assertFalse(wh['wh_filter_overrides']['Alloy A']['smooth_enabled'])
-            self.assertTrue(wh['wh_filter_settings']['smooth_enabled'])
+            wh = app.session._wh_settings({**state, 'modulus_gpa': 40.}, spec)
+            self.assertEqual(wh['youngs_modulus_mpa'], 118000.)
+            self.assertEqual(wh['youngs_modulus_overrides'], {'Alloy A': 125000.})
+            self.assertEqual(wh['wh_filter_settings']['processing']['spline_scale_pct'], 3)
+            self.assertEqual(wh['wh_filter_overrides']['Alloy A']['processing']['spline_scale_pct'], 4)
+            self.assertTrue(wh['wh_filter_overrides']['Alloy A']['processing']['median'])
+            self.assertFalse(wh['wh_filter_overrides']['Alloy A']['processing']['smooth'])
+            self.assertTrue(wh['wh_filter_settings']['processing']['smooth'])
             self.assertNotIn('Alloy B', wh['wh_filter_overrides'])
             for family in ('work_hardening', 'work_hardening_landmark', FAMILY):
                 app.session.render({**state, 'family': family, 'graph_index': app._index()})
             app.graph.value = '1'
-            self.assertEqual(app.session.uts_settings('Alloy A')['poly_order'], 4)
+            self.assertEqual(app.session.uts_settings('Alloy A')['spline_scale_pct'], 4)
             app.tables.show_group_uts()
             view.group.value = 'Alloy A'
             self.assertEqual(view.uts_scope.value, 'group')
-            self.assertEqual(view.uts_controls['poly_order'].value, 4)
+            self.assertEqual(view.uts_controls['spline_scale_pct'].value, 4)
             view.uts_clear.click()
             self.assertNotIn(UTS_GROUP_OVERRIDES, app.store.data)
-            self.assertEqual(view.uts_controls['poly_order'].value, 3)
+            self.assertEqual(view.uts_controls['spline_scale_pct'].value, 3)
             self.assertEqual(app.session.uts_settings('Alloy A'), uts_processing(app.store.data))

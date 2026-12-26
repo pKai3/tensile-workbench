@@ -4,8 +4,9 @@ from pathlib import Path
 import shutil
 import subprocess
 import unittest
+from tests.widget_fixture import WidgetTestCase
 
-from tensile_page_layout import ContentWidth
+from tensile.ui.page_layout import ContentWidth
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -59,7 +60,7 @@ function boot(options = {}) {
 """
 
 
-class ThemeAssetsTests(unittest.TestCase):
+class ThemeAssetsTests(WidgetTestCase):
     def test_notebook_controls_share_the_page_head_assets(self):
         self.assertIn(THEME_SCRIPT, ContentWidth._esm)
         self.assertIn(THEME_CSS, ContentWidth._css)
@@ -72,7 +73,7 @@ class ThemeAssetsTests(unittest.TestCase):
 
 
 @unittest.skipUnless(NODE, 'Node.js is required for browser-script regression checks')
-class ThemeBehaviourTests(unittest.TestCase):
+class ThemeBehaviourTests(WidgetTestCase):
     def javascript(self, checks):
         script = 'const source = ' + json.dumps(THEME_SCRIPT) + ';\n' + HARNESS + '\n' + checks
         result = subprocess.run([NODE, '-e', script], capture_output=True, text=True, timeout=10)

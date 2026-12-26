@@ -2,11 +2,12 @@
 import shutil
 import subprocess
 import unittest
-from tensile_plotly import visibility_probe, width_probe
+from tests.widget_fixture import WidgetTestCase
+from tensile.plotting.plotly import visibility_probe, width_probe
 
 
 @unittest.skipUnless(shutil.which('node'), 'Node needed for browser-probe checks')
-class PlotLoadingTests(unittest.TestCase):
+class PlotLoadingTests(WidgetTestCase):
     def run_js(self, probe, setup, checks):
         self.addCleanup(probe.close)
         script = "import assert from 'node:assert/strict';\n" + setup + '\n' + probe._esm.replace('export default', 'const widget =') + '\n' + checks

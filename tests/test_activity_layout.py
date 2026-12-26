@@ -1,12 +1,13 @@
 """Busy-state and fixed-layout regressions; no tensile data needed."""
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from pathlib import Path
 
-from tensile_activity import BusyOverlay, busy
-from tensile_page_layout import ContentWidth
+from tensile.ui.activity import BusyOverlay, busy
+from tensile.ui.page_layout import ContentWidth
 
 
-class ActivityLayoutTests(unittest.TestCase):
+class ActivityLayoutTests(WidgetTestCase):
     def setUp(self):
         self.activity = BusyOverlay()
         self.addCleanup(self.activity.close)
@@ -54,10 +55,10 @@ class ActivityLayoutTests(unittest.TestCase):
         self.assertIn('min-width:max-content', ContentWidth._css)
         self.assertIn('white-space:nowrap', ContentWidth._css)
 
-    def test_overlay_restores_input_state_without_toggling_scrollbars(self):
-        self.assertIn('host.inert=true', BusyOverlay._esm)
-        self.assertIn('host.inert=priorInert', BusyOverlay._esm)
-        self.assertIn('preventScroll:true', BusyOverlay._esm)
+    def test_operation_state_never_creates_overlay_or_input_trap(self):
+        self.assertNotIn('inert', BusyOverlay._esm)
+        self.assertNotIn('document.body', BusyOverlay._esm)
+        self.assertNotIn('focus(', BusyOverlay._esm)
         self.assertNotIn('body.style.overflow', BusyOverlay._esm)
         source = (Path(__file__).resolve().parents[1] / 'workbench_app.py').read_text()
         self.assertIn('scrollbar-gutter: stable', source)

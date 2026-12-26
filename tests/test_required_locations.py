@@ -5,22 +5,23 @@ import io
 import json
 from pathlib import Path
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 
 from openpyxl import load_workbook
 import test_group_properties as fixture
-from tensile_locations import (LOCATION, SPECIMEN_COUNT, LEGACY_NUMBER,
+from tensile.storage.locations import (LOCATION, SPECIMEN_COUNT, LEGACY_NUMBER,
                                ensure_required_variables, reconcile_specimen_counts)
-from tensile_property_variants import (VARIANTS_KEY, SPECIMEN_VARIANTS_KEY,
+from tensile.plotting.property_variants import (VARIANTS_KEY, SPECIMEN_VARIANTS_KEY,
                                        SPECIMEN_FAMILY, split_property_charts)
-from tensile_moves import migrate_settings, forget_group, references
-from tensile_variables import validate_variables, variable_usage
-from tensile_workbench import TensileWorkbench
-from tensile_plotly import figure_to_plotly
+from tensile.data.moves import migrate_settings, forget_group, references
+from tensile.storage.variables import validate_variables, variable_usage
+from tensile.app.workbench import TensileWorkbench
+from tensile.plotting.plotly import figure_to_plotly
 from variable_fixture import column, cell, set_cell
 
 
-class RequiredLocationTests(unittest.TestCase):
+class RequiredLocationTests(WidgetTestCase):
     setUp = fixture.GroupPropertiesTests.setUp
 
     def test_count_startup_reload_and_no_lowering_reserved_total(self):
@@ -45,7 +46,7 @@ class RequiredLocationTests(unittest.TestCase):
         project['group_variables'][SPECIMEN_COUNT]['values']['Alloy Z'] = 0
         app.store.save(project)
         with redirect_stdout(io.StringIO()), patch.object(TensileWorkbench, '_refresh_properties'):
-            reopened = TensileWorkbench(self.root)
+            reopened = self.make_workbench(self.root)
         totals = reopened.store.data['group_variables'][SPECIMEN_COUNT]['values']
         self.assertEqual(totals['Alloy A'], 10)
         self.assertEqual(totals['Alloy Z'], 3)

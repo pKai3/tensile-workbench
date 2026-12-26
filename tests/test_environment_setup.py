@@ -12,6 +12,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 import venv
 
@@ -25,20 +26,25 @@ blocked = {'numpy', 'pandas', 'matplotlib', 'scipy', 'openpyxl', 'ipywidgets',
            'jupyterlab', 'voila', 'ipykernel', 'plotly', 'anywidget',
            'tensile_core', 'tensile_workbench', 'tensile_fracture',
            'tensile_gauge', 'tensile_group_plot'}
+blocked_modules = {'tensile.analysis.core', 'tensile.app.workbench',
+                   'tensile.analysis.fracture', 'tensile.analysis.gauge',
+                   'tensile.plotting.group_plot'}
 def reject_heavy_import(event, args):
-    if event == 'import' and args[0].split('.')[0] in blocked:
+    if event == 'import' and (args[0].split('.')[0] in blocked or args[0] in blocked_modules):
         raise RuntimeError('Preflight imported ' + args[0])
 sys.addaudithook(reject_heavy_import)
 '''
 
 
-class EnvironmentTests(unittest.TestCase):
+class EnvironmentTests(WidgetTestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='tensile setup test ')
         self.addCleanup(self.temp.cleanup)
         self.base = Path(self.temp.name).resolve()
         self.root = self.base / 'code with spaces'
         self.root.mkdir()
+        shutil.copytree(ROOT / 'tensile', self.root / 'tensile',
+                        ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
         for source in ROOT.glob('*.py'):
             shutil.copy2(source, self.root / source.name)
         for name in ('requirements.txt', 'requirements-windows.txt',
@@ -264,6 +270,21 @@ class EnvironmentTests(unittest.TestCase):
         self.assertFalse((self.root / 'data').exists())
         self.assertFalse((self.root / 'output').exists())
 
+    def test_dependency_failures_identify_package_and_offer_launcher_repair(self):
+        for requirement, failure in (
+                ('tensile-synthetic-missing-package>=1', 'Missing dependency: tensile-synthetic-missing-package'),
+                ('packaging>=999999', 'does not satisfy packaging>=999999')):
+            with self.subTest(requirement=requirement):
+                (self.root / 'requirements.txt').write_text(requirement + '\n')
+                result = subprocess.run([sys.executable, '-c', LIGHTWEIGHT_GUARD + environment.QUICK_CHECK,
+                                         str(self.root), sys.prefix], capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(failure, result.stderr)
+                self.assertIn('Choose Repair dependencies in the launcher', result.stderr)
+                self.assertNotIn('No package metadata was found', result.stderr)
+        self.assertFalse((self.root / 'data').exists())
+        self.assertFalse((self.root / 'output').exists())
+
     def populated_project(self):
         """Synthetic saved policies exercise validators absent from fresh defaults."""
         project = json.loads((self.root / 'tensile_workbench_defaults.json').read_text())
@@ -327,7 +348,7 @@ class EnvironmentTests(unittest.TestCase):
                 self.assertEqual(path.read_bytes(), before)
 
     def test_full_check_still_exercises_calculation_imports(self):
-        script = environment.CHECK + "\nassert 'numpy' in sys.modules and 'tensile_workbench' in sys.modules\n"
+        script = environment.CHECK + "\nassert 'numpy' in sys.modules and 'tensile.app.workbench' in sys.modules\n"
         result = subprocess.run([sys.executable, '-c', script, str(self.root), sys.prefix],
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)

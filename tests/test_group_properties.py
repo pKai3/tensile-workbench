@@ -6,17 +6,17 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 
 import numpy as np
 
 from selection_fixture import make_fixture
-from tensile_group_plot import GROUP_FAMILY, ordered_groups, render_group_properties, validate_group_display
-from tensile_plotly import figure_to_plotly, resize_chart
-from tensile_workbench import TensileWorkbench
+from tensile.plotting.group_plot import GROUP_FAMILY, ordered_groups, render_group_properties, validate_group_display
+from tensile.plotting.plotly import figure_to_plotly, resize_chart
 
 
-class GroupPropertiesTests(unittest.TestCase):
+class GroupPropertiesTests(WidgetTestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='group-properties-synthetic-')
         self.addCleanup(self.temp.cleanup)
@@ -25,7 +25,7 @@ class GroupPropertiesTests(unittest.TestCase):
         for group in ('Heat treated', 'Alloy Z'):
             shutil.copytree(self.root / 'data' / 'Alloy A', self.root / 'data' / group)
         with redirect_stdout(io.StringIO()):
-            self.app = TensileWorkbench(self.root)
+            self.app = self.make_workbench(self.root)
         self.session = self.app.session
 
     def state(self, **kwargs):
@@ -116,7 +116,7 @@ class GroupPropertiesTests(unittest.TestCase):
         self.assertEqual(self.app.state()['group_order'], ['Heat treated', 'Alloy A', 'Alloy Z'])
         self.assertEqual(self.app.state()['groups'], ['Alloy A', 'Alloy Z', 'Heat treated'])
         with redirect_stdout(io.StringIO()):
-            reopened = TensileWorkbench(self.root)
+            reopened = self.make_workbench(self.root)
         self.assertEqual(list(reopened.display_order_select.options), ['Heat treated', 'Alloy A', 'Alloy Z'])
         self.assertFalse(reopened.state()['properties_by_group_error_bars'])
         self.assertEqual(reopened.state()['properties_by_group_line_style'], 'dot')
@@ -171,7 +171,7 @@ class GroupPropertiesTests(unittest.TestCase):
         self.assertIs(plain['figure'], changed['figure'])
 
     def test_short_names_apply_to_hover_only_with_full_name_fallback(self):
-        from tensile_plotly import short_hover_label
+        from tensile.plotting.plotly import short_hover_label
         result = self.session.render(self.state(show_individuals=True))
         figure = result['figure']
         original = figure_to_plotly(figure)

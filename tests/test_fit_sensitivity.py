@@ -4,18 +4,19 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import Mock, patch
 
 import ipywidgets as w
 import numpy as np
 from openpyxl import load_workbook
 
-import tensile_core as core
-from tensile_exports import export_results
-from tensile_inspector import inspection_checks, inspection_summary
-from tensile_properties import ELASTIC_SENSITIVITY_DEFAULTS, specimen_calculation
-from tensile_tables import property_tables, specimen_review_mask, specimen_check_failures
-from tensile_yield_review import GroupYieldReview
+import tensile.analysis.core as core
+from tensile.plotting.exports import export_results
+from tensile.ui.inspector import inspection_checks, inspection_summary
+from tensile.analysis.properties import ELASTIC_SENSITIVITY_DEFAULTS, specimen_calculation
+from tensile.ui.tables import property_tables, specimen_review_mask, specimen_check_failures
+from tensile.ui.yield_review import GroupYieldReview
 
 
 def sensitive_record():
@@ -36,7 +37,7 @@ def no_reference():
             'label': '', 'index': None, 'excluded': False, 'sha256': ''}
 
 
-class FitSensitivityTests(unittest.TestCase):
+class FitSensitivityTests(WidgetTestCase):
     def test_warning_retains_exact_fit_mask_yield_and_other_properties(self):
         record = sensitive_record()
         before = deepcopy(record)
@@ -93,7 +94,10 @@ class FitSensitivityTests(unittest.TestCase):
         review.set_rows([{'id': record['specimen_id'], 'group': 'Synthetic', 'sample': record['sample'],
                           'included': True, 'mode': 'all'}])
         review.set_active(True)
-        self.assertIn('Fit sensitive to selected range', review.grid.children[0].children[0].value)
+        heading = review.grid.children[0].children[0].value
+        self.assertIn('Review fit', heading)
+        self.assertIn('tw-help-content" hidden', heading)
+        self.assertIn('sensitive to selected range', heading)
         self.assertIn('1 fit needs review', review.status.value)
         self.assertIn('Review fit', review.entries[0]['figure'].layout.annotations[-1].text)
 

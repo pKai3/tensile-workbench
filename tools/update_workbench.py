@@ -16,7 +16,7 @@ import uuid
 SOURCE_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SOURCE_ROOT))
 from workbench_updates import (LOCK, UpdateError, apply_update, assert_no_servers, check_release,
-    prepare_update, process_alive, rollback_update, run_logged,
+    installed_version, prepare_repair, prepare_update, process_alive, rollback_update, run_logged,
     update_directory, wait_for_shutdown, write_json)
 
 
@@ -114,12 +114,52 @@ def recovery_launchers(plan, helper):
     write_json(directory / 'transaction.json', plan)
 
 
-def show_dialog(session_path=None, transaction_path=None):
+def mac_dialog_python():
+    """Find a standard 3.14 with Tk without changing the analysis environment."""
+    if sys.platform != 'darwin':
+        return None
+    candidates = [
+        '/Library/Frameworks/Python.framework/Versions/3.14/bin/python3',
+        '/opt/homebrew/bin/python3.14', '/usr/local/bin/python3.14',
+        shutil.which('python3.14'),
+    ]
+    probe = ('import sys, struct, sysconfig; '
+             'assert sys.version_info[:2] == (3, 14); '
+             'assert struct.calcsize("P") == 8; '
+             'assert not sysconfig.get_config_var("Py_GIL_DISABLED"); '
+             'import tkinter')
+    for candidate in dict.fromkeys(candidates):
+        if not candidate or not Path(candidate).is_file():
+            continue
+        if Path(candidate).resolve() == Path(sys.executable).resolve():
+            continue
+        try:
+            result = subprocess.run([candidate, '-c', probe], stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                    timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if result.returncode == 0:
+            return candidate
+    return None
+
+
+def show_dialog(session_path=None, transaction_path=None, repair=False):
     try:
         import tkinter as tk
     except ImportError as error:
-        raise UpdateError('The update window needs Python with Tcl/Tk. Use the full Python.org '
-                          'installation, or update this checkout manually with Git.') from error
+        python = mac_dialog_python()
+        if python:
+            # Replace only this helper process; the session still identifies the
+            # original analysis environment for updates and rollback.
+            arguments = (['dialog', '--session', str(session_path)] if session_path
+                         else ['recover', '--transaction', str(transaction_path)])
+            if repair:
+                arguments.append('--repair')
+            os.execv(python, [python, str(Path(__file__).resolve()), *arguments])
+        raise UpdateError('The update window needs Python with Tcl/Tk. Install the full Python.org '
+                          'Python 3.14, or add python-tk@3.14 to a Homebrew installation, '
+                          'then try again. Your analysis environment has not been changed.') from error
     from tkinter import messagebox, ttk
     session = json.loads(Path(session_path).read_bytes()) if session_path else None
     plan = json.loads(Path(transaction_path).read_bytes()) if transaction_path else None
@@ -129,12 +169,12 @@ def show_dialog(session_path=None, transaction_path=None):
     # so recovery does not depend on source files that might be half replaced.
     recovery_helper = freeze_helper(session) if session else Path(__file__)
     window = tk.Tk()
-    window.title('Tensile Workbench — Updates')
-    window.geometry('650x470')
-    window.minsize(570, 400)
+    window.title('Tensile Workbench — Updates and repair')
+    window.geometry('760x470')
+    window.minsize(740, 400)
     frame = ttk.Frame(window, padding=20)
     frame.pack(fill='both', expand=True)
-    ttk.Label(frame, text='Tensile Workbench updates', font=('Helvetica', 17, 'bold')).pack(anchor='w')
+    ttk.Label(frame, text='Tensile Workbench updates and repair', font=('Helvetica', 17, 'bold')).pack(anchor='w')
     status = tk.StringVar(value='Checking for updates…')
     ttk.Label(frame, textvariable=status, wraplength=600).pack(anchor='w', pady=(12, 8))
     notes = tk.Text(frame, height=10, wrap='word', padx=10, pady=10, state='disabled')
@@ -158,6 +198,7 @@ def show_dialog(session_path=None, transaction_path=None):
         nonlocal busy
         busy = True
         install_button.configure(state='disabled')
+        repair_button.configure(state='disabled')
         check_button.configure(state='disabled')
         progress.start(12)
         def run():
@@ -178,20 +219,24 @@ def show_dialog(session_path=None, transaction_path=None):
                 messages.put(('checked', check_release(root)))
         work(action)
 
-    def install():
+    def install(repairing=False):
         nonlocal applying
-        if not messagebox.askokcancel('Install update and restart?',
-                'Save pending edits in the workbench first. Running calculations will stop after the update has been prepared.', parent=window):
+        if not messagebox.askokcancel('Repair dependencies and restart?' if repairing else 'Install update and restart?',
+                ('Build a fresh Python environment for this installed version. Code, analyses and data are kept. '
+                 'An internet connection is needed to download packages.\n\n' if repairing else '') +
+                'Save pending edits first. Running calculations will stop after preparation finishes.', parent=window):
             return
         applying = True
         def action():
             nonlocal plan, stopped
             report = lambda value: messages.put(('progress', value))
-            if plan is None:
-                plan = prepare_update(root, release, session['environment'], report)
+            if repairing or plan is None:
+                plan = (prepare_repair(root, session['environment'], report) if repairing else
+                        prepare_update(root, release, session['environment'], report))
                 prepare_launcher(plan, session, report)
                 recovery_launchers(plan, helper)
-            report('Stopping Workbench before replacing files…')
+            report('Stopping Workbench before switching dependencies…' if plan.get('repair') else
+                   'Stopping Workbench before replacing files…')
             if session:
                 wait_for_shutdown(session_path)
             elif (root / LOCK).is_file() and process_alive(json.loads((root / LOCK).read_bytes()).get('pid')):
@@ -199,7 +244,7 @@ def show_dialog(session_path=None, transaction_path=None):
             stopped = True
             assert_no_servers(root)
             if plan['state'] == 'prepared':
-                report('Installing update…')
+                report('Activating repaired dependencies…' if plan.get('repair') else 'Installing update…')
                 apply_update(plan, activate, restore_launcher)
             else:
                 report('Restoring the previous working version…')
@@ -212,6 +257,9 @@ def show_dialog(session_path=None, transaction_path=None):
 
     install_button = ttk.Button(row, text='Install update and restart', command=install, state='disabled')
     install_button.pack(side='left')
+    repair_button = ttk.Button(row, text='Repair dependencies…', command=lambda: install(True),
+                               state='normal' if session and not (root / LOCK).exists() else 'disabled')
+    repair_button.pack(side='left', padx=(10, 0))
     check_button = ttk.Button(row, text='Check again', command=check)
     check_button.pack(side='left', padx=10)
 
@@ -232,6 +280,7 @@ def show_dialog(session_path=None, transaction_path=None):
             busy = False
             progress.stop()
             check_button.configure(state='normal')
+            repair_button.configure(state='normal' if session and not stopped and not (root / LOCK).exists() else 'disabled')
             if kind == 'checked':
                 plan = None
                 release = value.get('release')
@@ -244,6 +293,12 @@ def show_dialog(session_path=None, transaction_path=None):
                 status.set('An interrupted update needs recovery.')
                 set_notes('Restore the previous code and launcher. Saved settings and research files are kept.\n\nBackup: ' + plan['directory'])
                 install_button.configure(text='Restore previous version and restart', state='normal')
+            elif kind == 'repair-ready':
+                status.set('Installed: ' + installed_version(root))
+                set_notes('Repair dependencies builds and checks a fresh Python environment for the version already installed. '
+                          'Use it when packages are missing, even if Workbench is up to date or cannot start. '
+                          'Your code, analyses, data and settings are kept.')
+                repair_button.focus_set()
             elif kind == 'error':
                 applying = False
                 status.set('Update did not finish.')
@@ -264,6 +319,8 @@ def show_dialog(session_path=None, transaction_path=None):
     window.protocol('WM_DELETE_WINDOW', close)
     if plan:
         messages.put(('recovery', plan))
+    elif repair and not (root / LOCK).exists():
+        messages.put(('repair-ready', None))
     else:
         check()
     poll()
@@ -278,6 +335,7 @@ def main(argv=None):
     parser.add_argument('--result', type=Path)
     parser.add_argument('--session', type=Path)
     parser.add_argument('--transaction', type=Path)
+    parser.add_argument('--repair', action='store_true')
     args = parser.parse_args(argv)
     if args.action == 'check':
         try:
@@ -291,7 +349,7 @@ def main(argv=None):
         return 0
     if args.action == 'dialog' and args.session:
         try:
-            return show_dialog(args.session)
+            return show_dialog(args.session, repair=args.repair)
         except Exception as error:
             write_json(args.session.with_name('error.json'), {'message': str(error)})
             return 1

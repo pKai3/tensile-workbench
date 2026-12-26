@@ -230,6 +230,7 @@ final class LauncherDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate 
     private let logButton = NSButton(title: "View log", target: nil, action: nil)
     private let powerButton = NSButton(title: "Stop", target: nil, action: nil)
     private let updateButton = NSButton(title: "Check for updates", target: nil, action: nil)
+    private let repairButton = NSButton(title: "Repair dependencies…", target: nil, action: nil)
     private let updateStatus = NSTextField(labelWithString: "Checking for updates…")
     private var updateCheck: Process?
     private var updateHelper: Process?
@@ -277,7 +278,8 @@ final class LauncherDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate 
             ("Show launcher", #selector(showWindow), "l"),
             ("Open Workbench", #selector(openBrowser), "o"),
             ("View log", #selector(viewLog), ""),
-            ("Check for updates", #selector(showUpdates), "")
+            ("Check for updates", #selector(showUpdates), ""),
+            ("Repair dependencies…", #selector(repairDependencies), "")
         ] {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
             item.target = self
@@ -295,7 +297,7 @@ final class LauncherDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate 
     }
 
     private func buildWindow() {
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 325),
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 365),
                           styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
         window.title = "Tensile Workbench"
         window.isReleasedWhenClosed = false
@@ -318,7 +320,7 @@ final class LauncherDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate 
         stateRow.alignment = .centerY
         stateRow.spacing = 10
         status.widthAnchor.constraint(equalToConstant: 420).isActive = true
-        for button in [browserButton, logButton, powerButton, updateButton] {
+        for button in [browserButton, logButton, powerButton, updateButton, repairButton] {
             button.bezelStyle = .rounded
             button.target = self
         }
@@ -326,6 +328,7 @@ final class LauncherDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate 
         logButton.action = #selector(viewLog)
         powerButton.action = #selector(toggleServer)
         updateButton.action = #selector(showUpdates)
+        repairButton.action = #selector(repairDependencies)
         let buttons = NSStackView(views: [browserButton, logButton, powerButton])
         buttons.orientation = .horizontal
         buttons.spacing = 10
@@ -335,10 +338,10 @@ final class LauncherDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate 
         help.textColor = .secondaryLabelColor
         updateStatus.font = .systemFont(ofSize: 11)
         updateStatus.textColor = .secondaryLabelColor
-        let updateRow = NSStackView(views: [updateButton, updateStatus])
+        let updateRow = NSStackView(views: [updateButton, repairButton])
         updateRow.orientation = .horizontal
         updateRow.spacing = 12
-        let stack = NSStackView(views: [heading, stateRow, buttons, updateRow, help])
+        let stack = NSStackView(views: [heading, stateRow, buttons, updateRow, updateStatus, help])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 18
@@ -583,13 +586,21 @@ final class LauncherDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate 
     }
 
     @objc private func showUpdates() {
-        guard !updating, updateHelper?.isRunning != true else { return }
+        openUpdates(repair: false)
+    }
+
+    @objc private func repairDependencies() {
+        openUpdates(repair: true)
+    }
+
+    private func openUpdates(repair: Bool) {
+        guard !updating, !quitting, updateHelper?.isRunning != true else { return }
         do {
             let session = try makeUpdateSession()
             for name in ["request.json", "stopped.json", "error.json"] {
                 try? FileManager.default.removeItem(at: session.deletingLastPathComponent().appendingPathComponent(name))
             }
-            updateHelper = try updateProcess("update-dialog", arguments: ["--session", session.path])
+            updateHelper = try updateProcess("update-dialog", arguments: ["--session", session.path] + (repair ? ["--repair"] : []))
         } catch {
             let alert = NSAlert()
             alert.messageText = "Could not open updates"
@@ -631,6 +642,7 @@ final class LauncherDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate 
         updating = true
         quitting = true
         updateButton.isEnabled = false
+        repairButton.isEnabled = false
         if process == nil {
             acknowledgeUpdate()
             NSApp.terminate(nil)
@@ -690,6 +702,8 @@ final class LauncherDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate 
         guard process != nil else { return .terminateNow }
         if !quitting && !stopping && !confirmStop(quitting: true) { return .terminateCancel }
         quitting = true
+        updateButton.isEnabled = false
+        repairButton.isEnabled = false
         requestStop()
         // Complete this quit from poll() once the owned process group is gone.
         // Keep the ordinary run loop available for timers and child callbacks.

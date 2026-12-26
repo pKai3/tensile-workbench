@@ -1,13 +1,14 @@
 import tempfile
 from pathlib import Path
 import unittest
+from tests.widget_fixture import WidgetTestCase
 import numpy as np
 import pandas as pd
-from tensile_core import compute_strain_percent, compute_stress_mpa, load_and_prepare_curve, coerce_numeric
-from tensile_units import CurveImportError
+from tensile.analysis.core import compute_strain_percent, compute_stress_mpa, load_and_prepare_curve, coerce_numeric
+from tensile.analysis.units import CurveImportError
 
 
-class AcquisitionUnitsTests(unittest.TestCase):
+class AcquisitionUnitsTests(WidgetTestCase):
     def test_numeric_tokens_keep_locale_whitespace_and_missing_readings(self):
         tokens = ['0', ' 2.50 ', '\u00a03.5\u00a0', '-1,25', ' +2,5e2 ', '1.25e-3',
                   '', None, '-----', '1,2,3', '2 MPa', 'NaN', '-inf', 'Infinity']

@@ -8,17 +8,17 @@ import shutil
 import tempfile
 from types import SimpleNamespace
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 
 import ipywidgets as widgets
 
 from selection_fixture import make_fixture
-from tensile_workbench import TensileWorkbench
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-class LicenceAndSpecimenHelpTests(unittest.TestCase):
+class LicenceAndSpecimenHelpTests(WidgetTestCase):
     def test_app_footer_uses_bundled_mit_notice_without_loading_data(self):
         licence = (ROOT / 'LICENSE').read_text(encoding='utf-8')
         self.assertTrue(licence.startswith('MIT License\n'))
@@ -52,7 +52,7 @@ class LicenceAndSpecimenHelpTests(unittest.TestCase):
             root = Path(temporary)
             make_fixture(root)
             with redirect_stdout(io.StringIO()):
-                app = TensileWorkbench(root)
+                app = self.make_workbench(root)
             # A genuine fit warning; an absent optional summary is not a failure.
             ident = 'Alloy A/coupon_1.csv'
             app._apply_specimen_fit(ident, app._inspect_specimen(ident)['source_sha256'],

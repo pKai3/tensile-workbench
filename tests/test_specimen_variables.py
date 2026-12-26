@@ -4,24 +4,24 @@ from copy import deepcopy
 import io
 import itertools
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 
 import numpy as np
 from openpyxl import load_workbook
 import test_group_properties as fixture
-from tensile_workbench import TensileWorkbench
-from tensile_specimen_plot import specimen_number, SPECIMEN_NUMBER
-from tensile_settings import planned_positions, validate_group_display, SPECIMEN_TREND_KEY
-from tensile_variables import validate_variables, variable_usage
-from tensile_property_variants import VARIANTS_KEY, SPECIMEN_VARIANTS_KEY, SPECIMEN_FAMILY
-from tensile_locations import LOCATION, SPECIMEN_COUNT
-from tensile_group_plot import GROUP_FAMILY
-from tensile_plotly import figure_to_plotly
-from tensile_moves import migrate_settings, forget_group, references
+from tensile.plotting.specimen_plot import specimen_number, SPECIMEN_NUMBER
+from tensile.storage.settings import planned_positions, validate_group_display, SPECIMEN_TREND_KEY
+from tensile.storage.variables import validate_variables, variable_usage
+from tensile.plotting.property_variants import VARIANTS_KEY, SPECIMEN_VARIANTS_KEY, SPECIMEN_FAMILY
+from tensile.storage.locations import LOCATION, SPECIMEN_COUNT
+from tensile.plotting.group_plot import GROUP_FAMILY
+from tensile.plotting.plotly import figure_to_plotly
+from tensile.data.moves import migrate_settings, forget_group, references
 from variable_fixture import column, cell, set_cell
 
 
-class SpecimenVariablesTests(unittest.TestCase):
+class SpecimenVariablesTests(WidgetTestCase):
     @staticmethod
     def bars(result):
         return {bars.get_label(): bars for ax in result['figure'].axes for bars in ax.containers}
@@ -116,7 +116,7 @@ class SpecimenVariablesTests(unittest.TestCase):
         self.assertEqual(view.table.labels[first], 'Alloy A · Wall_01')
         self.assertEqual(set(self.app.store.data['group_variables']), {SPECIMEN_COUNT})
         with redirect_stdout(io.StringIO()):
-            reopened = TensileWorkbench(self.root)
+            reopened = self.make_workbench(self.root)
         self.assertEqual(reopened.store.data['specimen_variables'], saved)
 
     def test_hash_number_defaults_match_editor_plot_and_export_with_override(self):

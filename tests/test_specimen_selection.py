@@ -7,6 +7,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 
 import numpy as np
@@ -15,21 +16,21 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from selection_fixture import make_fixture
-from tensile_workbench import TensileWorkbench, FAMILIES
-from tensile_selection import csv_files
-from tensile_tables import METRICS, summary_html
-from tensile_instron import InstronSummaries
-from workbench_project import ProjectStore, ProjectConflict, validate_project
+from tensile.app.workbench import FAMILIES
+from tensile.data.selection import csv_files
+from tensile.ui.tables import METRICS, summary_html
+from tensile.data.instron import InstronSummaries
+from tensile.storage.project import ProjectStore, ProjectConflict, validate_project
 
 
-class FixtureTests(unittest.TestCase):
+class FixtureTests(WidgetTestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name).resolve()
         make_fixture(self.root)
         with redirect_stdout(io.StringIO()):
-            self.app = TensileWorkbench(self.root)
+            self.app = self.make_workbench(self.root)
 
     def frames(self):
         return self.app.session.property_tables(self.app.state(), self.app._current()['definition'])
@@ -56,7 +57,7 @@ class SelectionTests(FixtureTests):
         self.assertTrue(self.app.export_button.disabled)
 
     def test_summary_counts_properties_full_shape_and_pre_uts_separately(self):
-        from tensile_tables import summary_copy_frame, summary_html
+        from tensile.ui.tables import summary_copy_frame, summary_html
         self.app._specimen_changed('Alloy A/coupon_2.csv', True, '', action='mode', mode='exclude_shape')
         self.app._specimen_changed('Alloy A/coupon_3.csv', True, '', action='mode', mode='after_uts')
         frames = self.frames()
@@ -89,7 +90,7 @@ class SelectionTests(FixtureTests):
         self.app.graph.value = '0'
         self.assertEqual(self.frames()['tensile_summary']['Included n'].iloc[0], 2)
         with redirect_stdout(io.StringIO()):
-            reopened = TensileWorkbench(self.root)
+            reopened = self.make_workbench(self.root)
         self.assertIn('Alloy A/coupon_2.csv', reopened.store.data['specimen_exclusions'])
         reopened.graph.value = '1'
         reopened.new_graph(duplicate=True)
@@ -112,7 +113,6 @@ class SelectionTests(FixtureTests):
                 self.app._results=[result];self.app._signature=self.app._current_signature()
                 self.app.export_button.disabled=False
                 summary=self.frames()['tensile_summary'].copy(deep=True)
-                self.app._paused=True;self.app.controls['live_update'].value=True;self.app._paused=False
                 with patch.object(self.app,'update') as redraw, patch.object(self.app.viewer,'clear') as clear, \
                      patch.object(self.app,'_refresh_properties') as refresh:
                     widget=self.app.tables.specimens
@@ -128,7 +128,6 @@ class SelectionTests(FixtureTests):
                 self.assertEqual(next(r for r in self.app.tables.specimens.rows if r['id']==ident)['reason'],'updated note')
                 pd.testing.assert_frame_equal(summary,self.frames()['tensile_summary'])
                 self.assertEqual(self.frames()['tensile_samples'].set_index('Specimen ID').loc[ident,'Exclusion Reason'],'updated note')
-                self.app._paused=True;self.app.controls['live_update'].value=False;self.app._paused=False
 
     def test_reason_edit_does_not_mark_stale_plots_ready(self):
         ident='Alloy A/coupon_2.csv';self.exclude()

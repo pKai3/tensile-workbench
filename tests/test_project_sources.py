@@ -7,18 +7,19 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 
 from selection_fixture import make_fixture
-from tensile_sources import (FolderChanges, browse, default_source, folder_snapshot,
+from tensile.data.sources import (FolderChanges, browse, default_source, folder_snapshot,
                              resolve_sources, validate_sources)
-from tensile_workbench import PreviewSession, TensileWorkbench
-from tensile_moves import scan_moves, migrate_settings
-from tensile_startup import WorkbenchLauncher, local_settings
-from workbench_backups import validate_paths
+from tensile.app.workbench import PreviewSession
+from tensile.data.moves import scan_moves, migrate_settings
+from tensile.app.startup import WorkbenchLauncher, local_settings
+from tensile.storage.backups import validate_paths
 
 
-class ProjectSourcesTests(unittest.TestCase):
+class ProjectSourcesTests(WidgetTestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='tensile-sources-')
         self.addCleanup(self.temp.cleanup)
@@ -177,7 +178,7 @@ class ProjectSourcesTests(unittest.TestCase):
 
     def test_live_refresh_preserves_filters_selection_and_other_group_cache(self):
         with redirect_stdout(io.StringIO()):
-            app = TensileWorkbench(self.root, sources=self.sources)
+            app = self.make_workbench(self.root, sources=self.sources)
         self.addCleanup(app.close)
         first = app.session._load('Alloy A')
         app.project_filter.value = 'partner'

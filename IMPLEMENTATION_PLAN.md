@@ -1,5 +1,341 @@
 # Implementation record
 
+## Change notes — 2026-12-26
+
+### Remove root compatibility clutter — completed 2026-12-26
+
+- Follow-up to `a688852`: the user rejected leaving the old root file pile.
+  Remove 65 internal wrappers; retain only the workbench, startup and standalone
+  core entry points used by existing notebooks and copied analysis projects.
+- First-party imports now use canonical package paths. A lazy compatibility
+  resolver inside `tensile` supports old internal imports after an existing
+  entry point or the package is loaded. No Python installation/startup hook,
+  environment change, scientific change or personal-file migration is needed.
+- Launch preflight checks packaged files and imports. Actual update rehearsals
+  from both flat commit `830e8c7` and `a688852` pass, including removal/rollback
+  of all 65 obsolete files and preservation of settings/data/environment
+  pointers. Both reuse the existing environment with zero setup calls.
+- Full regression run exercised 930 tests in 167.850 seconds with 15 host/
+  platform skips and zero retained widgets. Its only failure was a test still
+  expecting the old module name in `sys.modules`; after updating that assertion
+  and the lightweight-import guard, all 31 environment tests pass on rerun.
+  Numerical and UI implementations are unchanged; only their import consumers
+  and bootstrap validation use the new paths.
+
+### Application package organization — completed 2026-12-26
+
+- User requested a TEM-style source organization without reinstalling. Finish
+  the filter/test batch first, then group application implementations by
+  responsibility. Preserve existing imports, launcher paths, external Python
+  environment pointers, saved settings and data locations.
+- Grouped 68 implementation modules into `tensile/app`, `analysis`, `data`,
+  `storage`, `plotting`, `ui` and `runtime`. Legacy root files alias canonical
+  modules; internal imports use package paths. Resource/default-root resolution
+  uses one application root. Keep private engine globals for both packaged and
+  copied legacy project folders. No dependency, numerical, launcher or updater
+  implementation changes; no architecture diagram refresh or release.
+- Real update rehearsal from copied flat commit `830e8c7` to a private candidate
+  passes actual preflight/import checks, reuses the existing environment without
+  setup, preserves synthetic personal/data/output files and verifies rollback.
+  Old/new import identity, historical worker pickle lookup, alternate working
+  directory resources and isolated engine loaders pass focused checks.
+- Full suite passes: 930 cases in 170.573 seconds, 15 platform/host skips,
+  zero failures/errors and zero retained widgets after collection. Three
+  compatibility tests cover legacy imports/pickles, resources and isolated
+  workspace engines. AST comparison confirms numerical implementations are
+  unchanged apart from imports. The real-data prefilter audit also completed.
+
+### Filter controls and test-suite cleanup — completed 2026-12-26 (`830e8c7`)
+
+- User-directed: centre the sample-folder disclosure carets and arrange shared
+  fit controls in their actual processing order: plastic support/modulus,
+  Hampel, rolling median, then SG/spline. Keep explanations in accessible help.
+  Numerical processing and saved filter settings are unchanged.
+- UTS zoom now changes axes only, retaining the recorded and supported fitted
+  traces through the window edges. Shared axes and manual zoom can reveal the
+  retained data; no extrapolation or fitted-value changes. Rename All values
+  to Show extreme values: this controls derivative-driven automatic Y limits.
+- Review the prefilters on the existing complete real-data cohort, comparing
+  no prefilter, Hampel, median and both with SG, spline and smoothing disabled.
+  Use read-only inputs and private results; do not change personal settings.
+- Completed 1,998 comparisons over all 222 curves / 32 groups without errors;
+  all source hashes are unchanged. With SG 0.75 pp/order 2, Hampel changes
+  input points for 66/213 eligible specimens (median/max absolute UTS change
+  0/0.110 MPa); median changes 213/213 (0.0083/0.294 MPa). Maximum absolute
+  uniform-elongation changes are 0.158 and 0.222 engineering-strain pp. Spline
+  and unsmoothed comparisons are retained in private results. These measure
+  sensitivity, not improved accuracy; neither prefilter replaces stress
+  smoothing. Keep both optional and disabled by default.
+- Isolate test-owned workbenches, widgets (including layout/style models) and
+  figures per case. Keep launcher-only checks independent of analysis imports.
+- Consolidate palette/order rendering and both-method fit-reuse assertions;
+  remove cosmetic constants and move pure order validation out of a specimen
+  fixture. Remove only identical zero-noise seed repetitions from fracture
+  sweeps; preserve the other scientific scenarios and edge cases. Retain and
+  explicitly identify historical spline compatibility coverage.
+- Reuse the full analysis workflow as the main/release gate instead of running
+  it twice. Fold standalone Windows-bootstrap checks into desktop checks with
+  the union of path triggers. The full macOS suite also owns the updater unit
+  checks on push/PR; standalone manual desktop checks remain self-contained.
+  Retain native launcher and release prerequisites.
+- Full local suite: 931 cases / 166.419 seconds before, 927 / 170.755 seconds
+  after (2.6% slower with resource cleanup and the expanded zoom display).
+  Registered widgets remaining after GC: 559,017 before, zero after. Fifteen
+  identical platform/host skips; the baseline template test initially lacked
+  the temporary environment’s Jupyter resource path and passes on corrected
+  rerun (0.084 seconds). The cleaned full run passes, including traitlets
+  deprecation-as-error checks. No claim of a single-pass speed improvement.
+  The CI reduction removes one duplicate full macOS suite on main, repeated
+  macOS updater tests, and the separate duplicate Windows bootstrap job.
+  Workflow validation passes actionlint; scientific cases remain in every
+  full run, including both-method noisy/clean sharing and fracture edge cases.
+
+### CI runtime allowance and duplicate checks — implemented 2026-12-26
+
+- Investigated the cancelled PR analysis check at `e50e28b`: GitHub stopped it
+  at the 20-minute job limit after checkout DNS and dependency-download retries.
+  No test assertion failed before cancellation. The push run on the same commit
+  passed all 931 cases (10 platform skips), with 758.875 seconds in the suite.
+- Give both branch/PR and release analysis jobs 35 minutes including setup, with an
+  independent 25-minute limit on the full test step. Retain every test, runtime
+  requirement and release dependency. No application or numerical change.
+- Validation: actionlint passes for all four workflows; all seven release-preparation
+  tests pass on synthetic repositories.
+- User-directed follow-up: same-repository PR events skip duplicate analysis,
+  desktop-update and Windows-bootstrap jobs; branch pushes remain checked.
+  Fork PR events still run, as do manual and reusable release workflows. TEM's
+  current main/local workflow files were inspected; both still had duplicate
+  push/PR execution, so there was no landed implementation to copy.
+- Further proposal, not implemented: reduce repeated UI fixture/render setup.
+  The successful CI log contains 931 unique test IDs; group-order and
+  colour-palette tests alone account for approximately 96 seconds. Preserve
+  scientific invariants and edge-case coverage while separating quick feedback
+  from comprehensive integration checks.
+
+### Automatic plot updates and compact fit warnings — implemented 2026-12-26
+
+- Remove the auto-update option. Every analysis updates in the background on
+  opening and when its selections/settings change, including analyses saved
+  with the retired pause preference. Headless/script rendering stays explicit.
+- Label the optional action **Redraw plots**, with a visible automatic-update
+  note and help explaining that no manual click is required after editing.
+- Replace long group UTS/yield warning paragraphs with compact labelled badges;
+  reveal complete warnings on hover, keyboard focus or tap. Allow headings to
+  expand instead of placing warnings inside a fixed-height scrolling area.
+- Preserve numerical calculations, local progress, deferred folded plots,
+  instant removal, cancellation guards and current-result export checks. Table
+  refreshes retain pending plots; selected source changes restart current results.
+- Validation: the full suite exercised 931 cases with 15 existing skips. Its
+  only two failures were assertions expecting retired UI wording; both were
+  updated and all eight tests in their modules pass on rerun. Startup checks
+  cover old enabled/disabled/missing preferences and real background completion
+  without a manual click. Warning checks cover all three UTS view modes.
+  No numerical method or research input changed.
+
+### Usable peak fallbacks, local progress and memory — implemented 2026-12-26
+
+- User-directed: when a supported descending crossing cannot be selected, use
+  the maximum of the retained fitted stress curve on the measured-peak branch,
+  or the recorded maximum if it has no fitted support. Missing peak coordinates
+  stay unavailable. The result and its elongation estimate are review-flagged;
+  actual slopes remain untouched and Considère reports no confirmed crossing.
+- Loading popups/page-wide input traps are removed. Pending specimen cells,
+  group summaries, individual fit cards, group-review plots and inspector values
+  show local progress. Table updates and review loading use background jobs;
+  stale/cancelled work cannot publish over newer settings.
+- Current-group UTS/yield widgets survive unrelated group selection changes.
+  Invalidation follows that group's rows, source generation and fit inputs.
+  A specimen inspection no longer loads unrelated groups along its lookup path.
+- Reproduced and repaired layout/style-widget retention: 15 redraws of one UTS
+  review left 90 registrations previously, and zero extra registrations after
+  the fix. Apply owned-widget cleanup to plot, inspector and comparison views.
+- Bound derived caches by serialized size and entry count (models 96 MiB,
+  previews 128 MiB, tables 32 MiB; one oversized current entry is permitted).
+  Release duplicate Future payload bytes, completed-job callback cycles, and
+  worker idle request/results. These budgets exclude active views, loaded raw
+  records and process overhead; a fresh live-session footprint still needs
+  observation. The single high-memory snapshot alone did not prove a leak.
+- Both methods rechecked on all 222 real records / 32 groups. All existing
+  supported selections are bit-for-bit unchanged. The seven brittle Max
+  specimens now have usable, flagged maxima: 213/213 UTS-eligible specimens
+  and 32/32 landmark groups produce results for each method. Shared WH/Considère
+  arrays, independent group composition, elastic prefixes and bounded axes pass.
+  Additional static/interactive Max rendering passes with its real, nonzero
+  crossing residual; no fake intersection is added. No research files changed
+  and no real-data test server was started.
+- Regression checks cover local pending/error/cancel states, unchanged-group
+  widget identity, asynchronous review completion, cleanup, cache budgets and
+  Future payload release. Full suite: 929 discovered, 914 passed, 15 skipped
+  (native-desktop/process-list integration and existing platform skips). A final
+  unresolved-result audit-label check also passed all 37 focused numerical tests.
+
+### Highest crossing and wider SG default — implemented 2026-12-26
+
+- User-directed: remove the lower/later-peak allowance entirely. Always select
+  the highest-stress supported descending crossing; use the latest only for an
+  exact stress tie. Retired saved analysis/group allowances cannot restore it.
+- Remove the allowance control and its audit/export fields. Keep multiple/zero
+  crossing, recoil, SG boundary and overshoot review. Invalidate older cached
+  selections; specimen/group UTS, WH and Considère share the selected endpoint.
+- Change the default SG full window from 0.40 to 0.75 engineering-strain pp,
+  order 2. The earlier recommendation was not adequate on real derivative
+  plots. Preserve explicitly saved custom windows and the selectable spline.
+  No extra fit, derivative filter or automatic method substitution is added.
+- Rechecked all 222 real records across 32 groups with both methods. Highest
+  selection, shared specimen WH/Considère, bounded review axes and all 31
+  supported landmark groups pass; the brittle group remains unsupported.
+  Each method resolves 206 of 213 UTS-eligible records. SG 0.75 pp retains four
+  fitted-stress overshoot flags (1.87–2.35 MPa) near sharp drops; these are not
+  overshoots of the selected UTS values. Private plots show actual 0.40/0.75 pp
+  stress and derivative comparisons plus all four flagged cases.
+- Full suite: 920 discovered, 905 passed, 15 skipped. No real-data test server
+  was started. See [the validation note](docs/validation/shared-sg-local-slopes.md).
+
+### Strain-scale spline with sharp-peak protection — implemented 2026-12-26
+
+- Implementation commit: `ac97a8e` (feature PR #2).
+- User-directed: replace the inadequate adjacent-point noise-based spline
+  control with a useful default or per-specimen adaptation. SG remains the
+  default; the then-current 0.40 pp window is superseded by 0.75 pp above.
+- Adopt a natural cubic spline with strain-cell residual weights and a 0.50
+  engineering-strain pp scale. No DER_SNR or neighbouring-point noise estimate
+  controls the application spline. Preserve the old strength as inactive legacy
+  state rather than converting its units.
+- Protect sharp peaks by reducing scale in 20% steps when near-peak fitted
+  maxima exceed nearby measured stress by more than 0.02% of the measured peak.
+  Stop at 0.05 pp; flag an unmet guard. Expose effective scales and residual RMS.
+  Preserve broad secondary maxima. The 0.1% selection used in this step is
+  superseded by highest-crossing selection above.
+- Reuse the retained spline and analytic derivative everywhere, including exact
+  landmark composition. No second fit, forced marker alignment, raw elastic/YS
+  change or automatic exclusion. New controls propagate to background workers.
+- Final implementation exercised on all 222 real records and 32 groups, with
+  shared-consumer, independent landmark composition, elastic-prefix and axis
+  checks. Private comparisons summarize paired deltas by sample group; only
+  conspicuous individual cases need separate inspection. See
+  [the validation note](docs/validation/strain-scale-spline.md).
+- Full suite: 920 discovered, 905 passed, 15 skipped, including unavailable
+  native-desktop cases. No real-data test server was started.
+
+### Narrower crossing-selection allowance — superseded
+
+- User-directed revision: reduce the default Peak tolerance from 1% to 0.1%.
+  Explicit saved analysis/group settings remain unchanged. Highest-crossing,
+  SG/spline fitting, derivative conversion and review rules are unchanged.
+- Inspection of the existing all-data comparison found that a 1% stress
+  allowance can select late ripple crossings on a declining trace, well after
+  its main peak. Re-selecting the same fitted candidates at 0.1% substantially
+  reduces this effect but does not establish adequate smoothing or necking.
+- Private plots compare highest, latest-within-0.1%, and latest-within-1%
+  crossings on four real edge cases. Preserve the earlier 1% comparison as
+  historical evidence; do not relabel its statistics as 0.1% results.
+- Verification: 49 focused selection/settings/consumer tests pass. Eight real
+  edge-case recomputations reproduce cached-candidate selection exactly and
+  preserve fitted stress and slope arrays.
+
+### Shared SG local slopes and retained spline — implemented 2026-12-26
+
+- Implementation commit: `2cf8ffd` (feature PR #2).
+- Approved: retain both methods, default to SG, and use each local SG
+  polynomial's central stress and own slope throughout UTS, WH and Considère.
+  The rejected SG-stress → cubic → derivative candidate was not promoted.
+  SG windows advance one uniform-grid point; off-grid stress and slope queries
+  interpolate their sampled estimates linearly. No second fit, reintegration
+  or peak anchor. These estimates are not one globally differentiable curve.
+- Initial default (superseded above): 0.40 engineering-strain pp, order 2. The
+  first window sweep suggested 0.30–0.50 pp; direct derivative review rejected
+  that recommendation. Wider group
+  windows can suppress broad-peak ripples but may distort sharp drops. The
+  strength-20 spline retained in this step is superseded by the strain-scale
+  revision above; its historical noise estimate never controlled SG.
+- Initially approved selection (superseded above): latest supported descending crossing within 1% of the
+  highest crossing stress, adjustable via Peak tolerance. Preserve the selected
+  stress/strain pair and audit the highest crossing, stress loss and eligible
+  strain span. This is a selection convention, not estimated uncertainty.
+- Carry stress and slope together through exact landmark alignment/averaging,
+  including stage scales, gaps and actual corners. Keep raw elastic/YS
+  calculations, full elastic stress display, fracture endpoints, UTS stress
+  markers and bounded Group UTS axes. No automatic exclusion or no-crossing
+  fallback is introduced.
+- Confirmed recoil trims the returning branch from its actual high-water point.
+  Require measured post-peak support. Flag zero/multiple crossings, broad
+  near-equal crossings, fitted-stress overshoot and SG end-window influence.
+  Method-dependent brittle crossings remain visible for review.
+- Validation: all 222 real records in 32 groups exercised with both methods;
+  seven SG widths exercised on the same immutable inputs (1,554 fits). Private
+  source/array hashes and specimen identities are retained with the comparison.
+  Stress and converted slopes agree between shared consumers; source data,
+  personal settings and running workbench were not changed by validation.
+  Final test/group results and aggregate figures are recorded in
+  [the numerical validation note](docs/validation/shared-sg-local-slopes.md).
+
+### Bounded UTS review display — implemented
+
+- Automatic UTS review Y limits retain stress traces and UTS markers while
+  bounding derivative-driven expansion to −1 to 5 times the displayed peak
+  stress (plus padding). Full curve retains the recorded strain range.
+  Shared axes combine these bounded ranges instead of spreading one extreme
+  derivative across the entire specimen grid.
+- Show a visible notice when derivatives extend beyond the displayed range.
+  All values restores the complete numeric range without recomputing fits;
+  manual axis limits retain priority. Label the ordinate as true stress.
+- Verification: 24 focused UI, yield and shared-curve tests pass. Read-only
+  validation of all 14 real B007 records reproduces the existing strength-15
+  UTS values and derivative arrays exactly; the new bounds alter display only.
+  The proposed strain-scale smoothing method remains an external diagnostic
+  experiment and is not installed by this change.
+
+## Change notes — 2026-12-25
+
+### Explicit Considère stress basis — implemented
+
+- Label main and inset axes as true stress and work-hardening rate. UTS hover
+  labels say "True stress at Calc UTS" and include engineering Calc UTS for
+  direct comparison with the tables. No plotted coordinates or calculations
+  change; a read-only check confirms the reported discrepancy is exactly the
+  engineering-to-true stress conversion at the group's UTS strain.
+
+### UTS stress markers — implemented
+
+- WH triangles use the calculated specimen UTS stress and strain, converted
+  to true stress and true plastic strain. Group triangles use the existing
+  group UTS/UE property landmarks. Neither ordinate is sampled from a derivative,
+  and derivative support no longer hides or relocates a valid UTS marker.
+- Optional bars use specimen UTS stress/strain scatter, not hardening-rate
+  scatter. Labels identify the displayed stress basis. Fits, derivatives,
+  table properties and Considère calculations are unchanged.
+- Verification: 49 focused tests pass. Marker regressions change derivative
+  height and truncate its support while checking unchanged UTS coordinates,
+  SD bars, automatic bounds and static/interactive consistency.
+
+### Interactive curve fidelity — reverted after user review
+
+- Disable Plotly's additional screen-space line simplification so the existing
+  sampled curve is retained when zooming out. This changes drawing only: no
+  added smoothing, numerical-method change, marker movement or export-value
+  change. The existing 4,000-point cap for dense interactive previews remains;
+  the current 800-point WH traces are below that cap.
+- Verification: 21 plot/Considère tests pass; an 800-point synthetic curve keeps
+  identical coordinates at two view widths with renderer simplification off.
+- User reported no visual improvement; restored Plotly's default simplification.
+
+### Landmark derivative fidelity and elastic stress display — implemented
+
+- Remove the independent spline/noise estimate on the resampled landmark mean.
+  Compose the existing specimen polynomials using the established stage strain
+  alignment and stress scaling, then average their coefficients exactly.
+  Group WH and Considère share this curve and its analytic derivative; no
+  specimen drops out within supported intervals, and missing support stays a gap.
+- Align the already-supported specimen UTS maxima at the mean UTS landmark.
+  Preserve actual stage corners and raw-mode undefined peak derivatives.
+  Remove the now-unused construction of a post-UTS mean for a second fit.
+- Restore measured elastic stress in every Considère layout and specimen context.
+  Keep spline fitting and hardening restricted to plastic support; retain the
+  restored raw elastic/offset-yield calculation and smoothing default 20.
+- Validation: 115 focused tests pass, including exact analytic alignment and
+  derivatives, missing-support and elastic-prefix regressions, plus read-only checks of both the
+  heat-treatment and CO₂ analyses. No research plots/tables or settings written.
+
 ## Change notes — 2026-11-11
 
 ### Consistent controls and specimen review settings — implemented

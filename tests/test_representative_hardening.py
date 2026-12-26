@@ -1,27 +1,28 @@
 from contextlib import redirect_stdout
+from copy import deepcopy
 import csv
 import io
 from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 
 import numpy as np
 from openpyxl import load_workbook
 
 from selection_fixture import make_fixture
-from tensile_considere import FAMILY, REPRESENTATIVE_FAMILY, prepeak_specimen_curve
-from tensile_plotly import figure_to_plotly
-from tensile_workbench import TensileWorkbench
+from tensile.plotting.considere import FAMILY, REPRESENTATIVE_FAMILY, prepeak_specimen_curve
+from tensile.plotting.plotly import figure_to_plotly
 
 
-class RepresentativeHardeningTests(unittest.TestCase):
+class RepresentativeHardeningTests(WidgetTestCase):
     def test_picker_render_shared_selection_and_export(self):
         with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):
             root = Path(directory)
             make_fixture(root)
             shutil.copytree(root / 'data/Alloy A', root / 'data/Alloy B')
-            app = TensileWorkbench(root)
+            app = self.make_workbench(root)
             app.controls['groups'].value = ('Alloy A', 'Alloy B')
             app.controls['show_both_versions'].value = True
             app.controls['considere_layouts'].value = ('full', 'necking', 'inset')
@@ -32,10 +33,11 @@ class RepresentativeHardeningTests(unittest.TestCase):
             self.assertIs(app.plot_settings[REPRESENTATIVE_FAMILY], app.plot_settings[FAMILY])
             app.plot_picker.close_settings()
 
-            source = app.session.project
+            source = deepcopy(app.session.project)
             definition = source['graphs'][0]['definition']
             definition['representative_overrides'] = {'Alloy A': 'coupon_3', 'Alloy B': 'coupon_3'}
-            definition['youngs_modulus_overrides'] = {'Alloy A': 98000}
+            source['uts_processing_group_overrides'] = {
+                'Alloy A': {**app.session.uts_settings('Alloy A'), 'modulus_gpa': 98.}}
             source['specimen_data_modes'] = {'Alloy B/coupon_3.csv': {
                 'mode': 'exclude_shape', 'reason': 'Synthetic test',
             }}
@@ -59,9 +61,9 @@ class RepresentativeHardeningTests(unittest.TestCase):
                 np.testing.assert_array_equal(lines[group].get_xdata(), record['strain_pct'])
                 np.testing.assert_array_equal(lines[group].get_ydata(), record['stress_mpa'])
                 wx, theta, _ = e.compute_work_hardening_curve(*e.uniform_curve(record), use_supplied_endpoint=True,
-                    youngs_modulus_mpa=98000 if group == 'Alloy A' else state['modulus_gpa']*1000,
+                    youngs_modulus_mpa=app.session.uts_settings(group)['modulus_gpa']*1000,
                     min_plastic_strain_percent=state['min_plastic_strain'], num_points=state['wh_points'],
-                    derivative_support=prepeak_specimen_curve(e, record).get('derivative_support'),
+                    uts_fit=prepeak_specimen_curve(e, record)['uts_fit'],
                     **wh['individual_wh_settings']['wh_filter_settings'])
                 np.testing.assert_array_equal(x, wx)
                 np.testing.assert_array_equal(y, theta)
@@ -73,7 +75,7 @@ class RepresentativeHardeningTests(unittest.TestCase):
                     ue = props['Uniform elongation (%)'] / 100
                     self.assertAlmostEqual(data['strain'][-1], np.log1p(ue)*100)
                     self.assertAlmostEqual(data['uts_stress'], props['UTS (MPa)']*(1+ue))
-                    self.assertEqual(data['modulus_gpa'], 98 if group == 'Alloy A' else state['modulus_gpa'])
+                    self.assertEqual(data['modulus_gpa'], app.session.uts_settings(group)['modulus_gpa'])
             self.assertEqual(sum(bool(t.showlegend) for t in figure_to_plotly(cs[-1]['figure']).data), 2)
 
             e.PLOT_DPI = 90

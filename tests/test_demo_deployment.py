@@ -1,5 +1,6 @@
 """Deployment examples are synthetic and never touch installation data/output."""
 from contextlib import redirect_stdout
+import asyncio
 from copy import deepcopy
 import io
 import json
@@ -8,19 +9,20 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 
 import ipywidgets as w
 import numpy as np
 
 from migrate_tensile_project import migrate
-from tensile_startup import (DEFAULT_FOLDERS, DEFAULT_SAMPLE_DATA, SETTINGS_NAME, WorkbenchLauncher,
+from tensile.app.startup import (DEFAULT_FOLDERS, DEFAULT_SAMPLE_DATA, SETTINGS_NAME, WorkbenchLauncher,
                              save_folders, save_sample_data_visibility, sample_data_settings)
-from tensile_selection import SAMPLE_GROUP_PREFIX, SAMPLE_ID_PREFIX, valid_specimen_id
-from tensile_property_variants import SPECIMEN_FAMILY
-from tensile_considere import SPECIMEN_FAMILY as CONSIDERE_SPECIMEN
-from tensile_workbench import FAMILIES, PreviewSession, TensileWorkbench, upgrade_legacy_demo_graph
-from workbench_project import ProjectStore, validate_project
+from tensile.data.selection import SAMPLE_GROUP_PREFIX, SAMPLE_ID_PREFIX, valid_specimen_id
+from tensile.plotting.property_variants import SPECIMEN_FAMILY
+from tensile.plotting.considere import SPECIMEN_FAMILY as CONSIDERE_SPECIMEN
+from tensile.app.workbench import FAMILIES, PreviewSession, upgrade_legacy_demo_graph
+from tensile.storage.project import ProjectStore, validate_project
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -34,7 +36,7 @@ class DummyWorkbench:
         return True
 
 
-class DemoDeploymentTests(unittest.TestCase):
+class DemoDeploymentTests(WidgetTestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='tensile-demo-test-')
         self.addCleanup(self.temp.cleanup)
@@ -53,8 +55,8 @@ class DemoDeploymentTests(unittest.TestCase):
         self.assertEqual(set(groups), set(defaults['display_names']))
         self.assertTrue(all(group.startswith(SAMPLE_GROUP_PREFIX) for group in groups))
         self.assertEqual(defaults['new_graph_defaults']['settings']['groups'], [])
-        self.assertFalse(defaults['graphs'][0]['settings']['live_update'])
-        self.assertFalse(defaults['new_graph_defaults']['settings']['live_update'])
+        self.assertNotIn('live_update', defaults['graphs'][0]['settings'])
+        self.assertNotIn('live_update', defaults['new_graph_defaults']['settings'])
         self.assertEqual({key: defaults[key] for key in DEFAULT_FOLDERS}, DEFAULT_FOLDERS)
         target = migrate(self.root)
         personal = deepcopy(json.loads(target.read_text()))
@@ -65,19 +67,19 @@ class DemoDeploymentTests(unittest.TestCase):
         migrate(self.root)
         self.assertEqual(target.read_bytes(), before)
 
-    def test_new_graph_disables_live_preview_even_with_old_personal_template(self):
+    def test_new_and_duplicated_graphs_drop_retired_pause_preference(self):
         target = migrate(self.root)
         personal = json.loads(target.read_text())
-        personal['graphs'][0]['settings']['live_update'] = True
-        personal['new_graph_defaults']['settings']['live_update'] = True
+        personal['graphs'][0]['settings']['live_update'] = False
+        personal['new_graph_defaults']['settings']['live_update'] = False
         target.write_text(json.dumps(personal))
         store = ProjectStore(target, self.root / 'tensile_workbench_defaults.json')
         original = deepcopy(store.data['graphs'][0])
         project = store.add_graph()
-        self.assertFalse(project['graphs'][-1]['settings']['live_update'])
+        self.assertNotIn('live_update', project['graphs'][-1]['settings'])
         self.assertEqual(project['graphs'][0], original)
         duplicate = store.add_graph(template=original)
-        self.assertTrue(duplicate['graphs'][-1]['settings']['live_update'])
+        self.assertNotIn('live_update', duplicate['graphs'][-1]['settings'])
 
     def test_folder_setup_keeps_primary_path_and_saves_hidden_sample_source(self):
         target = migrate(self.root)
@@ -106,7 +108,7 @@ class DemoDeploymentTests(unittest.TestCase):
             from selection_fixture import make_fixture
             make_fixture(folder)
             with redirect_stdout(io.StringIO()):
-                app = TensileWorkbench(folder)
+                app = self.make_workbench(folder)
                 app.sample_data_toggle.value = False
                 app.sample_data_toggle.value = True
             self.assertEqual(set(app.session.files), {'Alloy A'})
@@ -114,17 +116,28 @@ class DemoDeploymentTests(unittest.TestCase):
             self.assertIn('unavailable', app.sample_data_note.value)
 
     def test_fresh_launch_uses_samples_alongside_empty_primary_folder(self):
-        with redirect_stdout(io.StringIO()):
+        async def open_workspace():
             launcher = WorkbenchLauncher(self.root)
             self.assertIsNone(launcher.app)
             launcher.save_button.click()
+            self.assertIsNotNone(launcher.app, launcher.message.value)
+            self.addCleanup(launcher.app.close)
+            deadline = asyncio.get_running_loop().time() + 40
+            while launcher.app._live_scheduler.busy:
+                self.assertLess(asyncio.get_running_loop().time(), deadline)
+                await asyncio.sleep(.01)
+            await asyncio.sleep(.01)
+            return launcher
+        with redirect_stdout(io.StringIO()):
+            launcher = asyncio.run(open_workspace())
         self.assertIsNotNone(launcher.app, launcher.message.value)
         self.assertEqual(launcher.app.session.data_dir, self.root / 'data')
         self.assertTrue(launcher.app.sample_data_toggle.value)
         self.assertEqual(len(launcher.app.group_picker.boxes), 3)
-        self.assertFalse(launcher.app.controls['live_update'].value)
-        self.assertEqual(launcher.app.controls['live_update'].description, 'Live preview (may be very slow)')
-        self.assertEqual(len(launcher.app._results), 0)
+        self.assertNotIn('live_update', launcher.app.controls)
+        self.assertEqual(launcher.app.update_button.description, 'Redraw plots')
+        self.assertEqual({result['state']['family'] for result in launcher.app._results},
+                         set(launcher.app.state()['families']))
         self.assertTrue(all(group.startswith(SAMPLE_GROUP_PREFIX) for group in launcher.app.state()['groups']))
         self.assertFalse(list((self.root / 'data').iterdir()))
         self.assertFalse(list((self.root / 'output').iterdir()))
@@ -144,7 +157,7 @@ class DemoDeploymentTests(unittest.TestCase):
         project_path.write_text(json.dumps(project))
         save_folders(self.root, DEFAULT_FOLDERS)
         with redirect_stdout(io.StringIO()):
-            app = TensileWorkbench(self.root)
+            app = self.make_workbench(self.root)
             app.save_current()
         self.addCleanup(app.close)
         research_records = app.session._load('Alloy A')
@@ -168,7 +181,7 @@ class DemoDeploymentTests(unittest.TestCase):
         self.assertEqual(paths['data_directory'], './data')
         self.assertEqual(paths['output_directory'], './output')
         with redirect_stdout(io.StringIO()):
-            reopened = TensileWorkbench(self.root)
+            reopened = self.make_workbench(self.root)
             reopened.name.value = 'Renamed with samples hidden'
             reopened.save_current()
             reopened.sample_data_toggle.value = True
@@ -184,12 +197,12 @@ class DemoDeploymentTests(unittest.TestCase):
 
     def test_unselected_sample_visibility_keeps_results_without_research_io_or_calculation(self):
         from selection_fixture import make_fixture
-        from tensile_instron import InstronSummaries
+        from tensile.data.instron import InstronSummaries
         make_fixture(self.root)
         save_folders(self.root, DEFAULT_FOLDERS)
         save_sample_data_visibility(self.root, False)
         with redirect_stdout(io.StringIO()):
-            app = TensileWorkbench(self.root)
+            app = self.make_workbench(self.root)
             app.family_boxes['landmark'].value = True
         self.addCleanup(app.close)
         discover = app.session.engine.find_sample_groups
@@ -200,40 +213,38 @@ class DemoDeploymentTests(unittest.TestCase):
         def sample_catalogue(reader, group, *args):
             self.assertTrue(group.startswith(SAMPLE_GROUP_PREFIX))
             return catalogue(reader, group, *args)
-        for live in (False, True):
-            with redirect_stdout(io.StringIO()):
-                app.controls['live_update'].value = live
-                app.update()
-            self.assertTrue(app._results)
-            frames, results = app.tables.frames, app._results
-            records = app.session._load('Alloy A')
-            table_cache = dict(app.session._property_frames)
-            previews = dict(app.session._previews)
-            message = app.status.value
-            with (patch.object(app.session.engine, 'find_sample_groups', side_effect=samples_only),
-                  patch.object(InstronSummaries, 'catalogue', autospec=True, side_effect=sample_catalogue),
-                  patch.object(app.session.engine, 'read_tensile_csv_table', side_effect=AssertionError('CSV reread')) as read,
-                  patch.object(app, '_refresh_properties', side_effect=AssertionError('Property refresh')) as properties,
-                  patch.object(app, 'update', side_effect=AssertionError('Plot refresh')) as plots):
-                for visible in (True, False):
-                    with self.subTest(live=live, visible=visible), redirect_stdout(io.StringIO()):
-                        app.sample_data_toggle.value = visible
-                        self.assertEqual(sample_data_settings(self.root)['show_sample_data'], visible)
-                        self.assertEqual(any(g.startswith(SAMPLE_GROUP_PREFIX) for g in app.group_picker.boxes), visible)
-                        self.assertEqual(app.state()['groups'], ['Alloy A'])
-                        self.assertIs(app.tables.frames, frames)
-                        self.assertIs(app._results, results)
-                        self.assertIs(app.session._load('Alloy A'), records)
-                        self.assertEqual(app.status.value, message)
-                        self.assertFalse(app.export_button.disabled)
-                        self.assertEqual(app._signature, app._current_signature())
-                        for key, value in table_cache.items():
-                            self.assertIs(app.session._property_frames[key], value)
-                        for key, value in previews.items():
-                            self.assertIs(app.session._previews[key], value)
-                read.assert_not_called()
-                properties.assert_not_called()
-                plots.assert_not_called()
+        with redirect_stdout(io.StringIO()):
+            app.update()
+        self.assertTrue(app._results)
+        frames, results = app.tables.frames, app._results
+        records = app.session._load('Alloy A')
+        table_cache = dict(app.session._property_frames)
+        previews = dict(app.session._previews)
+        message = app.status.value
+        with (patch.object(app.session.engine, 'find_sample_groups', side_effect=samples_only),
+              patch.object(InstronSummaries, 'catalogue', autospec=True, side_effect=sample_catalogue),
+              patch.object(app.session.engine, 'read_tensile_csv_table', side_effect=AssertionError('CSV reread')) as read,
+              patch.object(app, '_refresh_properties', side_effect=AssertionError('Property refresh')) as properties,
+              patch.object(app, 'update', side_effect=AssertionError('Plot refresh')) as plots):
+            for visible in (True, False):
+                with self.subTest(visible=visible), redirect_stdout(io.StringIO()):
+                    app.sample_data_toggle.value = visible
+                    self.assertEqual(sample_data_settings(self.root)['show_sample_data'], visible)
+                    self.assertEqual(any(g.startswith(SAMPLE_GROUP_PREFIX) for g in app.group_picker.boxes), visible)
+                    self.assertEqual(app.state()['groups'], ['Alloy A'])
+                    self.assertIs(app.tables.frames, frames)
+                    self.assertIs(app._results, results)
+                    self.assertIs(app.session._load('Alloy A'), records)
+                    self.assertEqual(app.status.value, message)
+                    self.assertFalse(app.export_button.disabled)
+                    self.assertEqual(app._signature, app._current_signature())
+                    for key, value in table_cache.items():
+                        self.assertIs(app.session._property_frames[key], value)
+                    for key, value in previews.items():
+                        self.assertIs(app.session._previews[key], value)
+            read.assert_not_called()
+            properties.assert_not_called()
+            plots.assert_not_called()
 
     def test_hidden_samples_are_not_read_and_names_cannot_merge_with_research(self):
         sample = self.root / 'examples' / 'data' / 'Demo_Ductile' / 'specimen_1.csv'
@@ -265,7 +276,7 @@ class DemoDeploymentTests(unittest.TestCase):
         save_folders(self.root, DEFAULT_FOLDERS)
         before = (self.root / SETTINGS_NAME).read_bytes()
         with redirect_stdout(io.StringIO()):
-            app = TensileWorkbench(self.root)
+            app = self.make_workbench(self.root)
             with patch('tensile_workbench.save_sample_data_visibility', side_effect=OSError('test denied')):
                 app.sample_data_toggle.value = False
         self.assertTrue(app.sample_data_toggle.value)

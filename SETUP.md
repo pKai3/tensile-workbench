@@ -55,7 +55,7 @@ The native launcher requires **macOS 13 or newer** and **Apple Command Line Tool
 
 The installed app uses your existing checkout and Python environment. It is **not a portable copy of the whole workbench**. Git contains `macos/Launcher.swift`, a generic `macos/Info.plist`, the icon and the installer; installation fills in local paths only in the built app. Build/signing is local (ad-hoc), not an Apple-notarised downloadable binary. Keep normal macOS security protections enabled.
 
-After a manual code update or moving the checkout, rerun **Install Tensile Workbench - macOS.command**. It checks the Python environment and refreshes the launcher together. Normal **Check for updates** installs already handle this. The installed launcher is reused when its source and build settings still match, avoiding a Swift rebuild for routine updates. Apple Silicon and Intel Macs build for their own architecture when compilation is needed. Temporary compiler caches are removed after the build, including on failure.
+After a manual code-only update, restart the launcher normally. The package-folder reorganization does not require reinstalling or repairing dependencies. If packages are missing or incompatible, use **Repair dependencies…** to prepare them and refresh the launcher. Older launchers can open the new repair button through **Check for updates** after the source files have been updated. If you move the checkout, or the launcher/update window cannot open, rerun **Install Tensile Workbench - macOS.command**. Normal numbered updates already handle dependencies. The installed launcher is reused when its source and build settings still match, avoiding a Swift rebuild for routine updates. Apple Silicon and Intel Macs build for their own architecture when compilation is needed. Temporary compiler caches are removed after the build, including on failure.
 
 ## Advanced console use
 
@@ -90,7 +90,7 @@ release notes and choose **Install update and restart**; save pending edits firs
 
 The updater downloads the versioned release asset, checks GitHub's SHA-256 digest
 and the package's file hashes, then checks the staged application. If requirements
-changed, it prepares and checks a separate environment before stopping the old
+changed, or the existing environment fails its package check, it prepares and checks a separate environment before stopping the old
 app. It then stops its own server, backs up the existing code/settings, replaces
 only application files, refreshes the launcher and restarts. Other server or
 notebook sessions using the same folder must be closed first. Runtime changes
@@ -144,7 +144,31 @@ delete update folders while their environment is in use**. The ignored
 An explicit `TENSILE_ENV_DIR` still takes priority for command-line launches.
 These update backups are separate from the automatic settings-history vault.
 
-**One-time adoption:** existing users must first close the app, pull/copy this
+### Repair dependencies without reinstalling
+
+Choose **Repair dependencies…** in either desktop launcher or the update window.
+It is available even when you already have the latest version, startup failed
+because of a missing package, or GitHub's release check is unavailable. Repair
+does not need Git or a newer release, but it needs network access to download
+Python packages. Save pending edits before confirming the restart.
+
+Repair creates a fresh environment outside the code folder, installs the current
+code's requirements, and checks package consistency and application imports.
+Only after those checks pass does it stop its own server, select the new
+environment, refresh the launcher and restart. Code, version, Git branch,
+settings and data are preserved. Preparation failure keeps the existing
+environment selected; activation failure restores the previous environment and
+launcher. An interrupted update must be recovered before repair can begin.
+Repair logs and environments use `repair-<version>-<ID>` folders in the update
+storage described above; retain them while their environment is in use.
+
+After pulling code into an existing checkout, an older Mac launcher may not yet
+have the new button. Its **Check for updates** button opens the updated Python
+window, where **Repair dependencies…** is available. Repair refreshes the native
+launcher too. If Python itself or Tcl/Tk is missing and no update window can
+open, use the installer; package repair does not replace the system Python.
+
+**Installations without a built-in updater:** first close the app, pull/copy this
 release's source into the existing code folder and rerun the app installer.
 Preserve personal project/path settings, data and output; do not delete the whole
 folder. Subsequent numbered releases can be installed from the launcher.
@@ -164,7 +188,7 @@ If you use **TENSILE_ENV_DIR**, choose a new external folder for the 3.14 enviro
 
 Before rerunning the installer or pulling code updates, close workbench browser tabs/notebooks and stop their launchers. The installer uses `requirements.txt`, retains already-compatible packages (no blanket upgrade), checks dependency consistency, and registers the **Tensile Workbench** kernel inside that environment. Rerun the installer if the app reports a missing/incompatible dependency. Built-in updates handle dependency changes automatically.
 
-Normal Launch checks installed package versions and saved definitions without importing the entire numerical/UI stack twice. Setup and the explicit `check` command below retain the full import checks. Opening the app still starts a Python kernel, loads the selected groups' property tables and, if Live preview is enabled, calculates the saved plot views. Wait for that first load; refreshing starts a new session and repeats this work.
+Normal Launch checks installed package versions and saved definitions without importing the entire numerical/UI stack twice. Setup and the explicit `check` command below retain the full import checks. Opening the app still starts a Python kernel and loads the selected groups' property tables. If **Auto-update plots** is enabled, saved plot views then update in a separate background process while controls remain available. Wait for the initial workspace load; refreshing starts a new session and repeats this work.
 
 `requirements-windows.txt` is a historical record of the previous Python 3.13 environment and is not used by current installers. Both systems use `requirements.txt`. Exact installed versions are recorded locally in `installed-packages.txt` beside the selected environment; dependency ranges are not a fully locked reproducible environment.
 
@@ -191,9 +215,9 @@ Both systems accept `TENSILE_ENV_DIR` as an **absolute path to the environment i
 - **Windows shortcut does not open:** double-click `Launch Tensile Workbench - Windows.bat` for visible startup errors. Check that the code folder and Python environment still exist, then rerun the app installer. If the control window opens but the server stops, use **View log**. A missing Tcl/Tk component requires modifying the Python installation, not installing a pip package.
 - **Mac command file permission:** if the downloaded ZIP lost executable permissions, open Terminal, type `/bin/zsh `, drag `Install Tensile Workbench - macOS.command` into the window, then press Return. Use the same approach for Launch. If macOS blocks the download with a security warning, review it through the normal macOS approval workflow or ask IT; do not disable Gatekeeper.
 - **Mac Dock app was not installed:** follow the build-tool message above, quit any running Dock app and run Install Tensile Workbench - macOS.command again. A broken or unrecognised app at the destination is not overwritten; preserve or move it deliberately before retrying. Installation prepares the environment and launcher without starting the server.
-- **Network/package failure:** retry the app installer when network access is restored. Packages are installed without a persistent pip download cache; setup uses binary wheels and will report an error instead of starting a lengthy source build. Do not disable certificate verification. For Python.org certificate errors on Mac, follow the Python installer's certificate instructions or ask IT.
+- **Missing/incompatible packages or package-download failure:** use **Repair dependencies…** when network access is available. The current environment stays selected if preparation fails. Packages are installed without a persistent pip download cache; setup uses binary wheels and will report an error instead of starting a lengthy source build. Do not disable certificate verification. For Python.org certificate errors on Mac, follow the Python installer's certificate instructions or ask IT.
 - **Partial installation:** if the environment's Python exists, the installer can retry missing packages. If the interpreter is missing/broken but the directory contains files, it stops instead of overwriting them. Close all workbench sessions; rename that **specific environment folder** as a backup and rerun the app installer. Keep the backup until the replacement works; do not rename/delete research folders.
-- **App fails to load / missing kernel:** close the app, rerun its installer and open it again. The app runs automatically through Voilà using the environment's `python3` kernel. Users do not need to choose a kernel. Advanced notebook access is still available with `python launch_workbench.py --notebook`; in that mode select **Tensile Workbench** and Run All Cells. Kernel registration uses `--sys-prefix`, not a global user kernel. See [IPython's kernel documentation](https://ipython.readthedocs.io/en/stable/install/kernel_install.html).
+- **App fails to load / missing kernel:** use **View log** to identify the error. For dependency/import failures, choose **Repair dependencies…**. The app runs automatically through Voilà using the environment's `python3` kernel. Users do not need to choose a kernel. Advanced notebook access is still available with `python launch_workbench.py --notebook`; in that mode select **Tensile Workbench** and Run All Cells. Kernel registration uses `--sys-prefix`, not a global user kernel. See [IPython's kernel documentation](https://ipython.readthedocs.io/en/stable/install/kernel_install.html).
 - **Cloud-only code:** download the project files locally before launch. The preflight detects macOS cloud-only placeholders where the filesystem exposes them. Data must also be locally accessible when you analyse it.
 - **Invalid definitions:** a validation error never resets or overwrites your JSON. Preserve your file and resolve the reported problem or restore an intentional backup.
 

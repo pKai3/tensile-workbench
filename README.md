@@ -6,6 +6,8 @@ The workbench includes stress–strain curves, work-hardening plots, strength–
 
 Use **Analysis** for plots and specimen review. Each saved analysis contains its selected sample groups, settings, plots and tables. **Saved specimen overrides** lists manual fits, failure endpoints and data-use/exclusion settings across all your specimens and saved analyses. Tick rows to disable, re-enable or remove settings; you do not need to select those groups in the current analysis.
 
+The [implementation plan](IMPLEMENTATION_PLAN.md) records agreed development decisions, current work and completed changes.
+
 ## 1. Install and launch
 
 You need **standard Python 3.14, 64-bit**, a browser, and internet access during setup. Setup scripts support Windows x86-64 and macOS (Apple Silicon or Intel). **If Python is missing, setup offers to download and open the official installer**, then continues after you finish its screens. Manual installation is also supported; see [SETUP.md](SETUP.md#first-use).
@@ -46,6 +48,11 @@ snapshot. Dependency changes use a separate Python environment, so the working
 one remains available. An installation failure restores the previous version;
 an interrupted update offers recovery. A failed/offline update check does not
 prevent using the app.
+
+Use **Repair dependencies…** in the launcher or its update window if packages
+are missing or incompatible. It prepares a fresh environment for the current
+code, checks it, then restarts the app. No newer release is needed; your code,
+saved analyses and data stay in place. Package downloads need internet access.
 
 **Installing this feature for the first time:** close Workbench, copy the release
 ZIP's contents into your existing application folder and rerun the app installer
@@ -121,8 +128,14 @@ and exports retain their original colours and white backgrounds.
 2. **Review the data.** **Specimen properties · tables and calculation inspector** opens expanded. Summary shows group statistics; Specimens shows individual results and check messages. Click a specimen name to inspect its curve, elastic fit and fracture endpoint. Collapse the section when you want more room for plots.
 3. **Resolve questionable results.** Use **Group curve review** to overlay one group's raw specimen curves, or **Group yield fits** for an array of yield-detail plots with each specimen's fitted line and R². Preview and save manual yield-fit or failure-elongation overrides in the inspector when needed. Use **Data use** to exclude an entire specimen or only properties affected by AVE failure. Exclusions are global unless you explicitly select an analysis-only exception. Original data files are not altered.
 4. **Choose plots.** Use the illustrated **Static / Interactive** and **Groups only / With specimens / Both versions** selectors. Click an illustrated card to select or deselect that plot type. Its separate **⚙ Settings** button opens a popup for axes and plot-specific options. Changes save automatically; **Done**, Escape or clicking outside closes it. Hover over **ⓘ** help labels or focus them with the keyboard for a floating explanation; help never expands the page.
-5. **Click Update plots.** Live preview is off by default because recalculation can be slow. Set layout and size in the plot-view area. Static plots can be enlarged; Plotly supports zoom, pan and hover. Interactive zoom-out is bounded by the initial view. Reset zoom restores the selected view.
+5. **Review the plots.** Plots update automatically in every analysis. Updates run in the background with progress on affected plots, and controls remain available. **Redraw plots** is an optional manual redraw or retry. Removing a plot is immediate. Set layout and size in the plot-view area. Static plots can be enlarged; Plotly supports zoom, pan and hover. Interactive zoom-out is bounded by the initial view. Reset zoom restores the selected view.
 6. **Export.** Use **Export plot set** for generated views, optionally with Excel tables. Use **Export tables only** when you do not need plots. Outputs go into analysis-specific subfolders of your chosen output folder.
+
+Opening or restoring an analysis loads its initial specimen tables in the background,
+including when auto-update is paused. Controls remain available while the tables load.
+If a plot update is blocked by changed saved definitions, the plot area shows the reason.
+**Reload analyses** restores the saved settings and replaces unsaved control edits;
+it does not reload the raw data.
 
 ### Which view should I choose?
 
@@ -146,7 +159,7 @@ To plot against a numeric variable, such as shielding-gas CO₂ concentration:
 1. Select sample groups, then expand **Custom variables → Sample groups** below the sample selector/order controls.
 2. Edit variables directly in the table: names in row 1, units in row 2, then sample-group data. **Add variable (column)** creates another column. Leave unknown values blank; `0` is a real value. **Show all sample groups** lets you edit groups outside the current selection. The permanent **Specimen count** variable is described below.
 3. Click **Save all variables** to apply the complete table. Variables are shared across saved analyses.
-4. In the property plot's **Settings**, choose the variable under **X-axis**, switch the desired properties on/off, then **Update plots**. Add more plot variants to compare other variables or property combinations.
+4. In the property plot's **Settings**, choose the variable under **X-axis**, switch the desired properties on/off, and the plots update automatically. Add more plot variants to compare other variables or property combinations.
 
 Numeric X values use their actual spacing in ascending order. Groups with missing values are flagged and omitted from that plot only; groups sharing an X value remain separate, not pooled. Lines connect means, not fitted trends. Statistics, eligibility and ±1 sample SD bars follow the existing property calculations. With **Sample names** as the X-axis, the shared **Sample group order** applies; **X-axis labels · this plot only** provides short labels without renaming groups elsewhere.
 
@@ -261,7 +274,7 @@ manually updating a development checkout:
 
 1. Use **Back up now**, then close the app and stop its launcher. Keep an additional off-device copy of important settings.
 2. Pull the new code, or copy the extracted ZIP contents over the existing application folder. **Do not delete the old folder first**; preserve local settings, data and outputs.
-3. Rerun **Install Tensile Workbench - Windows.bat** or **Install Tensile Workbench - macOS.command** to check dependencies and refresh the desktop launcher, then open the app again. Routine updates through **Check for updates** handle these steps automatically.
+3. Open the launcher normally. Code-only changes, including the package-folder reorganization, reuse the existing environment. If the app reports missing or incompatible packages, choose **Repair dependencies…** in the launcher or **Check for updates** window. Use the app installer if the launcher/update window cannot open, or Python itself needs upgrading. Routine numbered updates handle dependencies automatically.
 
 The Mac app points to the checkout/downloaded folder it was built from; it does not contain another copy of the workbench or Python. If you move that folder, rerun **Install Tensile Workbench - macOS.command** from its new location. The launcher source and icon are shared in Git, but installed app bundles, logs, environments and machine-specific paths are not.
 
@@ -271,15 +284,20 @@ For very old installations where personal definitions were tracked by Git, back 
 
 | Problem | What to try |
 |---|---|
-| Missing Python or dependencies | Rerun the **Install Tensile Workbench** file labelled **Windows** or **macOS** for your computer; it offers Python 3.14 if needed and installs Workbench dependencies |
+| Missing or incompatible packages | Choose **Repair dependencies…** in the launcher or its **Check for updates** window |
+| Missing Python, or launcher cannot open | Rerun the **Install Tensile Workbench** file labelled **Windows** or **macOS** for your computer |
 | Mac will not execute a .command file | See [Mac permission troubleshooting](SETUP.md#troubleshooting) |
 | No groups appear | Check the Data folder, group subfolders and local file availability; click Reload data |
-| Plots did not change after editing settings | Click Update plots; live preview is normally off |
-| Startup or updates are slow | Leave live preview off, select fewer plots, and avoid repeatedly refreshing |
+| Plots did not change after editing settings | Check the local progress/error message; use Redraw plots to retry if needed |
+| Startup or updates are slow | Select fewer plots or fold unneeded plot sections; wait for local progress indicators rather than refreshing the page |
 | Browser requests a token | Use the full current URL printed by Launch |
 | Settings report a save conflict | Close other sessions editing the same project; retain your settings backup |
 
 The service runs locally on **127.0.0.1**. Keep one editing session per project and do not expose the local server directly to the internet. Advanced setup and optional notebook access are covered in [SETUP.md](SETUP.md) and the [Workbench Guide](WORKBENCH_GUIDE.md#advanced-notebook-mode).
+
+## Development
+
+Application implementations are grouped under `tensile/`. See the [source-layout and compatibility guide](docs/development.md); the [implementation plan](IMPLEMENTATION_PLAN.md) remains the record of agreed work.
 
 ## Licence and copyright
 

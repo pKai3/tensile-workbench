@@ -5,21 +5,22 @@ import io
 from pathlib import Path
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import Mock, patch
 
 import ipywidgets as w
 import numpy as np
 
 from selection_fixture import make_fixture
-from tensile_comparison import relative_comparison
-from tensile_group_review import GroupCurveReview
-from tensile_selection import DATA_MODES, curve_allowed, property_allowed
-from tensile_tables import specimen_table_data, specimen_export_frame
-from tensile_workbench import PreviewSession, TensileWorkbench
-from workbench_project import validate_project
+from tensile.ui.comparison import relative_comparison
+from tensile.ui.group_review import GroupCurveReview
+from tensile.data.selection import DATA_MODES, curve_allowed, property_allowed
+from tensile.ui.tables import specimen_table_data, specimen_export_frame
+from tensile.app.workbench import PreviewSession
+from tensile.storage.project import validate_project
 
 
-class LandmarkReviewTests(unittest.TestCase):
+class LandmarkReviewTests(WidgetTestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='landmark-review-synthetic-')
         self.addCleanup(self.temp.cleanup)
@@ -274,7 +275,7 @@ class LandmarkReviewTests(unittest.TestCase):
 
     def test_app_refresh_and_global_graph_override_roundtrip(self):
         with redirect_stdout(io.StringIO()):
-            app = TensileWorkbench(self.root)
+            app = self.make_workbench(self.root)
             self.addCleanup(app.tables.clear)
             view = app.tables.group_review
             view.view.value = 'aligned'

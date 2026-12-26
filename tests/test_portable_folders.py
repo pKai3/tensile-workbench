@@ -8,6 +8,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import Mock, patch
 
 import ipywidgets as w
@@ -15,9 +16,9 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from tensile_startup import (DEFAULT_FOLDERS, SETTINGS_NAME, WorkbenchLauncher,
+from tensile.app.startup import (DEFAULT_FOLDERS, SETTINGS_NAME, WorkbenchLauncher,
                                 resolve_folder, save_folders, validate_folders)
-from tensile_workbench import PreviewSession, TensileWorkbench
+from tensile.app.workbench import PreviewSession
 import launch_workbench
 from migrate_tensile_project import migrate
 import launch_workbench_windows as windows
@@ -32,7 +33,7 @@ class DummyWorkbench:
         return True
 
 
-class FolderTests(unittest.TestCase):
+class FolderTests(WidgetTestCase):
     def test_stable_project_migration_preserves_saved_graphs(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder).resolve()
@@ -193,7 +194,7 @@ class FolderTests(unittest.TestCase):
                            '\n'.join(f'{i},{strain},{stress}' for i, (strain, stress) in enumerate(zip(x,y))))
             raw_before = raw.read_bytes()
             with patch.object(PreviewSession, 'render', side_effect=AssertionError('No plots')), redirect_stdout(io.StringIO()):
-                app = TensileWorkbench(root, data_dir=data, output_dir=output)
+                app = self.make_workbench(root, data_dir=data, output_dir=output)
                 destination = app.session.export_properties(app.state(), app._current()['definition'])
                 app.session.set_project(deepcopy(app.store.data))
                 self.assertEqual(app.session.output_root(), output)

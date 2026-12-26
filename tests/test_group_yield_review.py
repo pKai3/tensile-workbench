@@ -2,9 +2,11 @@
 from contextlib import redirect_stdout
 from copy import deepcopy
 import io
+import re
 from pathlib import Path
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import Mock
 
 import ipywidgets as w
@@ -12,13 +14,12 @@ import numpy as np
 
 from selection_fixture import make_fixture
 from test_specimen_inspector import bilinear_record
-from tensile_inspector import inspection_figure
-from tensile_properties import specimen_calculation
-from tensile_workbench import TensileWorkbench
-from tensile_yield_review import FIT_LAYERS, GroupYieldReview, fit_review_exclusion_label, yield_fit_figure
+from tensile.ui.inspector import inspection_figure
+from tensile.analysis.properties import specimen_calculation
+from tensile.ui.yield_review import FIT_LAYERS, GroupYieldReview, fit_review_exclusion_label, yield_fit_figure
 
 
-class YieldFigureTests(unittest.TestCase):
+class YieldFigureTests(WidgetTestCase):
     def test_current_fit_traces_and_r_squared_match_inspector_including_manual_fit(self):
         for manual in (False, True):
             with self.subTest(manual=manual):
@@ -36,9 +37,10 @@ class YieldFigureTests(unittest.TestCase):
                 full_traces = {t.meta['inspector_layer']: t for t in reference.data}
                 self.assertEqual({t.meta['inspector_layer'] for t in grid.data}, FIT_LAYERS)
                 for trace in grid.data:
-                    if trace.meta['inspector_layer'] != 'measured':
+                    if trace.meta['inspector_layer'] not in ('measured', 'analysis_curve'):
                         np.testing.assert_array_equal(trace.x, full_traces[trace.meta['inspector_layer']].x)
                         np.testing.assert_array_equal(trace.y, full_traces[trace.meta['inspector_layer']].y)
+                self.assertNotIn('analysis_curve', full_traces)
                 self.assertIn(f"R² = {before['Elastic fit R2']:.5f}", grid.layout.annotations[-1].text)
                 self.assertEqual(calc['properties']['Fitted E (GPa)'], before['Fitted E (GPa)'])
                 self.assertEqual(calc['properties']['Fit method'], 'Manual line' if manual else 'Automatic')
@@ -84,7 +86,35 @@ class YieldFigureTests(unittest.TestCase):
         self.assertNotIn('elastic_fit', {t.meta['inspector_layer'] for t in figure.data})
 
 
-class YieldReviewTests(unittest.TestCase):
+class YieldReviewTests(WidgetTestCase):
+    def test_uts_warning_stays_compact_and_complete_in_every_view(self):
+        from tensile.storage.settings import uts_processing
+        x = np.linspace(0, 10, 1001)
+        record = dict(specimen_id='Group/rising.csv', source_file='Group/rising.csv', sample='Rising specimen',
+                      strain_pct=x, stress_mpa=50*x)
+        row = dict(id=record['specimen_id'], group='Group', sample=record['sample'],
+                   included=True, mode='all')
+        review = GroupYieldReview(w, Mock(return_value=[record]),
+                                  get_uts_settings=lambda group=None: uts_processing({}))
+        self.addCleanup(review.clear)
+        review.set_rows([row])
+        review.set_active(True)
+        for extent in ('zoom', 'focus', 'full'):
+            with self.subTest(extent=extent):
+                review.uts_extent.value = extent
+                heading = review.grid.children[0].children[0]
+                html = heading.value
+                visible = re.sub(r'<div class="tw-help-content" hidden>.*?</div>', '', html)
+                self.assertIn('UTS estimate', visible)
+                self.assertIn('Calc UTS', visible)
+                self.assertIn('Maximum-stress fallback:', html)
+                self.assertIn('necking is not confirmed', html)
+                self.assertNotIn('Maximum-stress fallback:', visible)
+                self.assertIn('tabindex="0" role="button"', html)
+                self.assertIsNone(heading.layout.height)
+                self.assertEqual(heading.layout.overflow, 'visible')
+                self.assertTrue(review.entries[0]['calculation']['fit']['review_reasons'])
+
     def test_fit_badges_distinguish_partial_and_property_exclusions(self):
         cases = {
             ('exclude', False, False): ('Excluded', 'Excluded'),
@@ -149,7 +179,7 @@ class YieldReviewTests(unittest.TestCase):
             root = Path(directory)
             make_fixture(root)
             with redirect_stdout(io.StringIO()):
-                app = TensileWorkbench(root)
+                app = self.make_workbench(root)
                 before = (root / 'tensile_workbench.project.json').read_bytes()
                 self.addCleanup(app.tables.clear)
                 view = app.tables.yield_review

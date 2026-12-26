@@ -1,11 +1,12 @@
 """Spreadsheet-style clipboard edits and portable plot labels; synthetic only."""
 from copy import deepcopy
 import unittest
-from tensile_variable_table import paste_cells
-from tensile_variables import plot_text, property_chart_title
+from tests.widget_fixture import WidgetTestCase
+from tensile.ui.variable_table import paste_cells
+from tensile.storage.variables import plot_text, property_chart_title
 
 
-class VariableClipboardTests(unittest.TestCase):
+class VariableClipboardTests(WidgetTestCase):
     def setUp(self):
         self.columns = [dict(id='gas', name='Gas', unit='%', values={'A': '1', 'B': '2', 'Hidden': '9'})]
         self.groups = ['A', 'B']

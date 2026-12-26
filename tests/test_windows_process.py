@@ -7,12 +7,13 @@ import sys
 import tempfile
 import time
 import unittest
+from tests.widget_fixture import WidgetTestCase
 
 from tools.windows_process import SingleInstance, WindowsJob
 
 
 @unittest.skipUnless(sys.platform == 'win32', 'Requires native Windows process APIs')
-class NativeWindowsProcessTests(unittest.TestCase):
+class NativeWindowsProcessTests(WidgetTestCase):
     def test_duplicate_control_windows_share_only_their_checkout_mutex(self):
         first = SingleInstance('test-' + str(os.getpid()))
         second = SingleInstance('test-' + str(os.getpid()))

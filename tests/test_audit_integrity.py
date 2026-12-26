@@ -5,19 +5,20 @@ import io
 from pathlib import Path
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 import numpy as np
 import pandas as pd
 
 from selection_fixture import make_fixture
-from tensile_workbench import PreviewSession, TensileWorkbench
-from tensile_selection import DATA_MODES, discover_sample_groups
-from tensile_tables import specimen_export_frame, property_column, property_table_sources, import_status_notice
-from tensile_locations import LOCATION, SPECIMEN_COUNT, location_details
-from tensile_property_variants import SPECIMEN_FAMILY
-from tensile_fracture import prepared_points, fracture_curve
+from tensile.app.workbench import PreviewSession
+from tensile.data.selection import DATA_MODES, discover_sample_groups
+from tensile.ui.tables import specimen_export_frame, property_column, property_table_sources, import_status_notice
+from tensile.storage.locations import LOCATION, SPECIMEN_COUNT, location_details
+from tensile.plotting.property_variants import SPECIMEN_FAMILY
+from tensile.analysis.fracture import prepared_points, fracture_curve
 
 
-class AuditIntegrityTests(unittest.TestCase):
+class AuditIntegrityTests(WidgetTestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='audit-integrity-synthetic-')
         self.addCleanup(self.temp.cleanup)
@@ -56,7 +57,7 @@ class AuditIntegrityTests(unittest.TestCase):
         self.assertEqual(frames['tensile_samples'].Included.sum(), 2)
         self.assertEqual(frames['tensile_samples'].Checks.str.contains('Duplicate export').sum(), 2)
         self.assertEqual(frames['import_summary'].iloc[0]['Duplicate candidates'], 2)
-        from tensile_inspector import inspection_checks
+        from tensile.ui.inspector import inspection_checks
         payload = session.specimen_inspection(state, spec, copy.relative_to(self.root / 'data').as_posix())
         self.assertIn('Duplicate export', inspection_checks(payload))
         self.assertTrue(payload['withheld'])
@@ -115,7 +116,7 @@ class AuditIntegrityTests(unittest.TestCase):
         issues = pd.read_excel(next(directory.glob('*results.xlsx')), sheet_name='Import issues')
         self.assertEqual(len(issues), 3)
         with redirect_stdout(io.StringIO()):
-            app = TensileWorkbench(self.root)
+            app = self.make_workbench(self.root)
         self.addCleanup(app.tables.clear)
         self.assertIn('3 import review items', app.fit_warning.value)
         self.assertFalse(app.table_export_button.disabled)
@@ -160,7 +161,7 @@ class AuditIntegrityTests(unittest.TestCase):
         frames = session.property_tables(state, spec)
         row = frames['tensile_samples'].loc[frames['tensile_samples']['Sample'].eq(record['sample'])].iloc[0]
         self.assertNotIn('Strain reverses', row['Checks'])
-        from tensile_inspector import inspection_summary, inspection_checks
+        from tensile.ui.inspector import inspection_summary, inspection_checks
         payload = session.specimen_inspection(state, spec, record['specimen_id'])
         self.assertNotIn('Strain reverses', inspection_checks(payload))
         self.assertIn('Strain reverses', inspection_summary(payload))
@@ -209,7 +210,7 @@ class AuditIntegrityTests(unittest.TestCase):
         samples = frames['tensile_samples']
         self.assertTrue(samples['Gauge model note'].str.contains('EL will be lower').all())
         self.assertEqual(samples['Checks'].tolist(), baseline['Checks'].tolist())
-        from tensile_inspector import inspection_summary, inspection_checks
+        from tensile.ui.inspector import inspection_summary, inspection_checks
         payload = session.specimen_inspection(state, spec, samples.iloc[0]['Specimen ID'])
         self.assertIn('<b>Note:</b> Target gauge', inspection_summary(payload))
         self.assertNotIn('Target gauge exceeds', inspection_checks(payload))
@@ -218,7 +219,7 @@ class AuditIntegrityTests(unittest.TestCase):
         self.assertIn('Missing gauge length', inspection_checks(payload))
 
     def test_ambiguous_representative_override_requires_exact_identity(self):
-        from tensile_core import choose_representative_curve
+        from tensile.analysis.core import choose_representative_curve
         records = [{'source_file': f'Group/{folder}/same.csv', 'sample': 'same',
                     'specimen_id': f'Group/{folder}/same.csv', 'failure_elongation_pct': 10.}
                    for folder in ('one', 'two')]
@@ -227,7 +228,7 @@ class AuditIntegrityTests(unittest.TestCase):
         self.assertIs(choose_representative_curve('Group', records, 'Group/two/same.csv'), records[1])
 
     def test_equal_recorded_peak_span_is_preserved_in_the_audit(self):
-        from tensile_properties import specimen_calculation
+        from tensile.analysis.properties import specimen_calculation
         session, _, _ = self.session()
         record = session._load('Alloy A')[0]
         acquisition = record['_acquisition']

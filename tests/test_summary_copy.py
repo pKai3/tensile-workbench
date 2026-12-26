@@ -5,18 +5,19 @@ from contextlib import redirect_stdout
 from pathlib import Path
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 
 import ipywidgets as w
 import pandas as pd
 
 from selection_fixture import make_fixture
-from tensile_summary_copy import SummaryCopyTable, summary_copy_rows
-from tensile_tables import PropertyTablesView, summary_copy_frame, summary_wide
-from tensile_workbench import PreviewSession
+from tensile.ui.summary_copy import SummaryCopyTable, summary_copy_rows
+from tensile.ui.tables import PropertyTablesView, summary_copy_frame, summary_wide
+from tensile.app.workbench import PreviewSession
 from test_summary_alignment import summary_fixture
 
 
-class SummaryCopyTests(unittest.TestCase):
+class SummaryCopyTests(WidgetTestCase):
     def test_reconstruct_replaces_only_elongation_source_columns(self):
         wide = summary_wide(summary_fixture())
         compact = summary_copy_frame(wide)

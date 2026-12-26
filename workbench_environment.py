@@ -60,17 +60,104 @@ def check_project_files(root):
     if (root / '.tensile-update.lock').exists():
         raise RuntimeError('An update is in progress or needs recovery. Open Check for updates '
                            'in the desktop launcher to restore the previous version before starting.')
-    required = ('tensile_workbench.ipynb', 'tensile_workbench.py', 'tensile_core.py',
-                'tensile_display.py', 'tensile_plot_theme.py',
-                'tensile_plot_view.py', 'tensile_plot_picker.py', 'tensile_group_picker.py', 'tensile_moves.py', 'tensile_move_review.py', 'tensile_overrides.py', 'tensile_override_view.py', 'tensile_plotly.py', 'tensile_group_plot.py', 'tensile_group_review.py', 'tensile_comparison.py', 'tensile_colors.py', 'tensile_properties.py', 'tensile_uts.py', 'tensile_filters.py',
-                'tensile_instron.py', 'tensile_instron_pdf.py', 'tensile_columns.py', 'tensile_tables.py', 'tensile_gauge.py', 'tensile_fracture.py', 'tensile_exports.py', 'tensile_selection.py', 'tensile_specimens.py', 'tensile_inspector.py', 'tensile_fit.py', 'tensile_startup.py',
-                'workbench_project.py', 'workbench_backups.py', 'tensile_backup_ui.py', 'migrate_tensile_project.py', 'launch_workbench.py',
-                'workbench_environment.py', 'workbench_app.py', 'workbench_server.py',
-                'tensile_activity.py', 'tensile_page_layout.py', 'tensile_order.py', 'tensile_variables.py', 'tensile_variable_table.py', 'tensile_property_variants.py', 'tensile_specimen_plot.py', 'tensile_specimen_charts.py', 'tensile_locations.py', 'tensile_settings.py',
-                'web/templates/index.html.j2', 'web/templates/spinner.macro.html.j2',
-                'web/static/tensile-favicon.svg', 'web/static/tensile-loading.svg',
-                'web/static/tensile-theme.css', 'web/static/tensile-theme.js',
-                'tensile_workbench_defaults.json', 'requirements.txt')
+    required = (
+        'tensile_workbench.ipynb',
+        'tensile_workbench.py',
+        'tensile_core.py',
+        'tensile_startup.py',
+        'migrate_tensile_project.py',
+        'launch_workbench.py',
+        'workbench_environment.py',
+        'workbench_app.py',
+        'workbench_server.py',
+        'web/templates/index.html.j2',
+        'web/templates/spinner.macro.html.j2',
+        'web/static/tensile-favicon.svg',
+        'web/static/tensile-loading.svg',
+        'web/static/tensile-theme.css',
+        'web/static/tensile-theme.js',
+        'tensile_workbench_defaults.json',
+        'requirements.txt',
+        'tensile/__init__.py',
+        'tensile/_compat.py',
+        'tensile/_module_map.py',
+        'tensile/analysis/__init__.py',
+        'tensile/analysis/core.py',
+        'tensile/analysis/curve_fit.py',
+        'tensile/analysis/filters.py',
+        'tensile/analysis/fit.py',
+        'tensile/analysis/fracture.py',
+        'tensile/analysis/gauge.py',
+        'tensile/analysis/group_significance.py',
+        'tensile/analysis/landmark_fit.py',
+        'tensile/analysis/measured_properties.py',
+        'tensile/analysis/properties.py',
+        'tensile/analysis/reduction_area.py',
+        'tensile/analysis/units.py',
+        'tensile/analysis/uts.py',
+        'tensile/app/__init__.py',
+        'tensile/app/startup.py',
+        'tensile/app/workbench.py',
+        'tensile/data/__init__.py',
+        'tensile/data/columns.py',
+        'tensile/data/instron.py',
+        'tensile/data/instron_pdf.py',
+        'tensile/data/moves.py',
+        'tensile/data/selection.py',
+        'tensile/data/sources.py',
+        'tensile/data/specimens.py',
+        'tensile/paths.py',
+        'tensile/plotting/__init__.py',
+        'tensile/plotting/colors.py',
+        'tensile/plotting/considere.py',
+        'tensile/plotting/display.py',
+        'tensile/plotting/exports.py',
+        'tensile/plotting/group_plot.py',
+        'tensile/plotting/plot_theme.py',
+        'tensile/plotting/plotly.py',
+        'tensile/plotting/property_variants.py',
+        'tensile/plotting/specimen_charts.py',
+        'tensile/plotting/specimen_plot.py',
+        'tensile/runtime/__init__.py',
+        'tensile/runtime/background.py',
+        'tensile/runtime/cache.py',
+        'tensile/runtime/folder_watch.py',
+        'tensile/runtime/live_plots.py',
+        'tensile/runtime/ui_tasks.py',
+        'tensile/runtime/widget_lifecycle.py',
+        'tensile/storage/__init__.py',
+        'tensile/storage/backups.py',
+        'tensile/storage/locations.py',
+        'tensile/storage/order.py',
+        'tensile/storage/overrides.py',
+        'tensile/storage/project.py',
+        'tensile/storage/settings.py',
+        'tensile/storage/variables.py',
+        'tensile/ui/__init__.py',
+        'tensile/ui/activity.py',
+        'tensile/ui/backup_ui.py',
+        'tensile/ui/comparison.py',
+        'tensile/ui/exclusion_impact.py',
+        'tensile/ui/group_appearance.py',
+        'tensile/ui/group_picker.py',
+        'tensile/ui/group_review.py',
+        'tensile/ui/header.py',
+        'tensile/ui/help.py',
+        'tensile/ui/inspector.py',
+        'tensile/ui/move_review.py',
+        'tensile/ui/override_view.py',
+        'tensile/ui/page_layout.py',
+        'tensile/ui/plot_gallery.py',
+        'tensile/ui/plot_picker.py',
+        'tensile/ui/plot_view.py',
+        'tensile/ui/popup.py',
+        'tensile/ui/reduction_area_view.py',
+        'tensile/ui/source_ui.py',
+        'tensile/ui/summary_copy.py',
+        'tensile/ui/tables.py',
+        'tensile/ui/variable_table.py',
+        'tensile/ui/yield_review.py',
+    )
     unavailable = []
     for name in required:
         try:
@@ -182,10 +269,13 @@ for line in (root / 'requirements.txt').read_text(encoding='utf-8').splitlines()
     requirement = Requirement(line)
     if requirement.marker and not requirement.marker.evaluate():
         continue
-    actual = importlib.metadata.version(requirement.name)
+    try:
+        actual = importlib.metadata.version(requirement.name)
+    except importlib.metadata.PackageNotFoundError:
+        raise RuntimeError(f'Missing dependency: {requirement.name}. Choose Repair dependencies in the launcher, or rerun the app installer.') from None
     if actual not in requirement.specifier:
-        raise RuntimeError(f'{requirement.name} {actual} does not satisfy {requirement}; rerun the app installer.')
-from workbench_project import validate_project, decode_project
+        raise RuntimeError(f'{requirement.name} {actual} does not satisfy {requirement}. Choose Repair dependencies in the launcher, or rerun the app installer.')
+from tensile.storage.project import validate_project, decode_project
 personal_recovery = False
 for name in ('tensile_workbench_defaults.json', 'tensile_workbench.project.json'):
     path = root / name
@@ -212,8 +302,8 @@ CHECK = PREFLIGHT_CHECK + r'''
 import importlib
 for module in ('numpy', 'pandas', 'matplotlib', 'openpyxl', 'ipywidgets',
                'jupyterlab', 'voila', 'ipykernel', 'plotly', 'anywidget', 'pdfplumber',
-               'tensile_core', 'tensile_properties', 'tensile_uts', 'tensile_instron', 'tensile_tables',
-               'tensile_plotly', 'tensile_plot_view', 'tensile_workbench', 'tensile_startup',
+               'tensile.analysis.core', 'tensile.analysis.properties', 'tensile.analysis.uts', 'tensile.data.instron', 'tensile.ui.tables',
+               'tensile.plotting.plotly', 'tensile.ui.plot_view', 'tensile.app.workbench', 'tensile.app.startup',
                'workbench_server'):
     importlib.import_module(module)
 print('Dependencies and imports OK. Personal settings need recovery; no data processed.' if personal_recovery else

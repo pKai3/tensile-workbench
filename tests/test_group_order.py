@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 
 import matplotlib
@@ -17,16 +18,16 @@ import ipywidgets as widgets
 
 from selection_fixture import make_fixture
 from test_relative_comparison import frames as comparison_frames
-from tensile_comparison import ComparisonView
-from tensile_exports import export_results
-from tensile_moves import forget_group, references, graph_blocks
-from tensile_order import ordered_groups, sort_group_frame
-from tensile_plotly import figure_to_plotly
-from tensile_workbench import TensileWorkbench
-from workbench_project import validate_project
+from tensile.ui.comparison import ComparisonView
+from matplotlib.colors import to_hex
+from tensile.plotting.exports import export_results
+from tensile.data.moves import forget_group, references, graph_blocks
+from tensile.storage.order import ordered_groups, sort_group_frame
+from tensile.plotting.plotly import figure_to_plotly
+from tensile.storage.project import validate_project
 
 
-class GroupOrderTests(unittest.TestCase):
+class GroupOrderTests(WidgetTestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix='group-order-synthetic-')
         self.addCleanup(temp.cleanup)
@@ -35,7 +36,7 @@ class GroupOrderTests(unittest.TestCase):
         for group in ('Batch/Alloy Z', 'Reference/Control'):
             shutil.copytree(self.root / 'data/Alloy A', self.root / 'data' / group)
         with redirect_stdout(io.StringIO()):
-            self.app = TensileWorkbench(self.root)
+            self.app = self.make_workbench(self.root)
             self.app.controls['groups'].value = ('Alloy A', 'Batch/Alloy Z', 'Reference/Control')
         self.session = self.app.session
         self.order = ['Reference/Control', 'Alloy A', 'Batch/Alloy Z']
@@ -96,7 +97,7 @@ class GroupOrderTests(unittest.TestCase):
                 self.assertEqual(self.app._current()['settings']['group_order'], expected)
                 saved = json.loads(self.app.store.path.read_text())
                 self.assertTrue(all('properties_by_group_order' not in g['settings'] for g in graph_blocks(saved)))
-                reopened = TensileWorkbench(self.root)
+                reopened = self.make_workbench(self.root)
                 self.assertEqual(reopened.state()['group_order'], expected)
 
     def test_triple_plot_uses_shared_order_and_invalidates_its_cached_figure(self):
@@ -135,7 +136,7 @@ class GroupOrderTests(unittest.TestCase):
                          ('Alloy A', 'Batch/Alloy Z', 'Reference/Control'))
         self.assertEqual(self.session.color_map(self.app.state(), {}), colors)
         with redirect_stdout(io.StringIO()):
-            reopened = TensileWorkbench(self.root)
+            reopened = self.make_workbench(self.root)
             reopened.controls['groups'].value = ('Alloy A',)
             reopened.controls['groups'].value = ('Alloy A', 'Batch/Alloy Z', 'Reference/Control')
         self.assertEqual(list(reopened.display_order_select.options), self.order)
@@ -207,7 +208,7 @@ class GroupOrderTests(unittest.TestCase):
         for family in families:
             for show in (False, True):
                 with self.subTest(family=family, show=show), redirect_stdout(io.StringIO()):
-                    state = self.state(family=family, show_individuals=show)
+                    state = self.state(family=family, show_individuals=show, color_palette='pastel_orchard')
                     before = self.session.render({**state, 'group_order': []})['figure']
                     after = self.session.render(state)['figure']
                     expected = [self.session.engine.get_display_name(g) for g in self.order]
@@ -217,7 +218,12 @@ class GroupOrderTests(unittest.TestCase):
                     actual = [group_of(label) for label in labels]
                     self.assertEqual(actual, [g for g in expected for _ in range(2)]
                                      if family == 'work_hardening_comparison' else expected)
-                    traces = [t for t in figure_to_plotly(after).data if t.showlegend]
+                    chart = figure_to_plotly(after)
+                    colours = self.session.color_map(state, self.app._current()['definition'])
+                    self.assertTrue(all(trace.line.color in set(colours.values()) for trace in chart.data))
+                    if show:
+                        self.assertTrue(any(trace.opacity is not None and trace.opacity < 1 for trace in chart.data))
+                    traces = [t for t in chart.data if t.showlegend]
                     traces.sort(key=lambda trace: trace.legendrank)
                     self.assertEqual([group_of(t.name) for t in traces], actual)
                     def curves(fig):
@@ -229,10 +235,13 @@ class GroupOrderTests(unittest.TestCase):
                         np.testing.assert_array_equal(old[label].get_xdata(), new[label].get_xdata())
                         np.testing.assert_array_equal(old[label].get_ydata(), new[label].get_ydata())
                         self.assertEqual(old[label].get_color(), new[label].get_color())
+                        group = next(g for g in self.order if self.session.engine.get_display_name(g) == group_of(label))
+                        self.assertEqual(to_hex(new[label].get_color()), colours[group])
         self.assertFalse((self.root / 'output').exists())
 
+class GroupOrderValidationTests(WidgetTestCase):
     def test_old_definitions_and_invalid_saved_order(self):
-        project = deepcopy(self.app.store.data)
+        project = json.loads((Path(__file__).resolve().parents[1] / 'tensile_workbench_defaults.json').read_text())
         project['graphs'][0]['settings'].pop('group_order', None)
         validate_project(project)
         for invalid in (None, 'Alloy', ['A', 'A'], [''], [1]):

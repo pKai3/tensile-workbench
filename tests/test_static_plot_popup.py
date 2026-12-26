@@ -1,9 +1,10 @@
 """The static plot gallery opens a fitted modal without changing plot results."""
 import unittest
+from tests.widget_fixture import WidgetTestCase
 
 import ipywidgets as w
 
-from tensile_plot_view import PlotView
+from tensile.ui.plot_view import PlotView
 
 
 class Figure:
@@ -11,7 +12,7 @@ class Figure:
         return (6, 4)
 
 
-class StaticPlotPopupTests(unittest.TestCase):
+class StaticPlotPopupTests(WidgetTestCase):
     def test_fitted_popup_switches_and_returns_to_gallery(self):
         view = PlotView(w, w.Dropdown(options=[1, 2], value=1),
                         w.IntSlider(value=640, min=300, max=1200))

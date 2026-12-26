@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 from xml.etree import ElementTree
 from zipfile import ZipFile
@@ -14,11 +15,11 @@ from openpyxl import load_workbook
 from openpyxl.utils.exceptions import IllegalCharacterError
 from openpyxl.worksheet._writer import ALL_TEMP_FILES
 
-from tensile_exports import write_workbook
-from tensile_fit import fit_display_places
+from tensile.plotting.exports import write_workbook
+from tensile.analysis.fit import fit_display_places
 
 
-class ExportWriterTests(unittest.TestCase):
+class ExportWriterTests(WidgetTestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix='excel-writer-synthetic-')
         self.addCleanup(temp.cleanup)

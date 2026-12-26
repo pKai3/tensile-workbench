@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 import zipfile
 
@@ -50,7 +51,7 @@ def archive(path, contents, number='1.1.0', value=None):
     return value
 
 
-class UpdateFixture(unittest.TestCase):
+class UpdateFixture(WidgetTestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix='tensile updates & spaces ')
         self.addCleanup(temporary.cleanup)
@@ -337,7 +338,8 @@ class UpdateTests(UpdateFixture):
              patch.object(updates, 'run_logged') as run:
             plan = updates.prepare_update(self.root, {'version': '1.1.0'}, self.folder)
         self.assertEqual(plan['environment'], str(self.folder))
-        self.assertEqual(len(run.call_args_list), 1)
+        self.assertEqual(len(run.call_args_list), 2)
+        self.assertEqual(run.call_args_list[0].args[0][1:3], ['-c', environment.QUICK_CHECK])
         self.assertEqual(run.call_args.args[0][-1], 'check')
         self.assertEqual(updates.installed_version(self.root), '1.0.0')
         self.assertFalse((self.root / updates.POINTER).exists())
@@ -427,7 +429,7 @@ class UpdateTests(UpdateFixture):
              patch.object(updates, 'run_logged') as run:
             plan = updates.prepare_update(self.root, {'version': '1.1.0'}, self.folder)
             self.assertEqual(plan['environment'], str(self.folder))
-            self.assertEqual(len(run.call_args_list), 1)  # No dependency reinstall for line endings.
+            self.assertEqual(len(run.call_args_list), 2)  # Package preflight and full check; no reinstall.
             self.assertEqual(plan['baseline']['files']['app.py']['sha256'], updates.sha256(original))
             updates.apply_update(plan)
             updates.rollback_update(plan)
@@ -458,6 +460,34 @@ class UpdateTests(UpdateFixture):
         updates.write_json(bridge.directory / 'error.json', {'message': 'Tcl/Tk is unavailable.'})
         self.assertEqual(bridge.error(), 'Tcl/Tk is unavailable.')
         self.assertEqual(bridge.error(), '')
+
+    def test_launcher_can_open_repair_without_analysis_packages(self):
+        from unittest.mock import Mock
+        with patch.object(update_bridge, 'update_directory', return_value=self.base / 'sessions'):
+            bridge = update_bridge.UpdateBridge(self.root, self.folder)
+        with patch.object(update_bridge.subprocess, 'Popen', return_value=Mock()) as spawn:
+            bridge.open(repair=True)
+        arguments = spawn.call_args.args[0]
+        self.assertIn('--repair', arguments)
+        self.assertIn('--session', arguments)
+
+    def test_repair_command_reaches_dialog(self):
+        session = self.base / 'session.json'
+        with patch.object(update_workbench, 'show_dialog', return_value=0) as dialog:
+            self.assertEqual(update_workbench.main(['dialog', '--session', str(session), '--repair']), 0)
+        dialog.assert_called_once_with(session, repair=True)
+
+    def test_repair_bootstrap_preserves_session_and_flag(self):
+        session = self.base / 'session.json'
+        candidate = '/synthetic/python3.14'
+        # Import failure is handled before any Tk window is created.
+        with patch.dict(sys.modules, {'tkinter': None}), \
+             patch.object(update_workbench, 'mac_dialog_python', return_value=candidate), \
+             patch.object(update_workbench.os, 'execv', side_effect=SystemExit) as execute:
+            with self.assertRaises(SystemExit):
+                update_workbench.show_dialog(session, repair=True)
+        execute.assert_called_once_with(candidate, [candidate, str(Path(update_workbench.__file__).resolve()),
+                                                   'dialog', '--session', str(session), '--repair'])
 
     def test_dependency_changes_build_separate_environment(self):
         path = self.base / 'dependencies.zip'
@@ -508,6 +538,18 @@ class UpdateTests(UpdateFixture):
         updates.assert_no_servers(self.root)
 
     def test_dialog_installs_synthetic_release_through_real_button(self):
+        self.exercise_dialog('update')
+
+    def test_up_to_date_dialog_repairs_through_real_button(self):
+        self.exercise_dialog('repair')
+
+    def test_direct_repair_does_not_need_release_check(self):
+        self.exercise_dialog('direct-repair')
+
+    def test_failed_release_check_still_allows_repair(self):
+        self.exercise_dialog('offline-repair')
+
+    def exercise_dialog(self, mode):
         try:
             import tkinter as tk
             window = tk.Tk()
@@ -532,7 +574,7 @@ class UpdateTests(UpdateFixture):
         def click_ready():
             for child in children(window):
                 try:
-                    if child.cget('text') == 'Install update and restart' and not child.instate(['disabled']):
+                    if child.cget('text') == ('Install update and restart' if mode == 'update' else 'Repair dependencies…') and not child.instate(['disabled']):
                         clicked.append(True)
                         child.invoke()
                         return
@@ -544,26 +586,33 @@ class UpdateTests(UpdateFixture):
             window.destroy()
         window.after(25, click_ready)
         window.after(10000, expire)
-        result = {'current': '1.0.0', 'available': True, 'release': {'version': '1.1.0', 'notes': 'Synthetic update'}}
+        result = {'current': '1.0.0', 'available': mode == 'update', 'message': 'You are up to date.',
+                  'release': {'version': '1.1.0' if mode == 'update' else '1.0.0', 'notes': 'Synthetic update'}}
+        if mode != 'update':
+            self.plan.update(repair=True, stage=str(self.root), incoming=self.baseline)
+        failure = updates.UpdateError('GitHub unavailable') if mode == 'offline-repair' else None
         with patch.object(tk, 'Tk', return_value=window), \
              patch('tkinter.messagebox.askokcancel', return_value=True), \
              patch.object(update_workbench, 'update_directory', return_value=self.base / 'helpers'), \
-             patch.object(update_workbench, 'check_release', return_value=result), \
+             patch.object(update_workbench, 'check_release', return_value=result, side_effect=failure) as check, \
              patch.object(update_workbench, 'prepare_update', return_value=self.plan), \
+             patch.object(update_workbench, 'prepare_repair', return_value=self.plan), \
              patch.object(update_workbench, 'prepare_launcher'), \
              patch.object(update_workbench, 'wait_for_shutdown') as wait, \
              patch.object(update_workbench, 'assert_no_servers'), \
              patch.object(update_workbench, 'activate'), \
              patch.object(update_workbench, 'restart') as restart:
-            update_workbench.show_dialog(session)
+            update_workbench.show_dialog(session, repair=mode == 'direct-repair')
         self.assertTrue(clicked)
         self.assertFalse(timeout, 'The update window did not finish its button workflow.')
         wait.assert_called_once_with(session)
         restart.assert_called_once()
-        self.assertEqual(updates.installed_version(self.root), '1.1.0')
+        self.assertEqual(updates.installed_version(self.root), '1.1.0' if mode == 'update' else '1.0.0')
+        if mode == 'direct-repair':
+            check.assert_not_called()
 
 
-class GitDiscoveryTests(unittest.TestCase):
+class GitDiscoveryTests(WidgetTestCase):
     def test_existing_path_is_preferred(self):
         with patch.object(updates.shutil, 'which', return_value='/existing/git'):
             self.assertEqual(updates.find_git('win32', {}), '/existing/git')

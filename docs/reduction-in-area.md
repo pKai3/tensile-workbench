@@ -161,8 +161,8 @@ sample-label swaps.
 Run `python -m unittest tests.test_reduction_area tests.test_webapp_ui` and
 `node tests/test_reduction_area_geometry.mjs`. Use only synthetic fixtures.
 The backend validates geometry and recalculates area independently of the
-browser. `tensile_reduction_area.py` owns durable records/calculation;
-`tensile_reduction_area_view.py` connects the popup to the project;
+browser. `tensile/analysis/reduction_area.py` owns durable records/calculation;
+`tensile/ui/reduction_area_view.py` connects the popup to the project;
 `web/static/tensile-ra-measure.js` owns drawing and the magnifier;
 `web/static/tensile-ra-import.js` handles the native directory picker and sends
 original files sequentially with an acknowledgement for each saved image.

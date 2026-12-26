@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 
 import ipywidgets as w
@@ -14,13 +15,13 @@ import numpy as np
 import pandas as pd
 
 from selection_fixture import make_fixture
-from tensile_display import PREVIEW_POINTS, preview_indices
-from tensile_plotly import PlotlyView, figure_to_plotly
-from tensile_properties import specimen_calculation
-from tensile_workbench import PreviewSession, TensileWorkbench
+from tensile.plotting.display import PREVIEW_POINTS, preview_indices
+from tensile.plotting.plotly import PlotlyView, figure_to_plotly
+from tensile.analysis.properties import specimen_calculation
+from tensile.app.workbench import PreviewSession
 
 
-class DisplaySubsetTests(unittest.TestCase):
+class DisplaySubsetTests(WidgetTestCase):
     def test_dense_line_keeps_original_readings_endpoints_and_gaps(self):
         x = np.arange(200_000, dtype=float)
         y = np.sin(x / 1000)
@@ -78,7 +79,7 @@ class DisplaySubsetTests(unittest.TestCase):
             self.assertEqual(convert.call_count, 2)
 
 
-class IncrementalCalculationTests(unittest.TestCase):
+class IncrementalCalculationTests(WidgetTestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix='tensile-incremental-synthetic-')
         self.addCleanup(temporary.cleanup)
@@ -141,7 +142,7 @@ class IncrementalCalculationTests(unittest.TestCase):
 
     def test_presentation_edits_leave_tables_and_active_inspector_alone(self):
         with redirect_stdout(io.StringIO()):
-            app = TensileWorkbench(self.root, data_dir=self.root / 'data', output_dir=self.root / 'output')
+            app = self.make_workbench(self.root, data_dir=self.root / 'data', output_dir=self.root / 'output')
         self.addCleanup(app.tables.inspector.clear)
         context = app.tables.specimens.context
         with patch.object(app.tables, 'set_frames', side_effect=AssertionError('Presentation rebuilt table')):

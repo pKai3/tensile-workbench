@@ -6,18 +6,19 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tensile_core import landmark_specimen, prepare_average_curves
-from tensile_fracture import fracture_endpoint, loading_curve
-from tensile_gauge import prepared_indices
-from tensile_inspector import inspection_figure, inspection_ranges, instron_ys_strain
-from tensile_properties import specimen_calculation
+from tensile.analysis.core import landmark_specimen, prepare_average_curves
+from tensile.analysis.fracture import fracture_endpoint, loading_curve
+from tensile.analysis.gauge import prepared_indices
+from tensile.ui.inspector import inspection_figure, inspection_ranges, instron_ys_strain
+from tensile.analysis.properties import specimen_calculation
 from selection_fixture import make_fixture
-from tensile_workbench import PreviewSession
+from tensile.app.workbench import PreviewSession
 
 
 def recoil_record(direction='backward', *, acquisition=True):
@@ -41,7 +42,7 @@ def recoil_record(direction='backward', *, acquisition=True):
     return record, end
 
 
-class LoadingPhaseTests(unittest.TestCase):
+class LoadingPhaseTests(WidgetTestCase):
     def test_tail_direction_cannot_change_fit_yield_or_landmark_shape(self):
         baseline = specimen_calculation(recoil_record('forward')[0])['properties']
         baseline_shape = landmark_specimen(recoil_record('forward')[0])
@@ -135,7 +136,7 @@ class LoadingPhaseTests(unittest.TestCase):
                 self.assertEqual(model['pointwise_diagnostic'], 'insufficient post-peak data for tail fit')
 
 
-class LoadingPreviewTests(unittest.TestCase):
+class LoadingPreviewTests(WidgetTestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix='loading-phase-synthetic-')
         self.addCleanup(temp.cleanup)

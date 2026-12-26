@@ -2,18 +2,19 @@
 from pathlib import Path
 import sys
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tensile_fracture import (
+from tensile.analysis.fracture import (
     FRACTURE_METHOD, automatic_fracture_endpoint, detect_drop_onset,
     endpoint_available, fracture_audit, fracture_curve, fracture_endpoint, loading_curve,
 )
-from tensile_gauge import gauge_record
-from tensile_core import landmark_specimen
-from tensile_properties import specimen_properties
+from tensile.analysis.gauge import gauge_record
+from tensile.analysis.core import landmark_specimen
+from tensile.analysis.properties import specimen_properties
 
 
 def record_for(load):
@@ -64,7 +65,7 @@ def accelerating_ductile_record():
     return record
 
 
-class EndpointRegressionTests(unittest.TestCase):
+class EndpointRegressionTests(WidgetTestCase):
     def test_landmark_shape_ends_at_selected_brittle_or_ductile_endpoint(self):
         brittle = record_for(distributed_drop()[0])
         ductile = accelerating_ductile_record()
@@ -163,7 +164,7 @@ class EndpointRegressionTests(unittest.TestCase):
         self.assertEqual(automatic_fracture_endpoint(record)['status'], 'Not detected')
 
     def test_checks_distinguish_detection_from_missing_iso_confirmation(self):
-        from tensile_tables import specimen_check_failures
+        from tensile.ui.tables import specimen_check_failures
         for load, expected_review in ((distributed_drop(5)[0], False), (gradual_tail(), True)):
             audit = fracture_audit(record_for(load))
             self.assertFalse(audit['Fracture ISO-style confirmation observed'])
@@ -173,8 +174,8 @@ class EndpointRegressionTests(unittest.TestCase):
                 self.assertIn('terminal', checks)
 
     def test_inspector_marks_detected_collapse_without_false_review_warning(self):
-        from tensile_inspector import inspection_figure, inspection_summary
-        from tensile_properties import specimen_calculation
+        from tensile.ui.inspector import inspection_figure, inspection_summary
+        from tensile.analysis.properties import specimen_calculation
         record = record_for(distributed_drop(5)[0])
         payload = {'group': 'Synthetic', 'sample': 'coupon', 'source_file': record['source_file'],
                    'included': True, 'exclusion_reason': '', 'record': record,
@@ -185,6 +186,9 @@ class EndpointRegressionTests(unittest.TestCase):
         summary = inspection_summary(payload)
         self.assertIn('Rapid multi-reading load loss (heuristic)', summary)
         self.assertIn('not ISO confirmation', summary)
+        self.assertIn('Load-noise estimate: <b>Estimated</b>', summary)
+        self.assertIn('Basis: Acquisition time', summary)
+        self.assertIn('usable contiguous triples:', summary)
 
     def test_distributed_collapse_selects_leading_edge_not_terminal(self):
         for density in (1, 5, 20):

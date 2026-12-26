@@ -4,15 +4,15 @@ import io
 from pathlib import Path
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 
 import ipywidgets as w
-from tensile_instron import InstronSummaries, read_catalogue_csv
-from tensile_variables import GroupVariablesView
-from tensile_workbench import TensileWorkbench
+from tensile.data.instron import InstronSummaries, read_catalogue_csv
+from tensile.storage.variables import GroupVariablesView
 from selection_fixture import make_fixture
 from variable_fixture import column, cell, set_cell
-from tensile_locations import LOCATION
+from tensile.storage.locations import LOCATION
 
 
 STRAIN = ['Tensile strain (Strain 1)']
@@ -22,7 +22,7 @@ SUMMARY = ('Specimen,Specimen text input 1,Tensile stress at Maximum Force\n,,(M
            '1,Wall_04,500\n2,Wall_07,520\n\n')
 
 
-class SpecimenCatalogueTests(unittest.TestCase):
+class SpecimenCatalogueTests(WidgetTestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='specimen-catalogue-synthetic-')
         self.addCleanup(self.temp.cleanup)
@@ -83,7 +83,7 @@ class SpecimenCatalogueTests(unittest.TestCase):
         (other.parent / 'Batch.csv').write_text(numbered_summary)
         (other / 'Batch_1.csv').write_text(HEADER)
         with redirect_stdout(io.StringIO()):
-            app = TensileWorkbench(self.root)
+            app = self.make_workbench(self.root)
         before = set(app.session._records)
         with (patch.object(app.session, '_load', side_effect=AssertionError('No curve load')),
               patch.object(app.session.engine, 'specimen_properties', side_effect=AssertionError('No fits'))):

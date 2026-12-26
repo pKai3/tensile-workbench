@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import Mock, patch
 import webbrowser
 
@@ -8,7 +9,7 @@ from workbench_server import WorkbenchVoila
 from tools.windows_server import server_arguments
 
 
-class BrowserLaunchTests(unittest.TestCase):
+class BrowserLaunchTests(WidgetTestCase):
     def app(self, token='synthetic-test-token', generated=True, **kwargs):
         app = WorkbenchVoila(ip='127.0.0.1', port=8919, **kwargs)
         app.identity_provider = SimpleNamespace(token=token, token_generated=generated)

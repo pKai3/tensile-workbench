@@ -4,16 +4,17 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
+from tests.widget_fixture import WidgetTestCase
 
-from tensile_fit import fit_policy
-from tensile_moves import forget_group, migrate_settings, references
-from tensile_overrides import (DISABLED, change_overrides, clear_disabled, override_entries,
+from tensile.analysis.fit import fit_policy
+from tensile.data.moves import forget_group, migrate_settings, references
+from tensile.storage.overrides import (DISABLED, change_overrides, clear_disabled, override_entries,
                                override_rows, validate_disabled)
-from tensile_selection import selection_state
-from workbench_project import validate_project
+from tensile.data.selection import selection_state
+from tensile.storage.project import validate_project
 
 
-class SavedOverrideTests(unittest.TestCase):
+class SavedOverrideTests(WidgetTestCase):
     def setUp(self):
         self.project = json.loads((Path(__file__).resolve().parents[1] / 'tensile_workbench_defaults.json').read_text())
         self.ident = 'Owner/Alloy/a.csv'
@@ -113,7 +114,7 @@ class SavedOverrideTests(unittest.TestCase):
 
     def test_ui_confirmation_filter_selection_and_no_curve_loading(self):
         import ipywidgets as w
-        from tensile_override_view import SavedOverridesView
+        from tensile.ui.override_view import SavedOverridesView
         class Store:
             def __init__(self, project):
                 self.data = deepcopy(project)

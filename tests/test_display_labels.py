@@ -1,9 +1,10 @@
 """Presentation-only group labels must never rewrite dataset identities."""
 import unittest
-from tensile_selection import group_display_name
+from tests.widget_fixture import WidgetTestCase
+from tensile.data.selection import group_display_name
 
 
-class GroupDisplayNameTests(unittest.TestCase):
+class GroupDisplayNameTests(WidgetTestCase):
     def test_nested_and_flat_defaults(self):
         self.assertEqual(group_display_name('Other Users/Guofang/Project/Alloy'), 'Alloy')
         self.assertEqual(group_display_name('B09-SR'), 'B09-SR')

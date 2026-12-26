@@ -6,25 +6,26 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 
 import numpy as np
 from openpyxl import load_workbook
 
 from selection_fixture import make_fixture
-from tensile_workbench import PreviewSession, TensileWorkbench
-from tensile_measured_properties import RA_FIELD, RA_VARIABLE, reduction_area_values
-from tensile_settings import GROUP_FAMILY, SPECIMEN_TREND_KEY
-from tensile_property_variants import SPECIMEN_FAMILY
-from tensile_tables import (summary_copy_frame, summary_html, specimen_display_frame,
+from tensile.app.workbench import PreviewSession
+from tensile.analysis.measured_properties import RA_FIELD, RA_VARIABLE, reduction_area_values
+from tensile.storage.settings import GROUP_FAMILY, SPECIMEN_TREND_KEY
+from tensile.plotting.property_variants import SPECIMEN_FAMILY
+from tensile.ui.tables import (summary_copy_frame, summary_html, specimen_display_frame,
                             specimen_export_frame, specimen_table_data)
-from tensile_exports import export_results
-from tensile_plotly import figure_to_plotly
+from tensile.plotting.exports import export_results
+from tensile.plotting.plotly import figure_to_plotly
 
 COLUMN = RA_FIELD + ' · Measured'
 
 
-class ReductionAreaPropertiesTests(unittest.TestCase):
+class ReductionAreaPropertiesTests(WidgetTestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix='ra-properties-synthetic-')
         self.addCleanup(temporary.cleanup)
@@ -149,7 +150,7 @@ class ReductionAreaPropertiesTests(unittest.TestCase):
         self.set_ra({'Alloy A/coupon_1.csv':40.})
         old = self.frames(); plot = self.render()
         unchanged = self.render(groups=['Alloy B'], properties_by_group_show_ra=False)
-        from tensile_properties import specimen_calculation
+        from tensile.analysis.properties import specimen_calculation
         with patch('tensile_properties.specimen_calculation',wraps=specimen_calculation) as calculate:
             self.set_ra({'Alloy A/coupon_1.csv':70.})
             new = self.frames(); updated = self.render()
@@ -167,9 +168,9 @@ class ReductionAreaPropertiesTests(unittest.TestCase):
 
     def test_significance_and_exclusion_tools_offer_measured_ra_and_export_it(self):
         import ipywidgets as w
-        from tensile_tables import PropertyTablesView
-        from tensile_group_significance import compare_groups, significance_export_frame
-        from tensile_exclusion_impact import exclusion_impact
+        from tensile.ui.tables import PropertyTablesView
+        from tensile.analysis.group_significance import compare_groups, significance_export_frame
+        from tensile.ui.exclusion_impact import exclusion_impact
         self.set_ra({'Alloy A/coupon_1.csv':40.,'Alloy A/coupon_2.csv':60.,
                      'Alloy B/coupon_1.csv':10.,'Alloy B/coupon_2.csv':30.})
         frames = self.frames()
@@ -214,7 +215,7 @@ class ReductionAreaPropertiesTests(unittest.TestCase):
 
     def test_workbench_controls_and_measurement_callback_refresh_tables(self):
         with redirect_stdout(io.StringIO()):
-            app = TensileWorkbench(self.root)
+            app = self.make_workbench(self.root)
         self.assertFalse(app.controls['properties_by_group_show_ra'].value)
         self.assertFalse(app.specimen_charts.controls['properties_by_group_show_ra'].value)
         project = deepcopy(app.store.data)

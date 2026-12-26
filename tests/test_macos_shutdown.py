@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -83,7 +84,7 @@ application.run()
 
 @unittest.skipUnless(sys.platform == 'darwin' and os.environ.get('TENSILE_NATIVE_LAUNCHER_TESTS') == '1',
                      'Explicit native Mac shutdown check')
-class NativeShutdownTests(unittest.TestCase):
+class NativeShutdownTests(WidgetTestCase):
     @classmethod
     def setUpClass(cls):
         cls.temporary = tempfile.TemporaryDirectory(prefix='tensile native shutdown ')

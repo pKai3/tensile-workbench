@@ -5,18 +5,19 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 
 import ipywidgets as w
 import numpy as np
 import pandas as pd
 
 from selection_fixture import make_fixture
-from tensile_exclusion_impact import _percent_change, exclusion_impact, impact_figure
-from tensile_tables import PropertyTablesView
-from tensile_workbench import PreviewSession
+from tensile.ui.exclusion_impact import _percent_change, exclusion_impact, impact_figure
+from tensile.ui.tables import PropertyTablesView
+from tensile.app.workbench import PreviewSession
 
 
-class ExclusionImpactTests(unittest.TestCase):
+class ExclusionImpactTests(WidgetTestCase):
     def test_baseline_includes_excluded_measurements_not_unresolved_duplicates(self):
         samples = pd.DataFrame({
             'Group': ['A'] * 4 + ['B'],

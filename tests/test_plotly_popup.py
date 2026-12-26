@@ -1,16 +1,17 @@
 """Interactive plots use the same dismissible gallery popup."""
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 
 import ipywidgets as w
 import matplotlib.pyplot as plt
 import plotly.graph_objects as go
 
-from tensile_plotly import PlotlyView, rendered_trace_colors, restore_trace_colors
-from tensile_plot_theme import DARK_BACKGROUND, dark_color
+from tensile.plotting.plotly import PlotlyView, rendered_trace_colors, restore_trace_colors
+from tensile.plotting.plot_theme import DARK_BACKGROUND, dark_color
 
 
-class PlotlyPopupTests(unittest.TestCase):
+class PlotlyPopupTests(WidgetTestCase):
     def test_grouped_picker_and_arrows_switch_the_existing_popup(self):
         fig, ax = plt.subplots()
         self.addCleanup(plt.close, fig)

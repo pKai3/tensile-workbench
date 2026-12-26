@@ -5,6 +5,7 @@ import io
 from pathlib import Path
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 import numpy as np
 from openpyxl import load_workbook
@@ -12,18 +13,18 @@ import ipywidgets as w
 import pandas as pd
 
 from selection_fixture import make_fixture
-from tensile_workbench import PreviewSession, TensileWorkbench
-from tensile_selection import selection_state, property_allowed, curve_allowed, DATA_MODES
-from tensile_tables import specimen_table_data, specimen_export_frame
-from tensile_comparison import relative_comparison
-from tensile_group_review import GroupCurveReview, review_marker_points
-from tensile_display import PREVIEW_POINTS, preview_indices
-from tensile_specimens import SpecimenTable
-from tensile_exports import export_curves
-from workbench_project import validate_project
+from tensile.app.workbench import PreviewSession
+from tensile.data.selection import selection_state, property_allowed, curve_allowed, DATA_MODES
+from tensile.ui.tables import specimen_table_data, specimen_export_frame
+from tensile.ui.comparison import relative_comparison
+from tensile.ui.group_review import GroupCurveReview, review_marker_points
+from tensile.plotting.display import PREVIEW_POINTS, preview_indices
+from tensile.data.specimens import SpecimenTable
+from tensile.plotting.exports import export_curves
+from tensile.storage.project import validate_project
 
 
-class PartialDataTests(unittest.TestCase):
+class PartialDataTests(WidgetTestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='partial-data-synthetic-')
         self.addCleanup(self.temp.cleanup)
@@ -343,7 +344,7 @@ class PartialDataTests(unittest.TestCase):
         self.assertEqual(self.session.project, original_project)
 
     def test_review_marker_positions_respect_measured_rows_and_manual_endpoint(self):
-        from tensile_fracture import fracture_endpoint
+        from tensile.analysis.fracture import fracture_endpoint
         record = self.session.group_review_records('Alloy A', self.session.graphs[0])[0]
         p, raw = record['_review_properties'], record['_acquisition']
         end = fracture_endpoint(record)
@@ -370,6 +371,9 @@ class PartialDataTests(unittest.TestCase):
         peak = int(np.argmax(record['_acquisition']['stress']))
         record['_acquisition']['strain'][peak] = np.nan
         record['_acquisition']['time'][:] = np.nan
+        # Changed synthetic measurements are a new source snapshot; do not
+        # retain the imported source identity of its cached shared stress fit.
+        record['source_sha256'] = 'synthetic-missing-coordinate-source'
         with patch('tensile_group_review.fracture_endpoint', return_value={'status': 'unresolved'}):
             self.assertEqual(review_marker_points(record), {})
             self.assertEqual(review_marker_points(record, 'time'), {})
@@ -382,7 +386,7 @@ class PartialDataTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_project(bad)
         with redirect_stdout(io.StringIO()):
-            app = TensileWorkbench(self.root)
+            app = self.make_workbench(self.root)
             app._specimen_changed('Alloy A/coupon_2.csv', True, 'Synthetic', mode='after_uts')
         self.addCleanup(app.tables.clear)
         self.assertEqual(app.store.data['specimen_data_modes']['Alloy A/coupon_2.csv']['mode'], 'after_uts')
@@ -457,7 +461,7 @@ class PartialDataTests(unittest.TestCase):
         record['stress_mpa'] = record['raw_stress_mpa'] = stress[record['_measurement_indices']]
         record.pop('_property_cache', None)
         record.pop('_fracture_detection', None)
-        from tensile_fracture import fracture_endpoint, endpoint_available
+        from tensile.analysis.fracture import fracture_endpoint, endpoint_available
         self.assertFalse(endpoint_available(fracture_endpoint(record)))
         self.assertNotIn(record['specimen_id'], self.models()['landmark']['shape_specimens'])
 

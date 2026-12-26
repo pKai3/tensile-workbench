@@ -36,7 +36,7 @@ class UpdateBridge:
                 self.checking = False
         threading.Thread(target=run, name='release-check', daemon=True).start()
 
-    def open(self):
+    def open(self, repair=False):
         if self.helper and self.helper.poll() is None:
             return
         for name in ('request.json', 'stopped.json', 'error.json'):
@@ -44,7 +44,8 @@ class UpdateBridge:
         self.reported_helper_error = False
         self.helper = subprocess.Popen([
             str(self.environment / 'Scripts/pythonw.exe'),
-            str(self.root / 'tools/update_workbench.py'), 'dialog', '--session', str(self.session)],
+            str(self.root / 'tools/update_workbench.py'), 'dialog', '--session', str(self.session),
+            *(['--repair'] if repair else [])],
             cwd=self.root, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL, close_fds=True,
             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))

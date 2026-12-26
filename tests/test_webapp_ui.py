@@ -7,15 +7,16 @@ import shutil
 import sys
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from tensile_workbench import TensileWorkbench, graph_menu_options, NEW_GRAPH_ACTION
+from tensile.app.workbench import graph_menu_options, NEW_GRAPH_ACTION
 import launch_workbench
 
 
-class WebAppTests(unittest.TestCase):
+class WebAppTests(WidgetTestCase):
     def make_app(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -35,7 +36,7 @@ class WebAppTests(unittest.TestCase):
             (root / name).write_text(json.dumps(project))
         (root / 'data').mkdir()
         with redirect_stdout(io.StringIO()):
-            return TensileWorkbench(root, data_dir=root / 'data', output_dir=root / 'output')
+            return self.make_workbench(root, data_dir=root / 'data', output_dir=root / 'output')
 
     def test_drafts_follow_named_graphs_and_create_action_is_always_last(self):
         app = self.make_app()

@@ -5,25 +5,26 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 
 import numpy as np
 
 from selection_fixture import make_fixture
-from tensile_plotly import figure_to_plotly
-from tensile_plot_theme import apply_plot_theme
-from tensile_core import scatter_specimen_labels
-from tensile_workbench import TensileWorkbench, PROPERTY_FAMILIES
+from tensile.plotting.plotly import figure_to_plotly
+from tensile.plotting.plot_theme import apply_plot_theme
+from tensile.analysis.core import scatter_specimen_labels
+from tensile.app.workbench import PROPERTY_FAMILIES
 
 
-class StrengthElongationTests(unittest.TestCase):
+class StrengthElongationTests(WidgetTestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='strength-el-synthetic-')
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         make_fixture(self.root)
         with redirect_stdout(io.StringIO()):
-            self.app = TensileWorkbench(self.root)
+            self.app = self.make_workbench(self.root)
         self.session = self.app.session
 
     def state(self, family='ys_vs_el', **kwargs):
@@ -283,7 +284,7 @@ class StrengthElongationTests(unittest.TestCase):
         self.app.title_inputs['ys_vs_el'].value = 'Yield map'
         self.app.save_current()
         with redirect_stdout(io.StringIO()):
-            reopened = TensileWorkbench(self.root)
+            reopened = self.make_workbench(self.root)
         self.assertTrue(reopened.family_boxes['ys_vs_el'].value)
         self.assertTrue(reopened.family_boxes['uts_vs_el'].value)
         self.assertFalse(reopened.controls['property_error_bars'].value)

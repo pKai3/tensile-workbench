@@ -6,17 +6,18 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 
 import ipywidgets as w
 import pandas as pd
 
 from selection_fixture import make_fixture
-from tensile_group_significance import (GroupSignificanceView, _confidence_half_width, _p_scientific,
+from tensile.analysis.group_significance import (GroupSignificanceView, _confidence_half_width, _p_scientific,
                                         _student_t_two_sided, compare_groups,
                                         significance_figure, significance_status)
-from tensile_tables import PropertyTablesView, _stats
-from tensile_workbench import PreviewSession
+from tensile.ui.tables import PropertyTablesView, _stats
+from tensile.app.workbench import PreviewSession
 
 
 def detail(groups, property_name='UTS', source='Calculated'):
@@ -24,7 +25,7 @@ def detail(groups, property_name='UTS', source='Calculated'):
                               Property=property_name, Source=source) for row in groups])
 
 
-class GroupSignificanceTests(unittest.TestCase):
+class GroupSignificanceTests(WidgetTestCase):
     def test_two_sided_t_matches_reference_and_cauchy_special_case(self):
         # Unequal variances example: docs.scipy.org/doc/scipy/reference/generated/scipy.stats.ttest_ind.html
         self.assertAlmostEqual(_student_t_two_sided(-1.637098448290542, 765.1098655246868),
