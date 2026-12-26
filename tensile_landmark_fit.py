@@ -1,7 +1,8 @@
-"""Exact landmark alignment and averaging of existing specimen polynomials.
+"""Exact landmark alignment and averaging of existing stress/slope pairs.
 
 No noise is estimated on the synthetic mean and no second smoother is used.
-The derivative includes the strain/stress scaling of each landmark stage.
+The slope includes the strain/stress scaling of each landmark stage.
+SG local slopes are carried separately; never differentiate its display line.
 Every interval requires support from every shape contributor.
 """
 from math import comb
@@ -9,7 +10,7 @@ from math import comb
 import numpy as np
 from scipy.interpolate import PPoly
 
-from tensile_curve_fit import evaluate_engineering_fit
+from tensile_curve_fit import evaluate_engineering_fit, piece_slope_polynomial
 
 
 def compose_landmark_fit(landmark, settings):
@@ -33,12 +34,13 @@ def compose_landmark_fit(landmark, settings):
             for piece in pieces:
                 # Polynomial knots as well as support boundaries are required:
                 # composing coefficients on their union is exact, not a fit.
-                source = np.r_[piece['spline'].x, piece['domain']]
+                source = np.r_[piece['spline'].x, piece_slope_polynomial(piece).x, piece['domain']]
                 points = lo + (source-a)/scale_x
                 boundaries.extend(points[(points > lo) & (points < hi)])
         grid = np.unique(boundaries)
         midpoint = (grid[:-1]+grid[1:])/2
         coefficients = np.zeros((4, len(midpoint)))
+        slope_coefficients = np.zeros((3, len(midpoint)))
         supported = np.ones(len(midpoint), dtype=bool)
         for origin, scale_x, pieces in mapped:
             at_midpoint = origin + scale_x*(midpoint-lo)
@@ -47,19 +49,19 @@ def compose_landmark_fit(landmark, settings):
             for piece in pieces:
                 mask = (at_midpoint >= piece['domain'][0]) & (at_midpoint <= piece['domain'][1])
                 present |= mask
-                poly = piece['spline']
-                index = np.clip(np.searchsorted(poly.x, at_midpoint[mask], side='right')-1, 0, len(poly.x)-2)
-                delta = at_left[mask]-poly.x[index]
-                degree = len(poly.c)-1
-                # Translate each source polynomial to the target interval's
-                # left end and scale its powers by the strain mapping. Vector
-                # operations also keep dense unsmoothed records inexpensive.
-                for power in range(degree+1):
-                    coefficient = sum(poly.c[degree-j, index]*comb(j, power)*delta**(j-power)
-                                      for j in range(power, degree+1))
-                    coefficients[3-power, mask] += coefficient*scale_x**power
+                for poly, destination, extra_scale in (
+                        (piece['spline'], coefficients, 1.),
+                        (piece_slope_polynomial(piece), slope_coefficients, scale_x)):
+                    index = np.clip(np.searchsorted(poly.x, at_midpoint[mask], side='right')-1, 0, len(poly.x)-2)
+                    delta = at_left[mask]-poly.x[index]
+                    degree = len(poly.c)-1
+                    for power in range(degree+1):
+                        coefficient = sum(poly.c[degree-j, index]*comb(j, power)*delta**(j-power)
+                                          for j in range(power, degree+1))
+                        destination[-1-power, mask] += coefficient*scale_x**power*extra_scale
             supported &= present
         coefficients *= scale_y/len(components)
+        slope_coefficients *= scale_y/len(components)
         coefficients[-1] += offset_y
         indices = np.flatnonzero(supported)
         for run in np.split(indices, np.flatnonzero(np.diff(indices) > 1)+1):
@@ -68,7 +70,9 @@ def compose_landmark_fit(landmark, settings):
             first, stop = run[0], run[-1]+1
             xx = grid[first:stop+1]
             spline = PPoly(coefficients[:, first:stop], xx, extrapolate=False)
-            shared['segments'].append(dict(x=xx, spline=spline, domain=(xx[0], xx[-1]),
+            shared['segments'].append(dict(x=xx, spline=spline,
+                                           slope_curve=PPoly(slope_coefficients[:, first:stop], xx, extrapolate=False),
+                                           domain=(xx[0], xx[-1]),
                                            measured_y=spline(xx)))
             shared['support'].append((xx[0], xx[-1]))
 
@@ -79,8 +83,9 @@ def compose_landmark_fit(landmark, settings):
     for left, right in zip(shared['segments'][:-1], shared['segments'][1:]):
         boundary = left['domain'][1]
         if boundary == right['domain'][0]:
-            if any(not np.isclose(left['spline'](boundary, nu=k), right['spline'](boundary, nu=k),
-                                  rtol=1e-8, atol=1e-8) for k in (0, 1)):
+            if (not np.isclose(left['spline'](boundary), right['spline'](boundary), rtol=1e-8, atol=1e-8)
+                    or not np.isclose(piece_slope_polynomial(left)(boundary),
+                                      piece_slope_polynomial(right)(boundary), rtol=1e-8, atol=1e-8)):
                 shared['derivative_breaks'].append(boundary)
     if any(not np.isfinite(evaluate_engineering_fit(item['fit']['engineering_fit'],
                          np.array([item['fit']['strain_pct']]))[1][0]) for item in components):

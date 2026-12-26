@@ -273,7 +273,7 @@ def shared_curve_processing(processing=None, legacy_settings=None):
     if any(key in legacy_settings and legacy_settings[key] != default for key, default in obsolete.items()):
         import warnings
         warnings.warn('Polynomial derivative window/order no longer select a calculation method; '
-                      'use processing.smoothing_strength for the shared engineering spline.',
+                      'use processing.smoothing_method and its shared SG or spline controls.',
                       DeprecationWarning, stacklevel=3)
     return uts_processing({'uts_processing': values})
 

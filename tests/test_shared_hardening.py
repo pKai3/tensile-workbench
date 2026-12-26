@@ -27,7 +27,7 @@ class SharedHardeningTests(unittest.TestCase):
                 'mean_uts': fit['stress_mpa'], 'uts_fit': fit}
 
     def test_chain_rule_matches_finite_difference_in_total_and_plastic_strain(self):
-        fit = self.fit()
+        fit = fit_uts(*self.parabola(), include_curve=True, smoothing_method='spline')
         for modulus in (90000., 115000.):
             with self.subTest(modulus=modulus):
                 response = core.fitted_true_response(fit, youngs_modulus_mpa=modulus,

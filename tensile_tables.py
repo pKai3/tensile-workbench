@@ -289,6 +289,8 @@ def specimen_check_failures(properties, reference, gauge=None, mode='all'):
     failures = list(reference.get('check_failures', []))
     if property_allowed(mode, 'uts', calculated=True) and properties.get('Calc UTS status') not in (None, 'Resolved'):
         failures.append('Calc UTS unavailable: ' + properties['Calc UTS status'])
+    if property_allowed(mode, 'uts', calculated=True) and properties.get('Calc UTS review'):
+        failures.append('Calc UTS review: ' + properties['Calc UTS review'])
     if property_allowed(mode, 'uniform') and properties.get('Uniform elongation warning'):
         failures.append(properties['Uniform elongation warning'])
     if property_allowed(mode, 'ys') and properties.get('Fit review required'):
@@ -401,7 +403,11 @@ def property_tables(records, spec, engine, instron, project=None):
                                 'Strain reversal count': row.get('_measured_record', row).get('_acquisition', {}).get('strain_reversal_count', 0),
                                 'Acquisition notes': '\n'.join(row.get('_measured_record', row).get('_acquisition', {}).get('import_notes', [])),
                                 'Uniform elongation peak span (%)': p.get('Uniform elongation peak span (%)', np.nan),
-                                **{k: p.get(k) for k in ('Calc UTS method', 'Calc UTS status',
+                                **{k: p.get(k) for k in ('Calc UTS method', 'Calc UTS status', 'Calc UTS smoother',
+                                    'Calc UTS review', 'Calc UTS descending crossings',
+                                    'Calc UTS SG window (pp)', 'Calc UTS SG order', 'Calc UTS peak tolerance (%)',
+                                    'Highest crossing stress (MPa)', 'Highest crossing strain (%)',
+                                    'Selected UTS stress difference (%)', 'Eligible UTS crossing span (pp)',
                                     'Recorded peak stress (MPa)', 'Recorded peak strain (%)',
                                     'Calc UTS spline smoothing', 'Calc UTS smoothing strength',
                                     'Calc UTS stress fit segment count', 'Calc UTS stress fit segment diagnostics',

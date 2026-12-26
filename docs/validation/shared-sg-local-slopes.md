@@ -1,0 +1,135 @@
+# Shared SG local slopes and retained spline
+
+Implemented and checked 2026-12-26. This note describes the adopted local-SG
+path, not the rejected construction that differentiated a cubic interpolator
+through SG-filtered stress. Source measurements, identities, hashes, comparison
+figures and per-specimen results remain private; no research data are bundled.
+
+## Calculation contract
+
+1. Preserve acquisition data, fracture endpoint and raw elastic/offset-yield
+   calculation. Select supported loading sections above 0.2% true plastic strain.
+   Confirmed strain recoil trims the returning branch from its actual high-water
+   point. Missing support remains missing.
+2. Apply optional Hampel and then rolling median to engineering stress.
+3. Choose SG or the retained smoothing spline. SG defaults to a full **0.40
+   engineering-strain percentage-point window**, order **2**. Each supported
+   section is linearly resampled on a uniform grid based on median measured
+   spacing, capped at 50,001 points. Requested/effective width and spacing are
+   audited. Shift full windows inward at the ends, matching SciPy `interp`.
+4. Retain each SG window's polynomial coefficients. Use its central stress
+   and its own slope. The windows advance one grid point and overlap by N−1
+   of N points. Normalized polynomial projection weights are computed once
+   and convolved across the section. No second cubic, derivative smoothing,
+   integration or peak anchor is used.
+5. For off-grid queries, linearly interpolate the sampled stress and slope
+   estimates **separately**. These overlapping estimates are not a single
+   globally differentiable curve; the derivative of the connected stress
+   values is a different estimator and is never substituted for the SG slope.
+   The spline option continues to use its analytic derivative.
+6. Identify supported positive-to-negative engineering-slope crossings. Select
+   the latest within **1% of the highest crossing stress**, by default. Preserve
+   that crossing's stress/strain pair. Audit highest crossing, selected loss
+   and eligible strain span. Zero tolerance selects the highest (latest if tied).
+   There is no nearest-crossing fallback or manufactured boundary UTS.
+7. UTS inspection, specimen WH and Considère use that same stress/slope pair.
+   Landmark averaging transforms and averages both fields with the established
+   stage strain/stress scales, without refitting. Every shape contributor must
+   support an interval. Full measured/aligned elastic stress remains plotted.
+
+With engineering strain `e` in pp, engineering stress `S`, slope `D=dS/de`
+and `f=1+e/100`, use `sigma=S*f`, total true strain `100*log(f)`, and total
+hardening `H=sigma+100*f²*D`. Plastic strain is `100*log(f)-100*sigma/E`;
+plastic hardening is `H/(1-H/E)` on valid support. WH triangles use converted
+table stress and strain, not derivative height. A Considère intersection
+therefore does not imply equality of the plastic hardening rate and UTS stress.
+
+The adjacent-point noise estimator is used **only by the spline**. SG window
+selection uses strain scale, not that noise estimate. Residual RMS measures
+stress agreement and cannot certify derivative quality or physical necking.
+
+## Real-data checks
+
+The frozen inventory contains **222 samples in 32 groups**, of which **213**
+are eligible for calculated UTS under saved data-use settings. All 222 were
+exercised with both methods, including excluded/bad records separately. Source
+file and parsed-array hashes were checked before fitting. No source, saved
+setting, research export or running application was modified by validation.
+
+All **444 specimen checks** passed shared stress/rate conversion and bounded
+Group UTS axis checks. The final default resolves 207 eligible UTS values; the
+spline at strength 20 resolves 206. SG finds one additional brittle crossing
+inside a shifted end window, which is explicitly flagged. The remaining six
+SG and seven spline cases remain unresolved. No physical necking conclusion is
+inferred from the additional mathematical crossing.
+
+Both methods were checked across all **32 landmark groups**. The 31 supported
+groups per method preserve the independently evaluated aligned specimen
+stress/slope mean and WH/Considère conversion. The remaining brittle group has
+no supported mean. Raw elastic prefixes remain present. Mixed SG/spline
+composition is also covered by a focused regression.
+
+Seven SG widths were exercised on all samples (1,554 fits). Counts below use
+the 213 eligible samples; stress overshoot measures the sampled fitted stress
+against the recorded maximum, independently of the selected slope crossing.
+
+| Full window (pp) | Resolved UTS | Multiple crossings | Stress overshoot >1 MPa |
+|---:|---:|---:|---:|
+| 0.15 | 211 | 183 | 0 |
+| 0.20 | 210 | 174 | 0 |
+| 0.30 | 210 | 136 | 0 |
+| **0.40** | **207** | **98** | **0** |
+| 0.50 | 206 | 77 | 1 |
+| 0.75 | 206 | 34 | 4 |
+| 1.00 | 206 | 20 | 6 |
+
+The 0.40 pp default balances these observed trade-offs. Start comparisons at
+0.30–0.50 pp; wider group windows can help broad rippled peaks. It does not
+eliminate every fluctuation or certify a unique crossing. A 0.75 pp SG window
+can overshoot before a sharp drop even without any subsequent interpolation
+fit; the independent SciPy reproduction confirms this is window behaviour.
+Second-derivative sign changes are diagnostic, not an automatic monotonicity
+constraint or a universal smoothing-success condition.
+
+At the final defaults, the spline has 58 multiple-crossing cases versus SG's
+98. Some dense records retain extremely noisy spline derivatives at strength
+20, despite small stress residuals. Both methods retain these review cases;
+there is no silent replacement of their method or automatic exclusion.
+
+For the 206 eligible samples resolved by both, the median absolute difference
+in selected UTS is **0.0511 MPa**, and uniform elongation **0.0845 pp**. The
+95th-percentile differences are **10.565 MPa** and **4.006 pp**; maxima are
+**10.983 MPa** and **5.447 pp**. These include the requested latest-within-1%
+selection rule: late noise crossings in a shallow descending stress trace can
+move the selected strain substantially. Comparing the highest crossing instead
+gives median/95th-percentile stress differences of **0.0411/0.3286 MPa** and
+strain differences of **0.0556/0.2572 pp**. The private CSV includes both, so
+selection-convention effects are distinguishable from stress-fit differences.
+
+Review flags cover zero/multiple crossings, confirmed recoil, competing peaks
+spanning more than 0.1 strain pp, substantial stress overshoot and SG end-window
+influence. The overshoot review threshold is max(1 MPa, 0.1% of the measured
+maximum); this differs intentionally from the fixed 1 MPa reporting column.
+View bounds crop derivative extremes only; full arrays and All values remain
+available. No output is forced to look smooth or meet its marker.
+
+## Automated verification
+
+- SG values and own first derivatives match SciPy's SG implementation for
+  orders 1–5, including shifted end windows. Wide high-order polynomial
+  reproduction checks numerical conditioning without a stress anchor.
+- Both methods, latest/highest selection, no-root/recoil/gap handling, raw
+  plateaus, end-window warnings, mixed landmark composition, elastic display,
+  bounded axes, settings persistence and background-worker propagation are
+  covered by tests.
+- Final suite: **912 discovered; 898 passed and 14 skipped**, combining the
+  restricted run with the separately passing read-only process-list check.
+  Four native Tk cases require an interactive desktop; ten existing skips
+  remain. No test server was left running.
+
+Private scientific plots show the same raw acquisitions and identities with
+SG 0.40 pp, SG 0.75 pp and spline strength 20. They include broad peaks, sharp
+drops, a brittle end-window crossing, recoil, bad extensometer data and the
+largest method disagreements. Historical old-LP comparisons retain that old
+method's original highest-peak rule and plastic-domain window, so those deltas
+must not be interpreted as a smoothing-method-only experiment.

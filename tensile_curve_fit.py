@@ -1,8 +1,11 @@
-"""One measured-domain engineering-stress fit and its analytic derivative.
+"""One shared engineering-stress fit and its method's slope estimates.
 
-The smooth path uses SciPy's public adaptive-knot cubic smoothing solver.
-``smoothing_strength`` multiplies the allowed noise RMS, rather than
-smoothing a derivative or choosing a resampling grid.
+SG fits a local polynomial at each evenly spaced strain-grid point and keeps
+its central value and its own slope together. Off-grid queries linearly
+interpolate these paired estimates; no extra cubic or derivative of a drawn
+stress line is used.
+The retained spline path uses SciPy's adaptive-knot cubic smoothing solver;
+only that path uses ``smoothing_strength`` and a noise estimate.
 Raw mode is a piecewise-linear curve through duplicate-aggregated measurements.
 
 References: scipy.interpolate.splrep; Dierckx, Curve and surface fitting
@@ -16,12 +19,78 @@ that estimate; neither it nor the residual budget certifies physical peaks.
 import warnings
 
 import numpy as np
+from math import comb
 from scipy.interpolate import BSpline, PPoly, splrep
+from scipy.signal import convolve
 from scipy.special import ndtri
 from scipy.stats import median_abs_deviation
 
 
 CURVE_FIT_METHOD = 'Shared engineering-stress adaptive-knot smoothing spline (v1)'
+SG_FIT_METHOD = 'Shared Savitzky–Golay local-polynomial stress and slope estimates (v2)'
+
+
+def _savgol_piece(x, y, weights, window_pct, order):
+    """Keep SG polynomial values and their own derivatives at every centre.
+
+    Windows advance one uniform-grid point. Full windows shift inward at the
+    ends (SciPy's mode='interp'). Polynomial coordinates are normalized for
+    numerical stability. Coefficients are retained in ascending physical powers
+    of strain offset from each query centre, for inspection and validation.
+
+    The two linear interpolators only query/display the sampled estimates and
+    locate a crossing between neighbouring slope estimates. Their slope is
+    never substituted for the SG derivative. They are not a second stress fit.
+    """
+    span = float(x[-1] - x[0])
+    step = float(np.median(np.diff(x)))
+    count = min(50001, max(order + 2, 1 + int(round(span / step))))
+    grid = np.linspace(x[0], x[-1], count)
+    step = span / (count - 1)
+    minimum = order + 2 if (order + 2) % 2 else order + 3
+    window = max(minimum, 2 * int(round(window_pct / (2 * step))) + 1)
+    window = min(window, count if count % 2 else count - 1)
+    if window <= order:
+        raise ValueError('Insufficient measured span for the SG polynomial order')
+    sampled = np.interp(grid, x, y)
+    center = float(np.average(y, weights=weights))
+    half = window // 2
+    scale = half * step
+    positions = np.arange(-half, half+1) / half
+    basis = np.polynomial.polynomial.polyvander(positions, order)
+    projection = np.linalg.pinv(basis)
+    values = sampled - center
+    coefficients = np.empty((order+1, count))
+    for power in range(order+1):
+        coefficients[power, half:-half] = convolve(
+            values, projection[power, ::-1], mode='valid') / scale**power
+    for sample, target, offset in ((values[:window], slice(None, half), positions[:half]),
+                                   (values[-window:], slice(-half, None), positions[-half:])):
+        polynomial = projection @ sample
+        for power in range(order+1):
+            coefficients[power, target] = sum(
+                polynomial[j] * comb(j, power) * offset**(j-power)
+                for j in range(power, order+1)) / scale**power
+    coefficients[0] += center
+    stress = _linear_piece(grid, coefficients[0])
+    slope = _linear_piece(grid, coefficients[1])
+    precision = weights / np.mean(weights)
+    errors = stress(x) - y
+    residual = float(np.sum(precision * errors**2))
+    return stress, {'selection': 'SG local-polynomial stress and slope estimates',
+        'slope_curve': slope, 'sg_centres': grid, 'sg_coefficients': coefficients,
+        'derivative_kind': 'Local-polynomial estimates; not the slope of the display interpolator',
+        'noise_sigma_mpa': np.nan, 'noise_status': 'Not used by Savitzky–Golay',
+        'noise_model': 'Not used by Savitzky–Golay', 'noise_window_points': 0,
+        'noise_global_fallback_points': 0, 'noise_global_sigma_mpa': np.nan,
+        'noise_sigma_min_mpa': np.nan, 'noise_sigma_median_mpa': np.nan,
+        'noise_sigma_max_mpa': np.nan, 'precision_weights': precision,
+        'residual_budget': np.nan, 'residual_sum_squares': residual,
+        'residual_rms': float(np.sqrt(residual / len(x))),
+        'residual_unweighted_rms': float(np.sqrt(np.mean(errors**2))),
+        'knot_count': count, 'sg_grid_points': count, 'sg_grid_spacing_pct': step,
+        'sg_window_points': window, 'sg_effective_window_pct': (window-1)*step,
+        'sg_requested_window_pct': window_pct, 'sg_poly_order': order}
 
 
 def _affine(x, y, weights):
@@ -195,15 +264,17 @@ def _aggregate(x, y, weights):
 
 
 def fit_engineering_curve(x_pct, y_mpa, *, smooth=True, smoothing_strength=1.1,
-                          weights=None, segments=None):
-    """Fit measured engineering-stress samples without resampling them first.
+                          weights=None, segments=None, smoothing_method='spline',
+                          sg_window_pct=.40, sg_poly_order=2):
+    """Fit engineering stress with SG or the retained adaptive smoothing spline.
 
     x is engineering strain in percentage points; y is stress in MPa. weights
     are positive baseline relative precision (inverse variance), not inverse
-    standard deviation; estimated local variance further adjusts fit precision.
+    standard deviation; the spline option estimates local variance to adjust precision.
+    SG instead uses equal weighting on its uniform strain grid.
     Duplicate x values in one segment use weighted mean stress and
     summed precision; raw arrays remain in the returned record unchanged.
-    Strength multiplies the estimated noise RMS: the residual budget is
+    For the spline option, strength multiplies the estimated noise RMS: the residual budget is
     n*(strength*sigma)**2, with mean-one effective precision weights. Local
     contrast variance accounts for changes in noise along the curve. A zero
     estimated allowance gives an explicitly diagnosed cubic interpolation
@@ -215,7 +286,8 @@ def fit_engineering_curve(x_pct, y_mpa, *, smooth=True, smoothing_strength=1.1,
     The caller must identify acquisition gaps absent from the supplied arrays;
     a large strain spacing alone does not establish a missing acquisition.
 
-    Smooth segments require five distinct measured locations; raw segments
+    SG requires at least max(5, order+2) distinct measured locations; the
+    spline requires five. Raw segments
     require two. Unsupported short segments remain in ``omitted_segments``.
     ``available``/``status`` describe mathematical support, independently of
     whether a supported tensile maximum or yield intersection exists.
@@ -232,9 +304,16 @@ def fit_engineering_curve(x_pct, y_mpa, *, smooth=True, smoothing_strength=1.1,
     strength = float(smoothing_strength)
     if not np.isfinite(strength) or strength <= 0:
         raise ValueError('Smoothing strength must be finite and positive; use smooth=False for raw mode')
-    fit = {'method': CURVE_FIT_METHOD if smooth else 'Shared engineering-stress piecewise linear (v1)',
+    if smoothing_method not in ('savgol', 'spline'):
+        raise ValueError('Unknown stress smoothing method')
+    if (not np.isfinite(sg_window_pct) or sg_window_pct <= 0 or isinstance(sg_poly_order, bool)
+            or not isinstance(sg_poly_order, (int, np.integer)) or not 1 <= sg_poly_order <= 5):
+        raise ValueError('SG needs a positive strain window and polynomial order 1–5')
+    method = SG_FIT_METHOD if smoothing_method == 'savgol' else CURVE_FIT_METHOD
+    fit = {'method': method if smooth else 'Shared engineering-stress piecewise linear (v1)',
            'available': False, 'status': 'Unavailable', 'reason': '',
            'smooth': bool(smooth), 'smoothing_strength': strength,
+           'smoothing_method': smoothing_method, 'sg_window_pct': sg_window_pct, 'sg_poly_order': sg_poly_order,
            'raw_x': x, 'raw_y': y, 'raw_weights': w, 'segments': [], 'support': [],
            'omitted_segments': [], 'duplicate_policy': 'Weighted mean within each acquisition segment',
            'x': np.array([]), 'y': np.array([]), 'slopes': np.array([]), 'spline': None,
@@ -249,12 +328,14 @@ def fit_engineering_curve(x_pct, y_mpa, *, smooth=True, smoothing_strength=1.1,
     for first, stop in starts:
         try:
             xx, yy, ww, counts = _aggregate(x[first:stop], y[first:stop], w[first:stop])
-            minimum = 5 if smooth else 2
+            minimum = max(5, sg_poly_order+2) if smooth and smoothing_method == 'savgol' else (5 if smooth else 2)
             if len(xx) < minimum:
                 raise ValueError(f'At least {minimum} distinct strain locations are required')
             if fit['support'] and xx[0] <= fit['support'][-1][1]:
                 raise ValueError('Separate acquisition segments have overlapping strain domains')
-            if smooth:
+            if smooth and smoothing_method == 'savgol':
+                spline, diagnostics = _savgol_piece(xx, yy, ww, sg_window_pct, sg_poly_order)
+            elif smooth:
                 spline, diagnostics = _smooth_piece(xx, yy, ww, strength)
             else:
                 spline, diagnostics = _linear_piece(xx, yy), {'selection': 'Raw piecewise linear',
@@ -293,6 +374,11 @@ def fit_engineering_curve(x_pct, y_mpa, *, smooth=True, smoothing_strength=1.1,
     return fit
 
 
+def piece_slope_polynomial(piece):
+    """The chosen method's slope: SG estimates or the spline's derivative."""
+    return piece['slope_curve'] if 'slope_curve' in piece else piece['spline'].derivative()
+
+
 def evaluate_engineering_fit(fit, x_pct):
     """Return (MPa, MPa/percentage-point), with NaN outside measured support.
 
@@ -306,7 +392,7 @@ def evaluate_engineering_fit(fit, x_pct):
         lo, hi = piece['domain']
         mask = np.isfinite(x) & (x >= lo) & (x <= hi)
         values[mask] = piece['spline'](x[mask])
-        slopes[mask] = piece['spline'](x[mask], nu=1)
+        slopes[mask] = piece_slope_polynomial(piece)(x[mask])
         if not fit.get('smooth', True):
             raw_slopes = np.diff(piece['measured_y']) / np.diff(piece['x'])
             corners = piece['x'][1:-1][~np.isclose(raw_slopes[:-1], raw_slopes[1:],
@@ -317,7 +403,10 @@ def evaluate_engineering_fit(fit, x_pct):
 
 
 def engineering_fit_roots(fit, offset_slope=0., offset_intercept=0., derivative=False):
-    """Isolated roots of fit-minus-line, or its analytic derivative-minus-line.
+    """Isolated roots of stress-minus-line, or the shared slope-minus-line.
+
+    SG slope roots use linear interpolation between local-polynomial slope
+    estimates. Spline slope roots use its analytic derivative.
 
     Only supported roots are returned. Zero intervals have no isolated root;
     raw derivative jumps at corners are not roots. The caller determines root
@@ -328,7 +417,7 @@ def engineering_fit_roots(fit, offset_slope=0., offset_intercept=0., derivative=
         raise ValueError('Root comparison line must have finite coefficients')
     roots = []
     for piece in fit.get('segments', ()):
-        polynomial = piece['spline'].derivative() if derivative else piece['spline']
+        polynomial = piece_slope_polynomial(piece) if derivative else piece['spline']
         coefficients = np.zeros((max(2, len(polynomial.c)), polynomial.c.shape[1]))
         coefficients[-len(polynomial.c):] = polynomial.c
         coefficients[-2] -= slope

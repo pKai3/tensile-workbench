@@ -8,12 +8,14 @@ import re
 
 # Plastic-region default selected after instrument-data review; explicit saved
 # strengths remain user choices. Elastic and offset-yield fits use raw data.
-UTS_DEFAULTS = {'smooth': True, 'smoothing_strength': 20.,
+UTS_DEFAULTS = {'smooth': True, 'smoothing_method': 'savgol',
+                'sg_window_pct': .40, 'sg_poly_order': 2, 'smoothing_strength': 20.,
+                'peak_tolerance_pct': 1.,
                 'despike': False, 'despike_window': .30, 'despike_sigma': 4.,
                 'median': False, 'median_window': .30, 'modulus_gpa': 115.}
 
 # Older projects remain readable. These controls belonged to the two retired
-# polynomial pipelines and have no numerical meaning in the shared spline fit.
+# polynomial pipelines and are not reinterpreted as the engineering-strain SG controls.
 LEGACY_UTS_KEYS = {'window_pct', 'poly_order', 'domain'}
 
 
@@ -40,6 +42,11 @@ def uts_processing(project, group=None):
         raise ValueError('Calc UTS processing must be a settings object.')
     override = project.get(UTS_GROUP_OVERRIDES, {}).get(group, {}) if group is not None else {}
     values = {**UTS_DEFAULTS, **saved, **override}
+    if values['smoothing_method'] not in ('savgol', 'spline'):
+        raise ValueError('Choose Savitzky–Golay or smoothing spline.')
+    order = values['sg_poly_order']
+    if isinstance(order, bool) or not isinstance(order, int) or not 1 <= order <= 5:
+        raise ValueError('SG polynomial order must be an integer from 1 to 5.')
     strength = values['smoothing_strength']
     if (isinstance(strength, bool) or not isinstance(strength, (int, float))
             or not math.isfinite(strength) or not .01 <= strength <= 100):
@@ -48,7 +55,8 @@ def uts_processing(project, group=None):
         if not isinstance(values[name], bool):
             raise ValueError('Smoothing filters must be on or off.')
     for name, low, high in (('despike_window', .05, 5), ('median_window', .05, 5),
-                            ('despike_sigma', 1, 10), ('modulus_gpa', 1, 1000)):
+                            ('despike_sigma', 1, 10), ('modulus_gpa', 1, 1000),
+                            ('sg_window_pct', .05, 5), ('peak_tolerance_pct', 0., 5.)):
         v = values[name]
         if (isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not low <= v <= high):
             raise ValueError(f'{name}: use a value between {low:g} and {high:g}.')

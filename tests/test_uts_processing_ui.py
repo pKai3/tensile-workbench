@@ -18,13 +18,46 @@ from workbench_project import validate_project
 
 
 class UtsProcessingControlsTests(unittest.TestCase):
+    def test_method_controls_preview_save_and_propagate_to_plot_policy(self):
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            root = Path(tmp)
+            make_fixture(root)
+            app = TensileWorkbench(root)
+            self.addCleanup(app.tables.clear)
+            app.tables.show_group_uts()
+            view = app.tables.uts_review
+            c = view.uts_controls
+            self.assertEqual(c['smoothing_method'].value, 'savgol')
+            self.assertEqual(c['smoothing_strength'].layout.display, 'none')
+            self.assertFalse(c['sg_window_pct'].disabled)
+            c['sg_window_pct'].value = 1.1
+            c['sg_poly_order'].value = 3
+            c['peak_tolerance_pct'].value = .5
+            view.uts_preview.click()
+            self.assertNotIn('uts_processing', app.store.data)
+            self.assertTrue(all(e['calculation']['fit']['settings']['sg_window_pct'] == 1.1 for e in view.entries))
+            view.uts_apply.click()
+            state, spec = app.state(), app._current()['definition']
+            policy = app.session._wh_settings(state, spec)['wh_filter_settings']['processing']
+            self.assertEqual(policy['smoothing_method'], 'savgol')
+            self.assertEqual(policy['sg_window_pct'], 1.1)
+            self.assertEqual(policy['sg_poly_order'], 3)
+            self.assertEqual(policy['peak_tolerance_pct'], .5)
+            c['smoothing_method'].value = 'spline'
+            self.assertEqual(c['sg_window_pct'].layout.display, 'none')
+            self.assertFalse(c['smoothing_strength'].disabled)
+            view.uts_apply.click()
+            self.assertEqual(app.session._wh_settings(state, spec)['wh_filter_settings']['processing']['smoothing_method'], 'spline')
+            self.assertEqual(app.store.data['uts_processing']['sg_window_pct'], 1.1)
+            self.assertEqual(app.store.data['uts_processing']['peak_tolerance_pct'], .5)
+
     def test_derivative_outlier_does_not_control_default_display_bounds(self):
         import plotly.graph_objects as go
         from tensile_yield_review import GroupYieldReview
         for log in (False, True):
             figure = go.Figure([
                 go.Scatter(x=[0., 4., 8.], y=[0., 700., 750.], name='Raw true stress'),
-                go.Scatter(x=[1., 4., 8.], y=[40000., 800., -16000000.], name='Spline derivative'),
+                go.Scatter(x=[1., 4., 8.], y=[40000., 800., -16000000.], name='Fitted derivative'),
                 go.Scatter(x=[4.], y=[800.], name='Calc UTS')])
             if log:
                 figure.update_yaxes(type='log')
@@ -93,8 +126,8 @@ class UtsProcessingControlsTests(unittest.TestCase):
             fit = first['calculation']['fit']
             traces = {trace.name: trace for trace in first['figure'].data}
             self.assertEqual(traces['Raw true stress'].marker.color, '#334155')
-            self.assertEqual(traces['Spline true stress'].line.color, '#16a085')
-            self.assertEqual(traces['Spline derivative'].line.color, '#d97706')
+            self.assertEqual(traces['Fitted true stress'].line.color, '#16a085')
+            self.assertEqual(traces['Fitted derivative'].line.color, '#d97706')
             self.assertEqual(traces['Calc UTS'].marker.color, '#d97706')
             marker = traces['Instron UTS']
             self.assertEqual(marker.marker.symbol, 'triangle-up-open')
@@ -146,13 +179,13 @@ class UtsProcessingControlsTests(unittest.TestCase):
             view.uts_all_values.value = True
             zoom_raw = view.entries[0]['figure'].data[0]
             zoom_cross = next(t for t in view.entries[0]['figure'].data if t.name == 'Calc UTS')
-            zoom_rate = next(t for t in view.entries[0]['figure'].data if t.name == 'Spline derivative')
+            zoom_rate = next(t for t in view.entries[0]['figure'].data if t.name == 'Fitted derivative')
             view.uts_extent.value = 'full'
             full = view.entries[0]['figure']
             raw = full.data[0]
             cross = next(t for t in full.data if t.name == 'Calc UTS')
-            full_rate = next(t for t in full.data if t.name == 'Spline derivative')
-            full_fit = next(t for t in full.data if t.name == 'Spline true stress')
+            full_rate = next(t for t in full.data if t.name == 'Fitted derivative')
+            full_fit = next(t for t in full.data if t.name == 'Fitted true stress')
             fit = view.entries[0]['calculation']['fit']
             strain_grid = fit['curve'][0]
             self.assertAlmostEqual(full_rate.x[0], 100*np.log1p(strain_grid[0]/100))
@@ -218,7 +251,7 @@ class UtsProcessingControlsTests(unittest.TestCase):
             marker = next(t for t in focus.data if t.name == 'Calc UTS')
             self.assertLess(focus.layout.yaxis.range[0], marker.y[0])
             self.assertGreater(focus.layout.yaxis.range[1], marker.y[0])
-            for name in ('Raw true stress', 'Spline true stress', 'Spline derivative', 'Calc UTS'):
+            for name in ('Raw true stress', 'Fitted true stress', 'Fitted derivative', 'Calc UTS'):
                 a = next(t for t in full.data if t.name == name)
                 b = next(t for t in focus.data if t.name == name)
                 np.testing.assert_allclose(a.x, b.x)
@@ -329,6 +362,7 @@ class UtsProcessingControlsTests(unittest.TestCase):
             state, spec = app.state(), app._current()['definition']
             before = app.session.property_tables(state, spec)
             first = before['tensile_samples'].iloc[0]
+            settings['smoothing_method'].value = 'spline'
             settings['smoothing_strength'].value = 4.
             settings['modulus_gpa'].value = 130.
             settings['despike'].value = True
@@ -370,7 +404,7 @@ class UtsProcessingControlsTests(unittest.TestCase):
             group_fit = app.session.engine.shared_landmark_fit(
                 model['landmark'], app.session.uts_settings(state['groups'][0]))
             self.assertAlmostEqual(row['uts_strain'], 100*np.log1p(group_fit['strain_pct']/100))
-            self.assertEqual(row['status'], 'Shared fitted engineering maximum')
+            self.assertEqual(row['status'], 'Shared selected stress-slope crossing')
             self.assertEqual(plot['specimen_fit_policy']['uts_processing']['smoothing_strength'], 4)
             button = view.grid.children[0].children[-1]
             self.assertEqual(button.description, 'Inspect / adjust')

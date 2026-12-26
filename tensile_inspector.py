@@ -710,8 +710,8 @@ def inspection_summary(payload):
         result.append(f'<p>0.2% YS is interpolated between {xs[0]:.5f}% and {xs[1]:.5f}% strain, '
                       'at the first eligible crossing after the elastic-fit region and before the recorded peak.</p>')
     result.append('<p><b>Calc UTS:</b> ' + escape(p['Calc UTS status']) +
-                  '. Uniform elongation uses the engineering strain at the shared stress maximum. '
-                  'A smooth interior maximum satisfies the Considère condition; a raw corner has no unique derivative. '
+                  '. Uniform elongation uses the engineering strain at the selected shared slope crossing. '
+                  'That crossing satisfies the Considère condition; a raw corner has no unique derivative. '
                   'Recorded peak stress: ' + number(p['Recorded peak stress (MPa)']) +
                   ' MPa. Tensile plots, fracture EL and '
                   'toughness use the selected CSV endpoint, or its reconstruction when enabled. Missing detection '
@@ -725,7 +725,7 @@ def inspection_summary(payload):
                   'existing property preparation: finite pairs sorted by strain, with the maximum stress retained '
                   'for repeated strain values. Fracture detection uses the original load sequence. '
                   'The elastic fit and offset yield use these raw prepared points. UTS uses the plastic-region analysis curve: '
-                  'original engineering stress with repeated strains averaged, optional stress filters, then optional cubic spline smoothing. '
+                  'original engineering stress with repeated strains averaged, optional stress filters, then the selected SG or spline smoothing. '
                   'No averaging, extrapolation or landmark alignment is applied.</p><p>Instron match: ' +
                   escape(reference.get('status', 'Unavailable')) + '. ' + escape(reference.get('notes', '')) +
                   '</p><p>Instron source: ' + escape(reference.get('source', '') or 'Unavailable') +
@@ -757,8 +757,27 @@ ENGINEERING_STRESS_COLOR = '#8b5cf6'
 def uts_fit_diagnostics_html(fit):
     """Keep estimator detail inspectable without crowding the active controls."""
     paragraphs = []
+    tolerance = fit.get('settings', {}).get('peak_tolerance_pct', 1.)
+    if np.isfinite(fit.get('highest_crossing_stress_mpa', np.nan)):
+        paragraphs.append(f"Latest supported crossing within {tolerance:g}% of the highest crossing stress. "
+            f"Highest crossing: {fit['highest_crossing_stress_mpa']:.4g} MPa at "
+            f"{fit['highest_crossing_strain_pct']:.4g}% engineering strain. "
+            f"Selected stress is {fit.get('selected_peak_loss_pct', np.nan):.4g}% lower; "
+            f"eligible crossing span {fit.get('near_peak_span_pct', np.nan):.4g} strain percentage points. "
+            'Stress and strain are taken together from the selected crossing. The tolerance is a selection convention, not measured uncertainty.')
     pieces = fit.get('engineering_fit', {}).get('segments', ())
-    if pieces and fit['settings']['smooth']:
+    if pieces and fit['settings']['smooth'] and fit['settings'].get('smoothing_method') == 'savgol':
+        paragraphs.append('Savitzky–Golay filters engineering stress on a uniform strain grid. '
+                          'Each overlapping window supplies its central fitted stress and the derivative of that local polynomial. '
+                          'Off-grid values and slope crossings use linear interpolation of those estimates. '
+                          'UTS, WH and Considère reuse the same pair. The display line is not differentiated; there is no extra cubic, integration anchor or noise estimate.')
+        for index, piece in enumerate(pieces, 1):
+            paragraphs.append(f"Segment {index}: requested/effective window "
+                f"{piece.get('sg_requested_window_pct', np.nan):.4g}/{piece.get('sg_effective_window_pct', np.nan):.4g} engineering-strain pp; "
+                f"order {piece.get('sg_poly_order', '?')}; {piece.get('sg_grid_points', '?')} resampled points. "
+                f"Stress residual RMS: {piece.get('residual_unweighted_rms', np.nan):.4g} MPa. "
+                'RMS measures stress agreement; it does not certify the derivative or uniqueness of UTS.')
+    elif pieces and fit['settings']['smooth']:
         diagnostics = stress_fit_diagnostics(fit)
         low, median, high = (diagnostics.get('noise_sigma_' + part + '_mpa', np.nan)
                              for part in ('min', 'median', 'max'))
@@ -811,10 +830,11 @@ def uts_fit_diagnostics_html(fit):
                           'Local linearity and independent approximately Gaussian measurement errors are assumptions, '
                           'not validation of this specimen.')
     elif not fit['settings']['smooth']:
-        paragraphs.append('Spline smoothing is off. No spline-noise allowance is estimated; '
+        paragraphs.append('Stress smoothing is off. No spline-noise allowance is estimated; '
                           'prepared stress readings are joined linearly. Raw corners have no unique derivative.')
     else:
         paragraphs.append('Stress-noise diagnostics unavailable.')
+    paragraphs.extend(escape(reason) for reason in fit.get('review_reasons', []))
     paragraphs.append('The derivative is per unit total true strain. Post-maximum readings are shown only to inspect '
                       'the fit, not as a post-necking material curve. Change smoothing under <b>Group UTS fits</b>.')
     return ('<details><summary>Shared-curve diagnostics</summary>'
@@ -879,13 +899,13 @@ def uts_inspection_figure(record, fit, *, reported_uts=np.nan, reported_uniform=
         settings = fit['settings']
         if any(settings[key] for key in ('smooth', 'despike', 'median')):
             fig.add_scatter(x=true_x, y=true_y, mode='lines',
-                            name='Spline true stress' if settings['smooth'] else 'Filtered true stress',
+                            name='Fitted true stress' if settings['smooth'] else 'Filtered true stress',
                             line={'color': FIT_REVIEW_COLORS['fit']}, connectgaps=False)
         # In raw mode the corner slopes are undefined. Mid-interval samples
         # display the measured piecewise-linear derivative without inventing
         # a zero slope at a peak or drawing through an undefined corner.
         rate_y = true_y + 100*factor**2*slope
-        rate_label = ('Spline derivative' if settings['smooth'] else
+        rate_label = ('Fitted derivative' if settings['smooth'] else
                       'Filtered-stress derivative' if settings['despike'] or settings['median'] else
                       'Raw-stress derivative')
         fig.add_scatter(x=true_x, y=rate_y, mode='lines', name=rate_label,
@@ -1556,9 +1576,12 @@ class SpecimenInspector:
         settings = fit['settings']
         prefilters = ', '.join(name for key, name in (('despike', 'Hampel'), ('median', 'rolling median')) if settings[key])
         methodology = (f"Cubic smoothing spline · strength {settings['smoothing_strength']:g} × estimated noise allowance."
-                       if settings['smooth'] else "Spline smoothing off · piecewise-linear stress.")
+                       if settings['smooth'] else "Stress smoothing off · piecewise-linear stress.")
+        if settings['smooth'] and settings['smoothing_method'] == 'savgol':
+            methodology = (f"Savitzky–Golay · {settings['sg_window_pct']:g} engineering-strain pp window, "
+                           f"order {settings['sg_poly_order']}; central stress and slope from the same local polynomial.")
         methodology = ("Original engineering stress → " + (prefilters + " stress filters → " if prefilters else "")
-                       + methodology + " Derivatives come from this same stress curve.")
+                       + methodology + " Stress and slopes are shared by UTS, WH and Considère.")
         if np.isfinite(fit['strain_pct']):
             result = (f"<b>Calc UTS: {fit['stress_mpa']:.2f} MPa</b> at "
                       f"{fit['strain_pct']:.3f}% engineering strain. "

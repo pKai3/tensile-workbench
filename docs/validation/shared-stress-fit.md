@@ -1,14 +1,19 @@
 # Shared engineering-stress fit: numerical checks
 
-The shared curve is fitted directly to measured engineering-strain locations.
+**Current SG/spline comparison:** see [shared SG local slopes](shared-sg-local-slopes.md)
+for the adopted two-method policy, default SG window, crossing selection and
+all-data validation. The spline construction and historical experiments below
+remain documented separately; SG does not use this noise estimator.
+
+The retained spline is fitted directly to measured engineering-strain locations.
 Its stress, analytic derivative and stationary roots
 come from one cubic piecewise polynomial. No uniform-grid resampling, separate
 derivative smoothing or integration anchor is involved. Acquisition segments
 remain separate. Smoothing off uses piecewise-linear measured stress; a corner
 has no unique derivative and supplies no artificial stationary root.
 
-The current application fits only the plastic region (≥0.2% true plastic strain),
-with default strength 20. Elastic modulus and offset yield use the original
+Both methods fit only the plastic region (≥0.2% true plastic strain),
+with default spline strength 20. Elastic modulus and offset yield use the original
 raw-data calculation, independently of the spline. Explicit saved strengths
 are preserved. The full-domain experiments below document the earlier design
 and its limitations; they are not validation of the current plastic-only policy.
@@ -52,7 +57,7 @@ knots and was much slower on the dense irregular-strain fixture.
 Baseline precision weights are adjusted for estimated local noise variance,
 then normalized to mean one. The allowed weighted residual sum of squares is
 `n × (strength × standardized_noise_sigma)²`; the solver receives square-root
-precision weights. The visible default strength
+precision weights. The historical trial strength
 **1.10** permits 10% more standardized residual RMS than the estimated noise, or 21% more
 squared residual. It is an empirical compromise from the finite comparison
 below, not a statistical confidence limit or universal optimum.

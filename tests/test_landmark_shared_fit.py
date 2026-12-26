@@ -125,6 +125,24 @@ class LandmarkSharedFitTests(unittest.TestCase):
         result = compute_considere(core, {**mean, 'uts_fit': fit}, youngs_modulus_mpa=115000.)
         self.assertIsNone(result['intersection'])
 
+    def test_mixed_sg_and_spline_group_preserves_each_methods_own_slope(self):
+        from tensile_uts import fit_uts
+        x=np.linspace(1,10,2001)
+        items=[]
+        for method,peak in (('savgol',5.),('spline',7.)):
+            fit=fit_uts(x,800-4*(x-peak)**2+.1*np.sin(80*x),smoothing_method=method)
+            items.append(dict(fit=fit,knots=(0.,2.,fit['strain_pct'])))
+        mean=model(items,transforms=((1.,0.),(1.1,-80.)))
+        fit=compose_landmark_fit(mean,{})
+        q=np.linspace(2.1,5.9,137);values=[];slopes=[]
+        for item in items:
+            a,b=item['knots'][1:];scale=(b-a)/4
+            y,d=evaluate_uts_fit(item['fit'],a+scale*(q-2))
+            values.append(y);slopes.append(d*scale)
+        y,d=evaluate_uts_fit(fit,q)
+        np.testing.assert_allclose(y,1.1*np.mean(values,axis=0)-80,atol=1e-8)
+        np.testing.assert_allclose(d,1.1*np.mean(slopes,axis=0),atol=1e-8)
+
 
 if __name__ == '__main__':
     unittest.main()

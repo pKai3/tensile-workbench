@@ -185,8 +185,8 @@ class GroupYieldReview:
         settings = self._draft_settings or self._saved_settings or UTS_DEFAULTS
         layers = [('Raw true stress', 'measured', 'circle', None)]
         if any(settings[key] for key in ('smooth', 'despike', 'median')):
-            layers.append(('Spline true stress' if settings['smooth'] else 'Filtered true stress', 'fit', None, None))
-        derivative = ('Spline derivative' if settings['smooth'] else
+            layers.append(('Fitted true stress' if settings['smooth'] else 'Filtered true stress', 'fit', None, None))
+        derivative = ('Fitted derivative' if settings['smooth'] else
                       'Filtered-stress derivative' if settings['despike'] or settings['median'] else
                       'Raw-stress derivative')
         layers += [(derivative, 'criterion', None, 'dash'),
@@ -308,9 +308,16 @@ class GroupYieldReview:
             return w.BoundedFloatText(value=UTS_DEFAULTS[key], min=bounds[0], max=bounds[1],
                 step=step, description=label, style=style, layout=w.Layout(width='220px'))
         self.uts_controls = {
-            'smooth': w.Checkbox(description='Spline smoothing', value=UTS_DEFAULTS['smooth'],
+            'smooth': w.Checkbox(description='Smooth stress', value=UTS_DEFAULTS['smooth'],
                                  indent=False, layout=w.Layout(width='auto')),
-            'smoothing_strength': value('smoothing_strength', 'Smoothing strength (×):', (.01, 100), .1),
+            'smoothing_method': w.Dropdown(description='Method:', options=[('Savitzky–Golay', 'savgol'),
+                ('Smoothing spline', 'spline')], value=UTS_DEFAULTS['smoothing_method'], style=style,
+                layout=w.Layout(width='270px')),
+            'sg_window_pct': value('sg_window_pct', 'SG window (pp):', (.05, 5), .05),
+            'sg_poly_order': w.Dropdown(description='SG order:', options=list(range(1, 6)),
+                value=UTS_DEFAULTS['sg_poly_order'], style=style, layout=w.Layout(width='160px')),
+            'smoothing_strength': value('smoothing_strength', 'Spline strength (× noise):', (.01, 100), .1),
+            'peak_tolerance_pct': value('peak_tolerance_pct', 'Peak tolerance (%):', (0, 5), .1),
             'modulus_gpa': value('modulus_gpa', 'Modulus (GPa):', (1, 1000), 1.),
             'despike': w.Checkbox(description='Hampel despiking', indent=False, layout=w.Layout(width='auto')),
             'despike_window': value('despike_window', 'Hampel window (pp):', (.05, 5), .05),
@@ -340,16 +347,21 @@ class GroupYieldReview:
             w.HTML('<b>Smoothing &amp; filters</b> · Shared by UTS, work hardening and Considère. '
                    'Groups inherit the analysis defaults unless you save an override.'),
             control_row(w, [self.uts_scope, help_widget(w, 'Shared stress curve',
-                'Engineering stress is trimmed to true plastic strain ≥0.2%, then passes through optional stress filters and a cubic smoothing spline. '
-                'UTS and derivatives use that same curve. Elastic modulus and offset yield use raw measurements. '
-                'Local noise estimates weight the fit so regions with different stress scatter have different allowances. '
+                'Order: measured engineering stress → plastic support (true plastic strain ≥0.2%) → optional Hampel → optional median → selected smoother. '
+                'SG fits overlapping local polynomials on an evenly spaced engineering-strain grid. Each window supplies its central stress and its own slope. Windows advance one grid point. The plotted stress line is not differentiated. '
+                'SG window is the full width in engineering-strain percentage points; it uses no noise estimate. '
+                'UTS, WH and Considère reuse those same stress/slope estimates. Linear interpolation locates a crossing between adjacent estimates; no extra cubic is fitted. Peak tolerance selects the latest supported descending crossing within that percentage of the highest crossing stress. The selected stress and strain are reported together. Elastic modulus and offset yield use raw measurements. '
+                'For the spline option, local noise estimates weight the fit so regions with different stress scatter have different allowances. '
                 'Strength multiplies this estimated measurement-noise allowance. Larger values permit more stress residual '
                 'and usually a smoother derivative, but can bias the peak. '
                 'Repeated strain readings use their mean stress in the analysis curve. '
-                'With spline smoothing off, prepared samples are joined linearly; with all filters off, no stress filter is applied. '
+                'The spline option retains its noise-scaled allowance; neighbouring-point noise can underestimate correlated ripples and is not a fit-quality score. '
+                'With smoothing off, prepared samples are joined linearly; with all filters off, no stress filter is applied. '
                 'The modulus converts the shared curve to plastic-strain coordinates for hardening. '
                 'Hampel and median widths are in engineering-strain percentage points.')]),
-            control_row(w, [c['smooth'], c['smoothing_strength'], c['modulus_gpa']]),
+            control_row(w, [c['smooth'], c['smoothing_method'], c['modulus_gpa']]),
+            control_row(w, [c['peak_tolerance_pct']]),
+            control_row(w, [c['sg_window_pct'], c['sg_poly_order'], c['smoothing_strength']]),
             control_row(w, [c['despike'], c['despike_window'], c['despike_sigma']]),
             control_row(w, [c['median'], c['median_window']]),
             control_row(w, [self.uts_preview, self.uts_apply, self.uts_reset, self.uts_clear]), self.uts_status],
@@ -357,7 +369,13 @@ class GroupYieldReview:
 
     def _sync_uts_controls(self, _=None):
         c = self.uts_controls
-        c['smoothing_strength'].disabled = not c['smooth'].value
+        sg = c['smoothing_method'].value == 'savgol'
+        c['smoothing_method'].disabled = not c['smooth'].value
+        c['smoothing_strength'].layout.display = 'none' if sg else ''
+        c['smoothing_strength'].disabled = not c['smooth'].value or sg
+        for key in ('sg_window_pct', 'sg_poly_order'):
+            c[key].layout.display = '' if sg else 'none'
+            c[key].disabled = not c['smooth'].value or not sg
         c['despike_window'].disabled = c['despike_sigma'].disabled = not c['despike'].value
         c['median_window'].disabled = not c['median'].value
         if not self._uts_sync and self._saved_settings is not None:
@@ -614,7 +632,7 @@ class GroupYieldReview:
                     ranges = self._uts_ranges(figure, stress_focus=self.uts_extent.value == 'focus',
                                               all_values=self.uts_all_values.value)
                     calculation = {'fit': fit, 'figure': figure, 'instron_summary': instron_uts_summary(fit, values),
-                                   'properties': {'Fit review required': bool(fit['reason'])}}
+                                   'properties': {'Fit review required': bool(fit['reason'] or fit.get('review_reasons'))}}
                 else:
                     calculation = specimen_calculation(record, record.get('_review_fit_fractions', DEFAULT_FIT_FRACTIONS))
                     ranges = inspection_ranges(calculation, 'yield',
@@ -656,6 +674,9 @@ class GroupYieldReview:
                              + number(fit['strain_pct']) + '%')
                     figure = calculation.pop('figure')
                     info += '<br>' + calculation['instron_summary']
+                    checks = [fit['reason']] if fit['reason'] else fit.get('review_reasons', [])
+                    if checks:
+                        info += '<br><span style="color:var(--tw-warning-text,#a65b00)">' + escape('; '.join(checks)) + '</span>'
                     figure.update_layout(height=300, showlegend=False, autosize=False,
                                          margin={'l': 60, 'r': 12, 't': 25, 'b': 52}, font={'size': 11})
                 else:

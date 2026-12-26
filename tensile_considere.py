@@ -25,7 +25,7 @@ METRICS = (
     ('group', 'Group'), ('modulus_gpa', 'E (GPa)'), ('uts_strain', 'True strain at UTS (%)'),
     ('uts_stress', 'True stress at UTS (MPa)'), ('uts_rate', 'Hardening at UTS (MPa)'),
     ('uts_residual', 'Residual at UTS (MPa)'), ('intersection', 'Considère crossing true strain (%)'),
-    ('derivative_mae', 'Median derivative difference (MPa)'), ('status', 'Status'),
+    ('derivative_mae', 'Slope vs display finite difference (MPa)'), ('status', 'Status'),
 )
 
 
@@ -63,10 +63,10 @@ def matched_fit_result(fit, end, modulus, *, loading=None, points=800, min_plast
     at_uts = bool(resolved and np.isfinite(rate[-1]))
     residual = float(rate[-1] - stress[-1]) if at_uts else None
     smooth = fit.get('settings', {}).get('smooth', True)
-    # The spline root itself defines the crossing; evaluate its actual residual
+    # The shared slope crossing defines the selected point; evaluate its actual residual
     # without setting a derivative to zero to make the traces meet.
     crossing = float(x[-1]) if resolved and smooth and at_uts else None
-    status = ('Shared fitted engineering maximum' if crossing is not None else
+    status = ('Shared selected stress-slope crossing' if crossing is not None else
               'Raw engineering maximum; derivative undefined at a corner' if resolved and not smooth else
               'Fitted maximum lies outside the displayed hardening support' if resolved else
               'No resolved fitted UTS: ' + fit.get('reason', 'no supported descending crossing'))

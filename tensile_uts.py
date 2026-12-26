@@ -5,7 +5,7 @@ from tensile_settings import uts_processing
 from tensile_curve_fit import (fit_engineering_curve, evaluate_engineering_fit,
                                engineering_fit_roots)
 
-UTS_METHOD = 'Maximum of the shared plastic-region engineering-stress curve (v2)'
+UTS_METHOD = 'Latest supported stress-slope crossing within peak tolerance (v4)'
 UTS_GRID_STEP_PCT = .01
 MAX_STRAIN_RECOIL_PCT = .10
 MIN_FIT_PLASTIC_STRAIN_PCT = .20
@@ -68,7 +68,7 @@ def _stress_filters(x, y, settings):
 
 
 def fit_uts(strain_pct, stress_mpa, *, last_row=None, include_curve=False, **processing):
-    """Fit stress directly, then solve its supported engineering maximum.
+    """Fit stress and slope together, then select a supported descending crossing.
 
     The fit starts at 0.2% true plastic strain, before stress filtering.
     Elastic fitting and offset yield use raw data separately. Missing observations and substantial strain
@@ -81,7 +81,10 @@ def fit_uts(strain_pct, stress_mpa, *, last_row=None, include_curve=False, **pro
               'raw_strain_pct': np.nan, 'raw_stress_mpa': np.nan, 'reason': '',
               'fit_rows': (), 'bracket': None, 'settings': settings,
               'loading_end_pct': np.nan, 'despiked_points': 0,
-              'method': 'spline' if settings['smooth'] else 'piecewise_linear'}
+              'method': settings['smoothing_method'] if settings['smooth'] else 'piecewise_linear',
+              'review_reasons': [], 'downward_crossing_count': 0, 'reversal_count': 0,
+              'highest_crossing_stress_mpa': np.nan, 'highest_crossing_strain_pct': np.nan,
+              'selected_peak_loss_pct': np.nan, 'near_peak_span_pct': np.nan, 'crossings': []}
     if x.ndim != 1 or x.shape != y.shape or not len(x):
         return {**result, 'reason': 'No matching one-dimensional stress and strain measurements'}
     candidates = np.flatnonzero(np.isfinite(y) & (y > 0))
@@ -97,19 +100,23 @@ def fit_uts(strain_pct, stress_mpa, *, last_row=None, include_curve=False, **pro
         result['loading_end_pct'] = float(np.max(x[prepeak]))
     # Missing readings and substantial recoil split plastic-region support;
     # sorting small tracking jitter happens only within one section.
-    runs, first, high_water = [], None, -np.inf
+    runs, first, high_water, high_row = [], None, -np.inf, None
     for row in range(stop):
         if not good[row]:
             if first is not None:
                 runs.append((first, row))
-            first, high_water = None, -np.inf
+            first, high_water, high_row = None, -np.inf, None
             continue
         if first is None:
             first = row
         elif x[row] < high_water-MAX_STRAIN_RECOIL_PCT:
-            runs.append((first, row))
-            first, high_water = row, -np.inf
-        high_water = max(high_water, x[row])
+            # Once recoil is confirmed, remove the entire returning branch
+            # from the previous fit, not just readings beyond the threshold.
+            runs.append((first, high_row + 1))
+            result['reversal_count'] += 1
+            first, high_water, high_row = row, -np.inf, None
+        if x[row] >= high_water:
+            high_water, high_row = x[row], row
     if first is not None:
         runs.append((first, stop))
     prepared = []
@@ -153,14 +160,17 @@ def fit_uts(strain_pct, stress_mpa, *, last_row=None, include_curve=False, **pro
                   despiked_points=sum(part['replaced'] for part in accepted))
     try:
         fitted = fit_engineering_curve(packed_x[:-1], packed_y[:-1], smooth=settings['smooth'],
-            smoothing_strength=settings['smoothing_strength'], weights=packed_w[:-1])
+            smoothing_strength=settings['smoothing_strength'], weights=packed_w[:-1],
+            smoothing_method=settings['smoothing_method'], sg_window_pct=settings['sg_window_pct'],
+            sg_poly_order=settings['sg_poly_order'])
     except (ValueError, np.linalg.LinAlgError) as error:
         return {**result, 'reason': 'Stress fit unavailable: '+str(error)}
     result['engineering_fit'] = fitted
     if not len(fitted.get('x', ())):
         return {**result, 'reason': fitted.get('reason') or 'No supported engineering-stress fit'}
     # Sampling is only for display/compatibility; roots and derivatives use the
-    # continuous fit itself and do not depend on a plotting grid.
+    # shared slope evaluator and do not depend on a plotting grid.
+    # SG uses local-polynomial slopes, not slopes of connected stress values.
     all_roots = engineering_fit_roots(fitted, derivative=True) if settings['smooth'] else np.empty(0)
     if include_curve:
         grids = []
@@ -198,23 +208,50 @@ def fit_uts(strain_pct, stress_mpa, *, last_row=None, include_curve=False, **pro
         # honestly without manufacturing a zero slope for the Considère plot.
         yy = evaluate_engineering_fit(fitted, knots)[0]
         top = np.flatnonzero(yy == np.max(yy))
-        # The first reading on a supported maximum plateau is the recorded-UE
-        # convention. Its full span remains in the existing review/audit field.
+        # The last reading on a supported maximum plateau implements the
+        # latest-peak rule. Raw-corner derivatives remain undefined.
         for plateau in np.split(top, np.flatnonzero(np.diff(top) > 1)+1):
             first, last = int(plateau[0]), int(plateau[-1])
             if 0 < first and last < len(knots)-1 and yy[first-1] < yy[first] and yy[last+1] < yy[last]:
-                maxima.append(float(knots[first]))
+                maxima.append(float(knots[last]))
+    result['downward_crossing_count'] = len(maxima)
+    if result['reversal_count']:
+        result['review_reasons'].append('Strain reversal: returning measurements omitted from the fitted branch')
+    if len(maxima) > 1:
+        result['review_reasons'].append(f'{len(maxima)} descending crossings; the latest within {settings["peak_tolerance_pct"]:g}% of the highest is selected')
     if not maxima:
-        return {**result, 'reason': 'No supported interior stress maximum; the shared curve remains available'}
+        return {**result, 'reason': 'No supported descending slope crossing; the shared response remains available'}
     heights = evaluate_engineering_fit(fitted, np.asarray(maxima))[0]
-    chosen = int(np.argmax(heights))
+    highest = int(np.argmax(heights))
+    highest_stress = float(heights[highest])
+    threshold = highest_stress * (1-settings['peak_tolerance_pct']/100)
+    near = np.flatnonzero(heights >= threshold - 64*np.finfo(float).eps*abs(highest_stress))
+    chosen = int(near[np.argmax(np.asarray(maxima)[near])])
     strain, stress = maxima[chosen], float(heights[chosen])
+    result.update(highest_crossing_stress_mpa=highest_stress, highest_crossing_strain_pct=maxima[highest],
+                  selected_peak_loss_pct=100*(highest_stress-stress)/highest_stress,
+                  near_peak_span_pct=float(np.ptp(np.asarray(maxima)[near])),
+                  crossings=[{'strain_pct': q, 'stress_mpa': float(h), 'selected': j == chosen}
+                             for j, (q, h) in enumerate(zip(maxima, heights))])
+    result['peak_overshoot_mpa'] = stress - float(np.max(y[lo:hi]))
+    if result['peak_overshoot_mpa'] > max(1., .001*float(np.max(y[lo:hi]))):
+        result['review_reasons'].append('Fitted peak exceeds the measured maximum by more than 1 MPa or 0.1% (whichever is larger)')
+    if result['near_peak_span_pct'] > .1:
+        result['review_reasons'].append('Near-equal peaks span more than 0.1 strain percentage points; latest-crossing convention determines uniform elongation')
+    if settings['smooth'] and settings['smoothing_method'] == 'savgol':
+        half_window = peak_piece['sg_effective_window_pct']/2
+        if min(strain-knots[0], knots[-1]-strain) < half_window:
+            result['review_reasons'].append('UTS lies within an SG end window; the shifted boundary fit influences this crossing')
+    fitted_peak = float(np.max(peak_piece['y']))
+    result['fit_overshoot_mpa'] = fitted_peak - float(np.max(y[lo:hi]))
+    if result['fit_overshoot_mpa'] > max(1., .001*float(np.max(y[lo:hi]))):
+        result['review_reasons'].append('Fitted stress overshoots the measured maximum; review the window near sharp changes')
     boundaries = evaluate_engineering_fit(fitted, knots[[0, -1]])[0]
-    if not np.isfinite(stress) or stress <= 0 or np.any(boundaries >= stress):
-        return {**result, 'reason': 'The largest stress is at the fit boundary; no resolved interior UTS'}
+    if not np.isfinite(stress) or stress <= 0 or np.any(boundaries >= highest_stress):
+        return {**result, 'reason': 'Boundary stress reaches or exceeds the highest crossing; no resolved interior UTS'}
     left, right = np.flatnonzero(knots < strain), np.flatnonzero(knots > strain)
-    if len(left) < 2 or len(right) < 2:
-        return {**result, 'reason': 'Insufficient measured support on both sides of the maximum'}
+    if len(left) < 2 or len(right) < 2 or np.count_nonzero(knots > x[peak]) < 2:
+        return {**result, 'reason': 'Insufficient measured support on both sides of the fitted and recorded maxima'}
     crossing = np.flatnonzero((x[lo:hi-1] <= strain) & (x[lo+1:hi] >= strain)
                              & (x[lo+1:hi] > x[lo:hi-1]))+lo
     before, after = (int(k) for k in order[starts[[left[-1], right[0]]]])
@@ -226,7 +263,7 @@ def fit_uts(strain_pct, stress_mpa, *, last_row=None, include_curve=False, **pro
 
 
 def evaluate_uts_fit(fit, strain_pct):
-    """Evaluate the single shared curve, in MPa and MPa per percentage point."""
+    """Evaluate shared stress and slope estimates, in MPa and MPa per percentage point."""
     shared = fit.get('engineering_fit')
     if shared is None:
         empty = np.full_like(np.asarray(strain_pct, float), np.nan)

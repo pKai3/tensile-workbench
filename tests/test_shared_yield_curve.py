@@ -141,7 +141,7 @@ class SharedYieldCurveTests(unittest.TestCase):
         fit = fit_uts(x, y, include_curve=True)
         figure = uts_inspection_figure({'strain_pct': x, 'stress_mpa': y}, fit, full_curve=True)
         separator = 100.*np.log1p(1.400005/100.)
-        for name in ('Spline true stress', 'Spline derivative'):
+        for name in ('Fitted true stress', 'Fitted derivative'):
             trace = next(trace for trace in figure.data if trace.name == name)
             rows = np.flatnonzero(np.isclose(np.asarray(trace.x), separator, rtol=0., atol=1e-12))
             self.assertEqual(len(rows), 1)
@@ -153,7 +153,7 @@ class SharedYieldCurveTests(unittest.TestCase):
         fit = specimen_uts(record, include_curve=True)
         figure = uts_inspection_figure(record, fit, full_curve=True)
         traces = {trace.name: trace for trace in figure.data}
-        self.assertNotIn('Spline true stress', traces)
+        self.assertNotIn('Fitted true stress', traces)
         self.assertNotIn('Filtered true stress', traces)
         self.assertIn('Raw-stress derivative', traces)
         self.assertIn('Calc UTS', traces)

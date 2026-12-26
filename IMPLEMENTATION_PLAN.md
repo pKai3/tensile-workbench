@@ -2,6 +2,39 @@
 
 ## Change notes — 2026-12-26
 
+### Shared SG local slopes and retained spline — implemented 2026-12-26
+
+- Approved: retain both methods, default to SG, and use each local SG
+  polynomial's central stress and own slope throughout UTS, WH and Considère.
+  The rejected SG-stress → cubic → derivative candidate was not promoted.
+  SG windows advance one uniform-grid point; off-grid stress and slope queries
+  interpolate their sampled estimates linearly. No second fit, reintegration
+  or peak anchor. These estimates are not one globally differentiable curve.
+- Adopted default: 0.40 engineering-strain pp, polynomial order 2. The all-data
+  window sweep supports 0.30–0.50 pp as a starting comparison range. Wider group
+  windows can suppress broad-peak ripples but may distort sharp drops. Spline
+  strength 20 remains available; its noise estimate does not control SG.
+- Approved selection: latest supported descending crossing within 1% of the
+  highest crossing stress, adjustable via Peak tolerance. Preserve the selected
+  stress/strain pair and audit the highest crossing, stress loss and eligible
+  strain span. This is a selection convention, not estimated uncertainty.
+- Carry stress and slope together through exact landmark alignment/averaging,
+  including stage scales, gaps and actual corners. Keep raw elastic/YS
+  calculations, full elastic stress display, fracture endpoints, UTS stress
+  markers and bounded Group UTS axes. No automatic exclusion or no-crossing
+  fallback is introduced.
+- Confirmed recoil trims the returning branch from its actual high-water point.
+  Require measured post-peak support. Flag zero/multiple crossings, broad
+  near-equal crossings, fitted-stress overshoot and SG end-window influence.
+  Method-dependent brittle crossings remain visible for review.
+- Validation: all 222 real records in 32 groups exercised with both methods;
+  seven SG widths exercised on the same immutable inputs (1,554 fits). Private
+  source/array hashes and specimen identities are retained with the comparison.
+  Stress and converted slopes agree between shared consumers; source data,
+  personal settings and running workbench were not changed by validation.
+  Final test/group results and aggregate figures are recorded in
+  [the numerical validation note](docs/validation/shared-sg-local-slopes.md).
+
 ### Bounded UTS review display — implemented
 
 - Automatic UTS review Y limits retain stress traces and UTS markers while

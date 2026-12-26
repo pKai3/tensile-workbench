@@ -82,12 +82,12 @@ class CalcUtsTests(unittest.TestCase):
             self.assertTrue(np.isnan(evaluate_uts_fit(fit, 4.9)[0]))
             self.assertTrue(np.isnan(fit['curve'][0]).any())
 
-    def test_raw_plateau_reports_first_supported_maximum_without_smooth_crossing(self):
+    def test_raw_plateau_reports_latest_supported_maximum_without_smooth_crossing(self):
         x = np.arange(9., dtype=float)
         y = np.array([100., 200., 400., 600., 600., 600., 550., 400., 200.])
         fit = fit_uts(x, y, smooth=False, include_curve=True)
         self.assertFalse(fit['reason'])
-        self.assertEqual((fit['strain_pct'], fit['stress_mpa']), (3., 600.))
+        self.assertEqual((fit['strain_pct'], fit['stress_mpa']), (5., 600.))
         self.assertTrue(np.isnan(evaluate_uts_fit(fit, 3.)[1]))
 
     def test_hampel_operates_on_stress_before_the_shared_fit(self):

@@ -336,7 +336,9 @@ def stress_fit_diagnostics(fit):
     names = ('noise_model', 'noise_status', 'noise_sigma_mpa', 'noise_global_sigma_mpa',
              'noise_sigma_min_mpa', 'noise_sigma_median_mpa', 'noise_sigma_max_mpa',
              'noise_window_points', 'noise_global_fallback_points', 'residual_rms',
-             'residual_unweighted_rms', 'residual_sum_squares', 'residual_budget', 'knot_count')
+             'residual_unweighted_rms', 'residual_sum_squares', 'residual_budget', 'knot_count',
+             'sg_grid_points', 'sg_grid_spacing_pct', 'sg_window_points',
+             'sg_effective_window_pct', 'sg_requested_window_pct', 'sg_poly_order')
     audit = []
     for piece in pieces:
         item = {'strain_bounds_pct': list(map(float, piece['domain'])), 'points': len(piece['x'])}
@@ -448,7 +450,17 @@ def specimen_calculation(record, fit_fractions=DEFAULT_FIT_FRACTIONS, r2_warning
     fit_diagnostics = stress_fit_diagnostics(uts_result)
     p.update({'UTS (MPa)': uts_result['stress_mpa'], 'Uniform elongation (%)': uts_result['strain_pct'],
               'Calc UTS method': UTS_METHOD, 'Calc UTS status': uts_result['reason'] or 'Resolved',
-              'Calc UTS spline smoothing': uts_result['settings']['smooth'],
+              'Calc UTS smoother': uts_result['method'],
+              'Calc UTS review': '; '.join(uts_result.get('review_reasons', [])),
+              'Calc UTS descending crossings': uts_result.get('downward_crossing_count', 0),
+              'Calc UTS SG window (pp)': uts_result['settings']['sg_window_pct'],
+              'Calc UTS SG order': uts_result['settings']['sg_poly_order'],
+              'Calc UTS peak tolerance (%)': uts_result['settings']['peak_tolerance_pct'],
+              'Highest crossing stress (MPa)': uts_result.get('highest_crossing_stress_mpa', np.nan),
+              'Highest crossing strain (%)': uts_result.get('highest_crossing_strain_pct', np.nan),
+              'Selected UTS stress difference (%)': uts_result.get('selected_peak_loss_pct', np.nan),
+              'Eligible UTS crossing span (pp)': uts_result.get('near_peak_span_pct', np.nan),
+              'Calc UTS spline smoothing': uts_result['settings']['smooth'] and uts_result['settings']['smoothing_method'] == 'spline',
               'Calc UTS smoothing strength': uts_result['settings']['smoothing_strength'],
               'Calc UTS stress fit segment count': fit_diagnostics['segment_count'],
               'Calc UTS stress fit segment diagnostics': fit_diagnostics['segment_diagnostics'],
