@@ -15,7 +15,8 @@ permissions:
 jobs:
   tests:
     runs-on: macos-15-intel
-    timeout-minutes: 20
+    # Leave room for checkout/dependency retries as well as the full suite.
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
@@ -28,6 +29,7 @@ jobs:
           echo "$RUNNER_TEMP/workbench-tests/bin" >> "$GITHUB_PATH"
       - run: python -m pip install -r requirements.txt
       - name: Run the full synthetic suite
+        timeout-minutes: 25
         env:
           MPLBACKEND: Agg
           MPLCONFIGDIR: ${{ runner.temp }}/matplotlib
