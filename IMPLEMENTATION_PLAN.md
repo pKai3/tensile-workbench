@@ -2,6 +2,22 @@
 
 ## Change notes — 2026-12-26
 
+### Narrower crossing-selection allowance — implemented 2026-12-26
+
+- User-directed revision: reduce the default Peak tolerance from 1% to 0.1%.
+  Explicit saved analysis/group settings remain unchanged. Highest-crossing,
+  SG/spline fitting, derivative conversion and review rules are unchanged.
+- Inspection of the existing all-data comparison found that a 1% stress
+  allowance can select late ripple crossings on a declining trace, well after
+  its main peak. Re-selecting the same fitted candidates at 0.1% substantially
+  reduces this effect but does not establish adequate smoothing or necking.
+- Private plots compare highest, latest-within-0.1%, and latest-within-1%
+  crossings on four real edge cases. Preserve the earlier 1% comparison as
+  historical evidence; do not relabel its statistics as 0.1% results.
+- Verification: 49 focused selection/settings/consumer tests pass. Eight real
+  edge-case recomputations reproduce cached-candidate selection exactly and
+  preserve fitted stress and slope arrays.
+
 ### Shared SG local slopes and retained spline — implemented 2026-12-26
 
 - Implementation commit: `2cf8ffd` (feature PR #2).
@@ -15,7 +31,7 @@
   window sweep supports 0.30–0.50 pp as a starting comparison range. Wider group
   windows can suppress broad-peak ripples but may distort sharp drops. Spline
   strength 20 remains available; its noise estimate does not control SG.
-- Approved selection: latest supported descending crossing within 1% of the
+- Initially approved selection (superseded above): latest supported descending crossing within 1% of the
   highest crossing stress, adjustable via Peak tolerance. Preserve the selected
   stress/strain pair and audit the highest crossing, stress loss and eligible
   strain span. This is a selection convention, not estimated uncertainty.

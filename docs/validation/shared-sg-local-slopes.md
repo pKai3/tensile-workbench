@@ -28,7 +28,7 @@ figures and per-specimen results remain private; no research data are bundled.
    values is a different estimator and is never substituted for the SG slope.
    The spline option continues to use its analytic derivative.
 6. Identify supported positive-to-negative engineering-slope crossings. Select
-   the latest within **1% of the highest crossing stress**, by default. Preserve
+   the latest within **0.1% of the highest crossing stress**, by default. Preserve
    that crossing's stress/strain pair. Audit highest crossing, selected loss
    and eligible strain span. Zero tolerance selects the highest (latest if tied).
    There is no nearest-crossing fallback or manufactured boundary UTS.
@@ -57,7 +57,7 @@ file and parsed-array hashes were checked before fitting. No source, saved
 setting, research export or running application was modified by validation.
 
 All **444 specimen checks** passed shared stress/rate conversion and bounded
-Group UTS axis checks. The final default resolves 207 eligible UTS values; the
+Group UTS axis checks. At the original 1% tolerance, SG resolves 207 eligible UTS values; the
 spline at strength 20 resolves 206. SG finds one additional brittle crossing
 inside a shifted end window, which is explicitly flagged. The remaining six
 SG and seven spline cases remain unresolved. No physical necking conclusion is
@@ -91,12 +91,13 @@ fit; the independent SciPy reproduction confirms this is window behaviour.
 Second-derivative sign changes are diagnostic, not an automatic monotonicity
 constraint or a universal smoothing-success condition.
 
-At the final defaults, the spline has 58 multiple-crossing cases versus SG's
+At the tested fitting defaults, the spline has 58 multiple-crossing cases versus SG's
 98. Some dense records retain extremely noisy spline derivatives at strength
 20, despite small stress residuals. Both methods retain these review cases;
 there is no silent replacement of their method or automatic exclusion.
 
-For the 206 eligible samples resolved by both, the median absolute difference
+For the 206 eligible samples resolved by both **using the original 1% selection
+tolerance**, the median absolute difference
 in selected UTS is **0.0511 MPa**, and uniform elongation **0.0845 pp**. The
 95th-percentile differences are **10.565 MPa** and **4.006 pp**; maxima are
 **10.983 MPa** and **5.447 pp**. These include the requested latest-within-1%
@@ -113,6 +114,32 @@ maximum); this differs intentionally from the fixed 1 MPa reporting column.
 View bounds crop derivative extremes only; full arrays and All values remain
 available. No output is forced to look smooth or meet its marker.
 
+## Default tolerance revision — 2026-12-26
+
+The default allowance was reduced from 1% to 0.1% following inspection of
+late ripple crossings on declining traces. Explicit saved values are retained.
+This changes candidate selection only; it cannot repair an inadequately
+smoothed derivative. The original 1% comparison above remains historical.
+
+Re-selecting candidates from the same cached fits, without refitting, gives
+these absolute SG–spline differences across the same 206 eligible pairs:
+
+| Allowance | Median UTS (MPa) | 95th UTS (MPa) | Median UE (pp) | 95th UE (pp) |
+|---:|---:|---:|---:|---:|
+| Highest only | 0.0411 | 0.3286 | 0.0556 | 0.2572 |
+| 0.1% | 0.0529 | 0.7515 | 0.0845 | 0.8050 |
+| 1% | 0.0511 | 10.5650 | 0.0845 | 4.0064 |
+
+The number of spline selections more than 1 strain pp later than their own
+highest crossing falls from 42 to 9; SG falls from 15 to 10. A narrow stress
+allowance can still admit widely separated crossings on a flat curve. Four
+real-case plots retain raw data, both current fits, old-LP stress, all three
+selection rules and the total-strain crossing residual. No research files or
+personal saved settings were changed. Eight real-case recomputations (four
+samples, both methods) confirm these candidate selections and unchanged fitted
+stress/slope arrays. All 49 focused selection, settings and shared-consumer
+tests pass with the revised default.
+
 ## Automated verification
 
 - SG values and own first derivatives match SciPy's SG implementation for
@@ -122,7 +149,7 @@ available. No output is forced to look smooth or meet its marker.
   plateaus, end-window warnings, mixed landmark composition, elastic display,
   bounded axes, settings persistence and background-worker propagation are
   covered by tests.
-- Final suite: **912 discovered; 898 passed and 14 skipped**, combining the
+- Full suite before the tolerance revision: **912 discovered; 898 passed and 14 skipped**, combining the
   restricted run with the separately passing read-only process-list check.
   Four native Tk cases require an interactive desktop; ten existing skips
   remain. No test server was left running.

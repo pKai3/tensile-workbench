@@ -10,7 +10,7 @@ import re
 # strengths remain user choices. Elastic and offset-yield fits use raw data.
 UTS_DEFAULTS = {'smooth': True, 'smoothing_method': 'savgol',
                 'sg_window_pct': .40, 'sg_poly_order': 2, 'smoothing_strength': 20.,
-                'peak_tolerance_pct': 1.,
+                'peak_tolerance_pct': .1,
                 'despike': False, 'despike_window': .30, 'despike_sigma': 4.,
                 'median': False, 'median_window': .30, 'modulus_gpa': 115.}
 

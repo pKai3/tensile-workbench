@@ -60,6 +60,8 @@ class SavgolSharedCurveTests(unittest.TestCase):
 
     def test_settings_default_migration_validation_and_group_override(self):
         self.assertEqual(uts_processing({})['smoothing_method'],'savgol')
+        self.assertEqual(uts_processing({})['peak_tolerance_pct'],.1)
+        self.assertEqual(uts_processing({'uts_processing':{'peak_tolerance_pct':1.}})['peak_tolerance_pct'],1.)
         migrated=uts_processing({'uts_processing':{'smoothing_strength':15,'window_pct':1.2,'poly_order':3}})
         self.assertEqual(migrated['sg_window_pct'],.40)
         self.assertEqual(migrated['sg_poly_order'],2)
@@ -91,14 +93,16 @@ class SavgolSharedCurveTests(unittest.TestCase):
         self.assertGreater(fit['downward_crossing_count'],1)
         self.assertTrue(any('Near-equal peaks' in note for note in fit['review_reasons']))
 
-    def test_latest_crossing_within_one_percent_and_zero_tolerance(self):
+    def test_default_rejects_later_half_percent_lower_peak_but_explicit_one_percent_keeps_it(self):
         x=np.linspace(2,10,4001)
         # Two well-supported maxima; later is ~0.5% lower.
         y=800-.4*((x-4)*(x-8))**2-(x-4)
         for method in ('savgol','spline'):
-            fit=fit_uts(x,y,smoothing_method=method,include_curve=True)
+            default=fit_uts(x,y,smoothing_method=method,include_curve=True)
+            fit=fit_uts(x,y,smoothing_method=method,peak_tolerance_pct=1.,include_curve=True)
             highest=fit_uts(x,y,smoothing_method=method,peak_tolerance_pct=0,include_curve=True)
             self.assertGreater(fit['strain_pct'],7)
+            self.assertAlmostEqual(default['strain_pct'],highest['strain_pct'])
             self.assertLess(highest['strain_pct'],5)
             self.assertLess(fit['stress_mpa'],highest['stress_mpa'])
             self.assertLessEqual(fit['selected_peak_loss_pct'],1.)
@@ -107,6 +111,17 @@ class SavgolSharedCurveTests(unittest.TestCase):
             self.assertAlmostEqual(value[0],fit['stress_mpa'])
             self.assertAlmostEqual(slope[0],0.,places=9)
             self.assertEqual(sum(c['selected'] for c in fit['crossings']),1)
+
+    def test_default_keeps_later_peak_when_less_than_point_one_percent_lower(self):
+        x=np.linspace(2,10,4001)
+        y=800-.4*((x-4)*(x-8))**2-.1*(x-4)
+        for method in ('savgol','spline'):
+            fit=fit_uts(x,y,smoothing_method=method)
+            highest=fit_uts(x,y,smoothing_method=method,peak_tolerance_pct=0)
+            self.assertLess(highest['strain_pct'],5)
+            self.assertGreater(fit['strain_pct'],7)
+            self.assertGreater(fit['selected_peak_loss_pct'],0)
+            self.assertLess(fit['selected_peak_loss_pct'],.1)
 
     def test_sg_slope_is_not_taken_from_display_interpolator(self):
         x=np.linspace(2,10,4001);y=800-4*(x-6)**2+.2*np.sin(80*x)

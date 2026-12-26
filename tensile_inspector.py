@@ -9,6 +9,7 @@ import numpy as np
 from tensile_properties import (specimen_calculation, elongation_report, specimen_uts, uts_measurements,
                                 stress_fit_diagnostics)
 from tensile_uts import evaluate_uts_fit
+from tensile_settings import UTS_DEFAULTS
 from tensile_fit import fit_display_places
 from tensile_fracture import (endpoint_available, automatic_fracture_endpoint, failure_measurements,
                               failure_row_for_strain, manual_failure_endpoint, fracture_curve,
@@ -757,7 +758,7 @@ ENGINEERING_STRESS_COLOR = '#8b5cf6'
 def uts_fit_diagnostics_html(fit):
     """Keep estimator detail inspectable without crowding the active controls."""
     paragraphs = []
-    tolerance = fit.get('settings', {}).get('peak_tolerance_pct', 1.)
+    tolerance = fit.get('settings', {}).get('peak_tolerance_pct', UTS_DEFAULTS['peak_tolerance_pct'])
     if np.isfinite(fit.get('highest_crossing_stress_mpa', np.nan)):
         paragraphs.append(f"Latest supported crossing within {tolerance:g}% of the highest crossing stress. "
             f"Highest crossing: {fit['highest_crossing_stress_mpa']:.4g} MPa at "
