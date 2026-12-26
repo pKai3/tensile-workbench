@@ -14,6 +14,9 @@ permissions:
 
 jobs:
   tests:
+    # Same-repository PRs already receive checks from their branch push.
+    # Fork pushes do not trigger workflows here, so keep their PR checks.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: macos-15-intel
     # Leave room for checkout/dependency retries as well as the full suite.
     timeout-minutes: 35

@@ -2,22 +2,27 @@
 
 ## Change notes — 2026-12-26
 
-### CI runtime allowance — implemented 2026-12-26
+### CI runtime allowance and duplicate checks — implemented 2026-12-26
 
 - Investigated the cancelled PR analysis check at `e50e28b`: GitHub stopped it
   at the 20-minute job limit after checkout DNS and dependency-download retries.
   No test assertion failed before cancellation. The push run on the same commit
   passed all 931 cases (10 platform skips), with 758.875 seconds in the suite.
-- Give both PR and release analysis jobs 35 minutes including setup, with an
+- Give both branch/PR and release analysis jobs 35 minutes including setup, with an
   independent 25-minute limit on the full test step. Retain every test, runtime
   requirement and release dependency. No application or numerical change.
-- Validation: actionlint passes for both workflows; all seven release-preparation
+- Validation: actionlint passes for all four workflows; all seven release-preparation
   tests pass on synthetic repositories.
-- Follow-up proposal, not implemented: reduce overlapping push/PR full-suite
-  execution and repeated UI fixture/render setup. The successful CI log contains
-  931 unique test IDs; group-order and colour-palette tests alone account for
-  approximately 96 seconds. Preserve scientific invariants and edge-case coverage
-  while separating quick feedback from comprehensive integration checks.
+- User-directed follow-up: same-repository PR events skip duplicate analysis,
+  desktop-update and Windows-bootstrap jobs; branch pushes remain checked.
+  Fork PR events still run, as do manual and reusable release workflows. TEM's
+  current main/local workflow files were inspected; both still had duplicate
+  push/PR execution, so there was no landed implementation to copy.
+- Further proposal, not implemented: reduce repeated UI fixture/render setup.
+  The successful CI log contains 931 unique test IDs; group-order and
+  colour-palette tests alone account for approximately 96 seconds. Preserve
+  scientific invariants and edge-case coverage while separating quick feedback
+  from comprehensive integration checks.
 
 ### Automatic plot updates and compact fit warnings — implemented 2026-12-26
 
