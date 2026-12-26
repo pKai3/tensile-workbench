@@ -3,11 +3,17 @@ from html import escape
 from tensile_colors import group_badge
 from tensile_help import help_widget, control_row
 import re
+import json
+import asyncio
+from tensile_ui_tasks import REVIEW_EXECUTOR as _REVIEW_EXECUTOR
+
+
 import uuid
 
 import numpy as np
 
-from tensile_activity import busy
+from tensile_activity import busy, loading_html
+from tensile_widget_lifecycle import close_owned_widget
 from tensile_inspector import (ENGINEERING_STRESS_COLOR, FIT_REVIEW_COLORS, INSTRON_UTS_COLOR,
                                inspection_figure, inspection_ranges,
                                layer_swatch, uts_inspection_figure, instron_uts_summary)
@@ -86,6 +92,10 @@ class GroupYieldReview:
         self.rows, self.entries, self._owned = [], [], []
         self.active, self.dirty, self.syncing = False, True, False
         self.generation, self._width = None, 1200
+        self._render_task = None
+        self._pending_groups = set()
+        self.input_key = None
+        self._row_signature = None
         w = widgets
         self.group_badge = w.HTML()
         self.group = w.Dropdown(description='Group:', layout=w.Layout(width='min(100%, 480px)'))
@@ -454,6 +464,13 @@ class GroupYieldReview:
         except Exception as error:
             self.uts_status.value = '<b>Not applied:</b> ' + escape(str(error))
 
+    def mark_pending(self, groups):
+        self._pending_groups = set(groups)
+        if self.group.value in self._pending_groups:
+            self.dirty = True
+            if self.active:
+                self.render()
+
     def set_rows(self, rows):
         self.rows = list(rows)
         self.syncing = True
@@ -469,8 +486,13 @@ class GroupYieldReview:
             self.syncing = False
         self._sync_group_badge()
         self._read_saved_uts()
-        self.dirty, self.generation = True, None
-        if self.active:
+        scope = [row for row in self.rows if row['group'] == self.group.value]
+        key = self.input_key(self.group.value) if self.input_key and self.group.value else None
+        signature = json.dumps([self.group.value, scope, key], sort_keys=True, default=str)
+        if signature != self._row_signature:
+            self.dirty = True
+            self._row_signature = signature
+        if self.active and self.dirty:
             self.render()
 
     def set_active(self, value):
@@ -498,12 +520,15 @@ class GroupYieldReview:
                 self.render()
 
     def _dispose(self):
+        if self._render_task is not None:
+            self._render_task.cancel()
+            self._render_task = None
         self.generation = None
         self.plot.children = self.grid.children = ()
         if self.uts:
             self.uts_range_note.value = ''
         for widget in reversed(self._owned):
-            widget.close()
+            close_owned_widget(widget)
         self._owned, self.entries = [], []
 
     def clear(self):
@@ -610,6 +635,15 @@ class GroupYieldReview:
         if self.uts:
             self.legend.value = self._legend_markup(self._uts_legend())
         self._dispose()
+        if self.group.value in self._pending_groups:
+            placeholders = [self.w.HTML('<b>' + escape(row['sample']) + '</b><br>'
+                + loading_html('Updating fit…'), layout=self.w.Layout(height='300px'))
+                for row in self.rows if row['group'] == self.group.value]
+            self._owned.extend(placeholders)
+            self.grid.children = tuple(placeholders)
+            self.plot.children = (self.grid,)
+            self.status.value = loading_html('Updating specimen values…')
+            return
         self.dirty = False
         token = self.generation = uuid.uuid4().hex
         rows = sorted((row for row in self.rows if row['group'] == self.group.value
@@ -624,22 +658,60 @@ class GroupYieldReview:
         except Exception as error:
             self.status.value = '<b>Fits unavailable:</b> ' + escape(str(error))
             return
+        options = dict(draft=self._draft_settings, extent=self.uts_extent.value,
+                       log_y=self.uts_log_y.value, engineering=self.uts_engineering.value,
+                       all_values=self.uts_all_values.value) if self.uts else {}
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            calculated, failures = self._calculate(rows, records, options)
+            self._mount(rows, calculated, failures, token)
+            return
+        # One placeholder per pending specimen; other controls remain live.
+        placeholders = [self.w.HTML('<b>' + escape(row['sample']) + '</b><br>' +
+                       loading_html('Preparing fit…'), layout=self.w.Layout(height='300px')) for row in rows]
+        self._owned.extend(placeholders)
+        self.grid.children = tuple(placeholders)
+        self.plot.children = (self.grid,)
+        self.status.value = loading_html('Preparing specimen fits…')
+        async def finish():
+            try:
+                calculated, failures = await loop.run_in_executor(_REVIEW_EXECUTOR, self._calculate, rows, records, options)
+                if self.generation != token:
+                    return
+                self.grid.children = ()
+                for placeholder in placeholders:
+                    close_owned_widget(placeholder)
+                self._owned = [w for w in self._owned if w not in placeholders]
+                self._mount(rows, calculated, failures, token)
+            except asyncio.CancelledError:
+                pass
+            except Exception as error:
+                if self.generation == token:
+                    self._dispose()
+                    self.status.value = '<b>Fits unavailable:</b> ' + escape(str(error))
+            finally:
+                if self.generation == token:
+                    self._render_task = None
+        self._render_task = loop.create_task(finish())
+
+    def _calculate(self, rows, records, options):
         calculated, failures = [], {}
         for row in rows:
             try:
-                record = records[row['id']]
+                record = dict(records[row['id']])
                 if self.uts:
-                    if self._draft_settings is not None:
-                        record = {**record, '_uts_processing': self._draft_settings}
+                    if options["draft"] is not None:
+                        record = {**record, '_uts_processing': options["draft"]}
                     fit = specimen_uts(record, include_curve=True)
                     values = record.get('_review_reference', {}).get('values', {})
                     figure = uts_inspection_figure(record, fit, reported_uts=values.get('uts', np.nan),
                                                    reported_uniform=values.get('uniform', np.nan),
-                                                   full_curve=self.uts_extent.value != 'zoom',
-                                                   log_y=self.uts_log_y.value,
-                                                   show_engineering=self.uts_engineering.value)
-                    ranges = self._uts_ranges(figure, stress_focus=self.uts_extent.value == 'focus',
-                                              all_values=self.uts_all_values.value)
+                                                   full_curve=options["extent"] != 'zoom',
+                                                   log_y=options["log_y"],
+                                                   show_engineering=options["engineering"])
+                    ranges = self._uts_ranges(figure, stress_focus=options["extent"] == 'focus',
+                                              all_values=options["all_values"])
                     calculation = {'fit': fit, 'figure': figure, 'instron_summary': instron_uts_summary(fit, values),
                                    'properties': {'Fit review required': bool(fit['reason'] or fit.get('review_reasons'))}}
                 else:
@@ -649,6 +721,9 @@ class GroupYieldReview:
                 calculated.append((row, record, calculation, ranges))
             except Exception as error:
                 failures[row['id']] = str(error)
+        return calculated, failures
+
+    def _mount(self, rows, calculated, failures, token):
         # Crop only the display arrays, to the union of yield-detail regions.
         # This retains everything needed when switching shared/individual axes.
         crop = ([min(item[3][0][0] for item in calculated), max(item[3][0][1] for item in calculated)]

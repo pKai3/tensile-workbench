@@ -16,6 +16,7 @@ import threading
 import traceback
 from types import MethodType
 import uuid
+from tensile_cache import BoundedCache
 
 
 @dataclass(frozen=True)
@@ -27,7 +28,7 @@ class SessionSnapshot:
 def capture_session(session):
     """Capture existing records/catalogues without rescanning or loading curves."""
     values = {key: value for key, value in vars(session).items()
-              if key not in ('engine', '_previews', '_models')}
+              if key not in ('engine', '_previews', '_models', '_property_frames')}
     return SessionSnapshot(pickle.dumps(values, protocol=pickle.HIGHEST_PROTOCOL))
 
 
@@ -47,8 +48,9 @@ def _restore_session(snapshot):
     spec = spec_from_file_location('_tensile_background_' + uuid.uuid4().hex, path)
     session.engine = module_from_spec(spec)
     spec.loader.exec_module(session.engine)
-    session._models = OrderedDict()
-    session._previews = OrderedDict()
+    session._models = BoundedCache(96*1024**2, 8)
+    session._previews = BoundedCache(128*1024**2, 12)
+    session._property_frames = BoundedCache(32*1024**2, 8)
     # Summary matching must not discover new files while an inventory snapshot
     # is active. Catalogue construction has already discovered relevant PDFs.
     session.instron._background_inventory = {
@@ -77,6 +79,7 @@ def _worker_main(connection):
             if request is None:
                 return
             snapshot, data_generation, arguments = request
+            value = None
             try:
                 if session is None or current_generation != data_generation:
                     if snapshot is None:
@@ -108,6 +111,9 @@ def _worker_main(connection):
                     details = pickle.dumps(RuntimeError(str(error)), protocol=pickle.HIGHEST_PROTOCOL)
                 response = (False, details, current_generation)
             connection.send_bytes(pickle.dumps(response, protocol=pickle.HIGHEST_PROTOCOL))
+            # Do not retain the last figures, serialized response and request
+            # while idle on recv_bytes(). Derived caches have separate budgets.
+            del request, snapshot, arguments, value, response, message
     finally:
         connection.close()
 
@@ -127,6 +133,10 @@ class _ResultFuture(Future):
             if not self._decoded:
                 self._value = pickle.loads(payload)
                 self._decoded = True
+                # Future otherwise retains both the byte payload and decoded
+                # graph (often containing the same large specimen arrays).
+                with self._condition:
+                    self._result = None
         return self._value
 
 
@@ -255,6 +265,7 @@ class BackgroundPlots:
             finally:
                 with self._condition:
                     self._active = None
+                job = snapshot = value = None
 
     @staticmethod
     def _finish(future, *, value=None, error=None):

@@ -78,7 +78,9 @@ class SharedYieldCurveTests(unittest.TestCase):
         record['stress_mpa'] = np.where(record['strain_pct'] <= .5,
                                        1000*record['strain_pct'], 500+20*(record['strain_pct']-.5))
         calc = specimen_calculation(record)
-        self.assertTrue(np.isnan(calc['properties']['UTS (MPa)']))
+        self.assertTrue(np.isfinite(calc['properties']['UTS (MPa)']))
+        self.assertFalse(calc['uts']['crossing_resolved'])
+        self.assertIn('maximum_fallback', calc['properties']['Calc UTS selection'])
         self.assertEqual(calc['properties']['Yield status'], 'resolved')
         self.assertIn('engineering_fit', calc['uts'])
 

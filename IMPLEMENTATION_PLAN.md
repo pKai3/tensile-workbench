@@ -2,6 +2,43 @@
 
 ## Change notes — 2026-12-26
 
+### Usable peak fallbacks, local progress and memory — implemented 2026-12-26
+
+- User-directed: when a supported descending crossing cannot be selected, use
+  the maximum of the retained fitted stress curve on the measured-peak branch,
+  or the recorded maximum if it has no fitted support. Missing peak coordinates
+  stay unavailable. The result and its elongation estimate are review-flagged;
+  actual slopes remain untouched and Considère reports no confirmed crossing.
+- Loading popups/page-wide input traps are removed. Pending specimen cells,
+  group summaries, individual fit cards, group-review plots and inspector values
+  show local progress. Table updates and review loading use background jobs;
+  stale/cancelled work cannot publish over newer settings.
+- Current-group UTS/yield widgets survive unrelated group selection changes.
+  Invalidation follows that group's rows, source generation and fit inputs.
+  A specimen inspection no longer loads unrelated groups along its lookup path.
+- Reproduced and repaired layout/style-widget retention: 15 redraws of one UTS
+  review left 90 registrations previously, and zero extra registrations after
+  the fix. Apply owned-widget cleanup to plot, inspector and comparison views.
+- Bound derived caches by serialized size and entry count (models 96 MiB,
+  previews 128 MiB, tables 32 MiB; one oversized current entry is permitted).
+  Release duplicate Future payload bytes, completed-job callback cycles, and
+  worker idle request/results. These budgets exclude active views, loaded raw
+  records and process overhead; a fresh live-session footprint still needs
+  observation. The single high-memory snapshot alone did not prove a leak.
+- Both methods rechecked on all 222 real records / 32 groups. All existing
+  supported selections are bit-for-bit unchanged. The seven brittle Max
+  specimens now have usable, flagged maxima: 213/213 UTS-eligible specimens
+  and 32/32 landmark groups produce results for each method. Shared WH/Considère
+  arrays, independent group composition, elastic prefixes and bounded axes pass.
+  Additional static/interactive Max rendering passes with its real, nonzero
+  crossing residual; no fake intersection is added. No research files changed
+  and no real-data test server was started.
+- Regression checks cover local pending/error/cancel states, unchanged-group
+  widget identity, asynchronous review completion, cleanup, cache budgets and
+  Future payload release. Full suite: 929 discovered, 914 passed, 15 skipped
+  (native-desktop/process-list integration and existing platform skips). A final
+  unresolved-result audit-label check also passed all 37 focused numerical tests.
+
 ### Highest crossing and wider SG default — implemented 2026-12-26
 
 - User-directed: remove the lower/later-peak allowance entirely. Always select

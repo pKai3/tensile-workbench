@@ -65,8 +65,10 @@ def matched_fit_result(fit, end, modulus, *, loading=None, points=800, min_plast
     smooth = fit.get('settings', {}).get('smooth', True)
     # The shared slope crossing defines the selected point; evaluate its actual residual
     # without setting a derivative to zero to make the traces meet.
-    crossing = float(x[-1]) if resolved and smooth and at_uts else None
+    fallback = resolved and not fit.get('crossing_resolved', True) and smooth
+    crossing = float(x[-1]) if resolved and smooth and at_uts and not fallback else None
     status = ('Shared selected stress-slope crossing' if crossing is not None else
+              'Maximum-stress fallback; no confirmed Considère crossing' if fallback else
               'Raw engineering maximum; derivative undefined at a corner' if resolved and not smooth else
               'Fitted maximum lies outside the displayed hardening support' if resolved else
               'No resolved fitted UTS: ' + fit.get('reason', 'no supported descending crossing'))

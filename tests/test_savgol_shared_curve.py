@@ -86,9 +86,11 @@ class SavgolSharedCurveTests(unittest.TestCase):
     def test_zero_and_multiple_crossings_remain_explicit(self):
         x=np.linspace(2,10,2001)
         unresolved=fit_uts(x,500+10*x)
-        self.assertTrue(np.isnan(unresolved['strain_pct']))
+        self.assertEqual(unresolved['strain_pct'], 10.)
+        self.assertFalse(unresolved['crossing_resolved'])
         self.assertEqual(unresolved['downward_crossing_count'],0)
-        self.assertTrue(unresolved['reason'])
+        self.assertFalse(unresolved['reason'])
+        self.assertIn('maximum_fallback', unresolved['selection_kind'])
         fit=fit_uts(x,800-.2*((x-4)*(x-8))**2)
         self.assertGreater(fit['downward_crossing_count'],1)
         self.assertTrue(any('highest-stress crossing' in note for note in fit['review_reasons']))

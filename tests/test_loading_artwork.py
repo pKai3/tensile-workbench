@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class LoadingArtworkTests(unittest.TestCase):
-    def test_overlay_uses_shared_self_contained_svg(self):
+    def test_initial_artwork_is_self_contained_and_no_live_overlay_is_drawn(self):
         artwork = (ROOT / 'web/static/tensile-loading.svg').read_text(encoding='utf-8')
         svg = ElementTree.fromstring(artwork)
         self.assertEqual(svg.attrib['viewBox'], '0 0 260 160')
@@ -25,8 +25,8 @@ class LoadingArtworkTests(unittest.TestCase):
         overlay = BusyOverlay()
         self.addCleanup(overlay.close)
         self.assertEqual(overlay.loader_svg, artwork)
-        self.assertIn("model.get('loader_svg')", BusyOverlay._esm)
-        self.assertIn("setAttribute('role','status')", BusyOverlay._esm)
+        self.assertNotIn("model.get('loader_svg')", BusyOverlay._esm)
+        self.assertNotIn("appendChild", BusyOverlay._esm)
         self.assertIn('prefers-reduced-motion:reduce', artwork)
         self.assertIn('animation:none !important', artwork)
         self.assertIn('tw-coupon-intact', artwork)

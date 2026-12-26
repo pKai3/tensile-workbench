@@ -2,6 +2,7 @@
 from html import escape
 from tensile_colors import group_badge
 from tensile_help import help_widget, control_row
+from tensile_widget_lifecycle import close_owned_widget
 import uuid
 import re
 import numpy as np
@@ -9,7 +10,9 @@ from tensile_selection import specimen_id, DATA_MODES, property_allowed
 from tensile_specimens import SpecimenTable
 from tensile_properties import specimen_properties, specimen_uts
 from tensile_fracture import fracture_endpoint, endpoint_available, prepared_points
-from tensile_activity import busy
+import asyncio
+from tensile_ui_tasks import REVIEW_EXECUTOR
+from tensile_activity import busy, loading_html
 from tensile_display import preview_indices
 from tensile_plot_theme import apply_plot_theme, swatch_style
 
@@ -85,6 +88,8 @@ class GroupCurveReview:
     def __init__(self, widgets, loader=None, on_selection=None, on_inspect=None, aligned_loader=None):
         self.w, self.loader, self.on_inspect = widgets, loader, on_inspect
         self.aligned_loader = aligned_loader
+        self._load_task = None
+        self._pending_groups = set()
         self.rows, self.figure = [], None
         self.active, self.dirty, self.syncing = False, True, False
         self.selected, self.generation = None, None
@@ -154,6 +159,13 @@ class GroupCurveReview:
             control.observe(lambda _: self._update_markers(), names='value')
         self.inspect.on_click(lambda _: self.on_inspect(self.selected) if self.selected and self.on_inspect else None)
 
+    def mark_pending(self, groups):
+        self._pending_groups = set(groups)
+        if self.group.value in self._pending_groups:
+            self.dirty = True
+            if self.active:
+                self.render()
+
     def set_rows(self, rows):
         self.rows = list(rows)
         self.syncing = True
@@ -218,14 +230,17 @@ class GroupCurveReview:
         self.notice.value = ''
 
     def _dispose(self):
+        if self._load_task is not None:
+            self._load_task.cancel()
+            self._load_task = None
         self.plot.children = ()
         self.legend.children = ()
         for widget in reversed(self._owned):
-            widget.close()
+            close_owned_widget(widget)
         self._owned, self._legend_buttons, self._marker_data = [], {}, {}
         self._aligned_model, self._contribution_notes = None, {}
         if self.figure is not None:
-            self.figure.close()
+            close_owned_widget(self.figure)
             self.figure = None
 
     def select(self, ident):
@@ -362,11 +377,12 @@ class GroupCurveReview:
         self.plot.children = (probe, figure)
         self.select(self.selected)
 
-    def _render_aligned(self, rows, token):
+    def _render_aligned(self, rows, token, payload=None):
         import plotly.graph_objects as go
         from plotly.colors import qualitative
         try:
-            payload = self.aligned_loader(self.group.value) if self.aligned_loader else {}
+            if payload is None:
+                payload = self.aligned_loader(self.group.value) if self.aligned_loader else {}
         except ValueError as error:
             payload = {'diagnostic': str(error)}
         model = self._aligned_model = payload.get('model')
@@ -424,15 +440,58 @@ class GroupCurveReview:
         if not rows or self.loader is None:
             self.inspect.disabled = True
             return
+        if self.group.value in self._pending_groups:
+            self.dirty = True
+            placeholder = self.w.HTML(loading_html('Updating group curves…'),
+                                      layout=self.w.Layout(height='480px'))
+            self._owned.append(placeholder)
+            self.plot.children = (placeholder,)
+            return
+        aligned = self.view.value == 'aligned'
+        loader = self.aligned_loader if aligned else self.loader
+        group = self.group.value
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            try:
+                self._mount_loaded(rows, token, loader(group), aligned)
+            except Exception as error:
+                self.status.value = '<b>Curve review unavailable:</b> ' + escape(str(error))
+            return
+        placeholder = self.w.HTML(loading_html('Preparing group curves…'),
+                                  layout=self.w.Layout(height='480px'))
+        self._owned.append(placeholder)
+        self.plot.children = (placeholder,)
+        async def finish():
+            try:
+                payload = await loop.run_in_executor(REVIEW_EXECUTOR, loader, group)
+                if self.generation != token:
+                    return
+                self.plot.children = ()
+                close_owned_widget(placeholder)
+                self._owned.remove(placeholder)
+                self._mount_loaded(rows, token, payload, aligned)
+            except asyncio.CancelledError:
+                pass
+            except Exception as error:
+                if self.generation == token:
+                    self._dispose()
+                    self.status.value = '<b>Curve review unavailable:</b> ' + escape(str(error))
+            finally:
+                if self.generation == token:
+                    self._load_task = None
+        self._load_task = loop.create_task(finish())
+
+    def _mount_loaded(self, rows, token, payload, aligned):
         import plotly.graph_objects as go
         from plotly.colors import qualitative
         try:
             if self.selected not in {r['id'] for r in rows}:
                 self.selected = rows[0]['id']
-            if self.view.value == 'aligned':
-                self._render_aligned(rows, token)
+            if aligned:
+                self._render_aligned(rows, token, payload)
                 return
-            records = {specimen_id(r): r for r in self.loader(self.group.value)}
+            records = {specimen_id(r): r for r in payload}
             # Serialize a complete initial figure. Updating an empty widget
             # before its front end mounts can lose the initial add/restyle
             # messages in Voilà and leave an empty or incorrectly sized plot.

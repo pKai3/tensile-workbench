@@ -3,10 +3,10 @@
 {% macro css() %}
   {{ stock.css() }}
   <style>
-    #loading {min-height:300px;height:75vh;padding:24px;box-sizing:border-box;gap:4px;text-align:center;}
-    #loading .tw-startup-coupon {width:208px;max-width:70vw;line-height:0;}
+    #loading {min-height:0;height:auto;padding:16px;box-sizing:border-box;gap:4px;text-align:center;}
+    #loading .tw-startup-coupon {width:56px;max-width:20vw;line-height:0;}
     #loading .tw-startup-coupon svg {display:block;width:100%;height:auto;}
-    #loading .tw-startup-title {font:600 22px/1.4 system-ui,sans-serif;margin:0;}
+    #loading .tw-startup-title {font:600 16px/1.4 system-ui,sans-serif;margin:0;}
     #loading #loading_text {font:14px/1.5 system-ui,sans-serif;margin:8px 0;opacity:.75;}
     @media(prefers-reduced-motion:reduce) {
       .voila-skeleton-avatar,.voila-skeleton-line {animation:none !important;}

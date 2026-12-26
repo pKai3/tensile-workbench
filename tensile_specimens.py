@@ -24,6 +24,8 @@ class SpecimenTable(anywidget.AnyWidget):
     columns = traitlets.List(traitlets.Unicode()).tag(sync=True)
     column_groups = traitlets.List(traitlets.Dict()).tag(sync=True)
     rows = traitlets.List(traitlets.Dict()).tag(sync=True)
+    pending_groups = traitlets.List(traitlets.Unicode()).tag(sync=True)
+    pending_message = traitlets.Unicode('Calculating…').tag(sync=True)
     context = traitlets.Unicode('').tag(sync=True)
     highlight_enabled = traitlets.Bool(False).tag(sync=True)
     highlighted_id = traitlets.Unicode('').tag(sync=True)
@@ -32,6 +34,11 @@ class SpecimenTable(anywidget.AnyWidget):
     mode_help = traitlets.Unicode(data_use_help()).tag(sync=True)
 
     _css = """
+    @keyframes tw-cell-spin {to{transform:rotate(360deg)}}
+    .tw-cell-spinner {display:inline-block;width:.7em;height:.7em;margin-right:.4em;
+      border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:tw-cell-spin .8s linear infinite;}
+    @media(prefers-reduced-motion:reduce){.tw-cell-spinner{animation:none}}
+
     .tw-specimens {overflow:auto; max-height:510px; width:100%; min-width:0; max-width:100%; border:1px solid var(--tw-border, #cbd5e1); box-sizing:border-box;}
     .tw-specimens table {border-collapse:separate; border-spacing:0; width:100%; font:12px/1.4 Arial,sans-serif;}
     .tw-specimens th,.tw-specimens td {padding:7px 9px; border-bottom:1px solid var(--tw-border, #dce3e9); text-align:right; min-width:100px;}
@@ -212,8 +219,16 @@ class SpecimenTable(anywidget.AnyWidget):
           reason.placeholder='Optional reason'; reason.disabled=mode.value==='all'; reason.maxLength=2000;
           reason.setAttribute('aria-label','Exclusion reason for ' + row.group + ' / ' + row.sample);
           tr.insertCell().append(reason);
+          const calculating=(model.get('pending_groups') || []).includes(row.group);
+          if(calculating) tr.setAttribute('aria-busy','true');
           row.values.forEach((value, index) => {
-            const cell=tr.insertCell(); cell.textContent=value;
+            const cell=tr.insertCell();
+            if(calculating) {
+              const spinner=document.createElement('span');spinner.className='tw-cell-spinner';
+              spinner.setAttribute('aria-hidden','true');cell.append(spinner);
+              cell.append(document.createTextNode(model.get('pending_message')));
+              cell.setAttribute('role','status');
+            } else cell.textContent=value;
             if (propertyStarts.has(index)) cell.classList.add('property-start');
             if (columns[index]==='Fit method' && value.startsWith('Manual')) cell.classList.add('fit-override');
             if (columns[index]==='Checks') cell.classList.add('checks');
@@ -221,6 +236,7 @@ class SpecimenTable(anywidget.AnyWidget):
               cell.classList.add('property-excluded'); cell.title='Excluded from statistics: ' + model.get('modes')[mode.value];
             }
           });
+          if(row.placeholder) [mode, scope, reason, inspect].forEach(control=>control.disabled=true);
           const submit = (action='selection') => {
             if (pending) return;
             pending = true;
@@ -257,7 +273,7 @@ class SpecimenTable(anywidget.AnyWidget):
         container.scrollLeft=left; container.scrollTop=top;
         highlight();
       }
-      const renderEvents = 'change:rows change:columns change:column_groups change:context change:highlight_enabled';
+      const renderEvents = 'change:rows change:columns change:column_groups change:context change:highlight_enabled change:pending_groups change:pending_message';
       model.on(renderEvents, render);
       model.on('change:highlighted_id', revealHighlight);
       render();

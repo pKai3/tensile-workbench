@@ -1,4 +1,5 @@
 """Source-specific pairwise tests on the existing specimen summary statistics."""
+from tensile_widget_lifecycle import close_owned_widget
 from dataclasses import dataclass, replace
 from html import escape
 from itertools import combinations
@@ -408,7 +409,7 @@ class GroupSignificanceView:
     def _clear_chart(self):
         self.chart.children = ()
         for widget in reversed(self._chart_widgets):
-            widget.close()
+            close_owned_widget(widget)
         self._chart_widgets.clear()
         self.figures.clear()
         self.plot_notes.clear()

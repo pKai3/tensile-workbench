@@ -5,7 +5,7 @@ from tensile_settings import uts_processing
 from tensile_curve_fit import (fit_engineering_curve, evaluate_engineering_fit,
                                engineering_fit_roots)
 
-UTS_METHOD = 'Highest supported stress-slope crossing (v6)'
+UTS_METHOD = 'Highest supported crossing with explicit maximum-stress fallback (v7)'
 UTS_GRID_STEP_PCT = .01
 MAX_STRAIN_RECOIL_PCT = .10
 MIN_FIT_PLASTIC_STRAIN_PCT = .20
@@ -68,6 +68,56 @@ def _stress_filters(x, y, settings):
 
 
 def fit_uts(strain_pct, stress_mpa, *, last_row=None, include_curve=False, **processing):
+    """Keep a usable maximum when necking is not resolved by a slope crossing."""
+    result = _fit_uts(strain_pct, stress_mpa, last_row=last_row,
+                      include_curve=include_curve, **processing)
+    resolved = bool(np.isfinite(result['stress_mpa']))
+    result['selection_kind'] = ('crossing' if result['settings']['smooth'] else 'raw_maximum') if resolved else 'unresolved'
+    result['crossing_resolved'] = resolved and result['settings']['smooth']
+    if resolved:
+        return result
+    x, y = np.asarray(strain_pct, float), np.asarray(stress_mpa, float)
+    if x.ndim != 1 or x.shape != y.shape:
+        return result
+    stop = len(x) if last_row is None else min(len(x), max(0, int(last_row)+1))
+    valid = np.flatnonzero(np.isfinite(x[:stop]) & (x[:stop] >= 0) & np.isfinite(y[:stop]) & (y[:stop] > 0))
+    if not len(valid):
+        return result
+    stress_rows = np.flatnonzero(np.isfinite(y[:stop]) & (y[:stop] > 0))
+    peak = int(stress_rows[np.argmax(y[stress_rows])])
+    if not np.isfinite(x[peak]) or x[peak] < 0:
+        # A missing coordinate at the actual maximum cannot be replaced with
+        # a neighbouring, lower stress and called the specimen maximum.
+        return result
+    strain, stress = float(x[peak]), float(y[peak])
+    kind = 'recorded_maximum_fallback'
+    # Use the maximum of the retained stress curve on the measured-peak branch.
+    # SG's connected stress estimates are piecewise linear: this locates their
+    # maximum, never substitutes their derivative for SG's own slope estimates.
+    pieces = result.get('engineering_fit', {}).get('segments', ())
+    piece = next((p for p in pieces if p['domain'][0] <= strain <= p['domain'][1]), None)
+    if piece is not None:
+        lo, hi = piece['domain']
+        poly = piece['spline']
+        roots = poly.derivative().roots(discontinuity=False, extrapolate=False)
+        queries = np.unique(np.r_[lo, hi, poly.x, roots])
+        queries = queries[np.isfinite(queries) & (queries >= lo) & (queries <= hi)]
+        values = poly(queries)
+        good = np.flatnonzero(np.isfinite(values) & (values > 0))
+        if len(good):
+            chosen = max(good, key=lambda i: (values[i], queries[i]))
+            strain, stress = float(queries[chosen]), float(values[chosen])
+            kind = 'fitted_maximum_fallback'
+    nearest = int(valid[np.argmin(abs(x[valid]-strain))])
+    result['review_reasons'].append('Maximum-stress fallback: ' + result['reason'] +
+        '. Strain at maximum is an elongation estimate; necking is not confirmed.')
+    result.update(strain_pct=strain, stress_mpa=stress, loading_end_pct=strain,
+                  bracket=(nearest, min(nearest+1, stop-1)), reason='',
+                  selection_kind=kind, crossing_resolved=False)
+    return result
+
+
+def _fit_uts(strain_pct, stress_mpa, *, last_row=None, include_curve=False, **processing):
     """Fit stress and slope together, then select a supported descending crossing.
 
     The fit starts at 0.2% true plastic strain, before stress filtering.

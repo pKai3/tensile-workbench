@@ -88,18 +88,20 @@ class SharedHardeningTests(unittest.TestCase):
             self.assertEqual(results[0][field], results[1][field])
         self.assertIs(model['uts_fit'], fit)
 
-    def test_supported_rising_response_does_not_invent_a_boundary_uts(self):
+    def test_rising_response_uses_flagged_maximum_without_inventing_a_crossing(self):
         x = np.linspace(2., 5., 101)
         y = 500 + 20*x
         fit = fit_uts(x, y, include_curve=True)
-        self.assertTrue(np.isnan(fit['strain_pct']))
+        self.assertEqual(fit['strain_pct'], 5.)
+        self.assertFalse(fit['crossing_resolved'])
         model = self.model(fit, x, y)
         result = compute_considere(core, model, youngs_modulus_mpa=115000, num_points=150)
         self.assertIsNotNone(result)
-        self.assertTrue(np.isnan(result['uts_strain']))
+        self.assertAlmostEqual(result['uts_strain'], 100*np.log1p(.05))
         self.assertIsNone(result['intersection'])
-        self.assertIsNone(result['uts_rate'])
-        self.assertIn('No resolved fitted UTS', result['status'])
+        self.assertGreater(result['uts_rate'], result['uts_stress'])
+        self.assertGreater(result['uts_residual'], 1000)
+        self.assertIn('Maximum-stress fallback', result['status'])
         self.assertTrue(np.isfinite(result['rate']).all())
         self.assertLessEqual(result['strain'].max(), 100*np.log1p(x[-1]/100))
 

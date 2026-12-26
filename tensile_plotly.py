@@ -2,6 +2,7 @@
 from html import escape
 from pathlib import Path
 from tensile_help import help_widget, control_row
+from tensile_widget_lifecycle import close_owned_widget
 import textwrap
 import numpy as np
 from matplotlib.colors import to_hex
@@ -771,7 +772,7 @@ class PlotlyView:
         self.focus_popup.set_plot_choices([])
         self._selecting = False
         for widget in reversed(self._owned):
-            widget.close()
+            close_owned_widget(widget)
         self._owned, self._items, self._charts, self._frames, self._base_figures = [], [], {}, {}, {}
         self._item_widgets, self._cards = {}, {}
         self._item_parts = {}
@@ -851,7 +852,7 @@ class PlotlyView:
                         mapping.pop(item['key'], None)
                     for widget in reversed(self._owned):
                         if id(widget) in widgets:
-                            widget.close()
+                            close_owned_widget(widget)
                     self._owned = [widget for widget in self._owned if id(widget) not in widgets]
                 self._build_card(item)
                 replaced.add(item['key'])
@@ -898,7 +899,7 @@ class PlotlyView:
             self._base_figures.pop(key, None)
         for widget in reversed(self._owned):
             if id(widget) in widgets:
-                widget.close()
+                close_owned_widget(widget)
         self._owned = [widget for widget in self._owned if id(widget) not in widgets]
         self._items = [item for item in self._items if item['key'] in keys]
         self._selecting = True
@@ -949,7 +950,7 @@ class PlotlyView:
         finally:
             self._item_widgets[key].extend(self._owned[owned_start:])
             for widget in old:
-                widget.close()
+                close_owned_widget(widget)
 
     def apply_layout(self):
         columns, width = self.columns.value, self.plot_width.value
@@ -982,7 +983,7 @@ class PlotlyView:
     def _dispose_popup_chart(self):
         self.focus_content.children = ()
         for widget in reversed(self._popup_widgets):
-            widget.close()
+            close_owned_widget(widget)
         self._popup_widgets, self._popup_chart = [], None
 
     def _build_popup_chart(self, key):

@@ -1,4 +1,5 @@
 """Paired, measured Calc–Instron agreement; independent of publication plots."""
+from tensile_widget_lifecycle import close_owned_widget
 from html import escape
 from tensile_selection import group_display_name
 from tensile_activity import busy
@@ -184,7 +185,7 @@ class ComparisonView:
         self.box.children = ()
         self.grid.children = ()
         for widget in reversed(self._owned):
-            widget.close()
+            close_owned_widget(widget)
         self.charts, self.probe, self._owned = {}, None, []
 
     def clear(self):

@@ -404,7 +404,7 @@ def property_tables(records, spec, engine, instron, project=None):
                                 'Acquisition notes': '\n'.join(row.get('_measured_record', row).get('_acquisition', {}).get('import_notes', [])),
                                 'Uniform elongation peak span (%)': p.get('Uniform elongation peak span (%)', np.nan),
                                 **{k: p.get(k) for k in ('Calc UTS method', 'Calc UTS status', 'Calc UTS smoother',
-                                    'Calc UTS review', 'Calc UTS descending crossings',
+                                    'Calc UTS review', 'Calc UTS selection', 'Calc UTS descending crossings',
                                     'Calc UTS SG window (pp)', 'Calc UTS SG order',
                                     'Highest crossing stress (MPa)', 'Highest crossing strain (%)',
                                     'Recorded peak stress (MPa)', 'Recorded peak strain (%)',
@@ -725,6 +725,9 @@ class PropertyTablesView:
         from tensile_popup import SettingsPopup
         w = widgets
         self.frames = {}
+        self.pending_groups = []
+        self._pending_catalogue = []
+        self._selected_groups = None
         self.color_map = {}
         self.group_labels = {}
         self.group_order = []
@@ -878,7 +881,76 @@ class PropertyTablesView:
             self.set_threshold(change['old'])
             self.threshold_status.value = '<b>Not saved:</b> ' + escape(str(error))
 
+    def begin_update(self, groups, catalogue, selected_groups):
+        """Replace only stale values with local progress; keep other rows usable."""
+        self.pending_groups = list(groups)
+        self._pending_catalogue = list(catalogue)
+        self._selected_groups = list(selected_groups)
+        for view in (self.yield_review, self.uts_review, self.group_review, self.inspector):
+            view.mark_pending(groups)
+        self.render()
+        self._pending_rows()
+        if not groups:
+            from tensile_activity import loading_html
+            self.status.value = loading_html('Updating table presentation…')
+
+    def end_update(self, message=None):
+        self.pending_groups = []
+        self._pending_catalogue = []
+        self._selected_groups = None
+        self.specimens.pending_groups = []
+        self.specimens.rows = [row for row in self.specimens.rows if not row.get("placeholder")]
+        for view in (self.yield_review, self.uts_review, self.group_review, self.inspector):
+            view.mark_pending([])
+            if getattr(view, 'active', False) and view.dirty:
+                view._dispose()
+                view.status.value = message or "Update cancelled."
+        self.render()
+        if not self.frames:
+            self.panels[0].value = message or "Update cancelled."
+        if message:
+            self.status.value = message
+            self.inspector.summary.value = '' if self.inspector._payload is None else self.inspector.summary.value
+            if self.inspector._payload is None:
+                self.inspector.uts_summary.value = ''
+
+    def _pending_rows(self):
+        if not self.pending_groups:
+            return
+        from tensile_activity import loading_html
+        if not self.specimens.columns:
+            columns, groups, _ = specimen_table_data(pd.DataFrame(), pd.DataFrame())
+            self.specimens.columns, self.specimens.column_groups = columns, groups
+        rows = [r for r in self.specimens.rows if r['group'] in self._selected_groups]
+        known = {r['id'] for r in rows}
+        for entry in self._pending_catalogue:
+            if entry['id'] in known or entry['group'] not in self.pending_groups:
+                continue
+            rows.append(dict(id=entry['id'], group=entry['group'],
+                sample=entry['operator_label'] or entry['label'].split(' · ', 1)[-1],
+                included=True, mode='all', global_mode='all', global_included=True,
+                scope='global', reason='', values=[''] * len(self.specimens.columns),
+                placeholder=True))
+        with self.specimens.hold_sync():
+            self.specimens.rows = rows
+            self.specimens.pending_groups = self.pending_groups
+        self.status.value = loading_html('Updating affected specimen values…')
+        ready = self.frames.get('tensile_summary_details', pd.DataFrame())
+        if 'Group' in ready:
+            ready = ready.loc[ready.Group.isin(self._selected_groups) & ~ready.Group.isin(self.pending_groups)]
+        self.panels[0].value = (summary_html(ready, self.color_map, self.group_labels)
+            + '<table class="tw-pending-summary"><tbody>' + ''.join(
+                '<tr><td>' + escape(self.group_labels.get(g, g)) + '</td><td>'
+                + loading_html('Calculating summary…') + '</td></tr>' for g in self.pending_groups)
+            + '</tbody></table>')
+
     def set_frames(self, frames, color_map=None, group_labels=None, group_order=None, *, group_nicknames=None):
+        self.pending_groups = []
+        self._pending_catalogue = []
+        self._selected_groups = None
+        self.specimens.pending_groups = []
+        for view in (self.yield_review, self.uts_review, self.group_review, self.inspector):
+            view.mark_pending([])
         self.frames = frames
         self.summary_data_button.disabled = frames['tensile_summary_details'].empty
         self.color_map = dict(color_map or {})
@@ -940,6 +1012,12 @@ class PropertyTablesView:
 
     def clear(self, message='Select sample groups to load property tables.'):
         self.frames = {}
+        self.pending_groups = []
+        self._pending_catalogue = []
+        self._selected_groups = None
+        self.specimens.pending_groups = []
+        for view in (self.yield_review, self.uts_review, self.group_review, self.inspector):
+            view.mark_pending([])
         self.summary_data_popup.close()
         self.summary_data_button.disabled = True
         self.summary_copy.set_data([], [])
@@ -1097,6 +1175,7 @@ class PropertyTablesView:
         self._render_specimens()
         if self.summary_data_popup.overlay.layout.display != 'none':
             self._populate_summary_data()
+        self._pending_rows()
 
     def _render_specimens(self, *, refresh_inspector=True):
         if not self.frames:return

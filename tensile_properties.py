@@ -455,6 +455,7 @@ def specimen_calculation(record, fit_fractions=DEFAULT_FIT_FRACTIONS, r2_warning
     p.update({'UTS (MPa)': uts_result['stress_mpa'], 'Uniform elongation (%)': uts_result['strain_pct'],
               'Calc UTS method': UTS_METHOD, 'Calc UTS status': uts_result['reason'] or 'Resolved',
               'Calc UTS smoother': uts_result['method'],
+              'Calc UTS selection': uts_result.get('selection_kind', 'crossing'),
               'Calc UTS review': '; '.join(uts_result.get('review_reasons', [])),
               'Calc UTS descending crossings': uts_result.get('downward_crossing_count', 0),
               'Calc UTS SG window (pp)': uts_result['settings']['sg_window_pct'],

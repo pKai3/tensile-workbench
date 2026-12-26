@@ -6,6 +6,7 @@ SVG backgrounds; a shared popup shell fits the selected image to the viewport.
 from base64 import b64encode
 from html import escape
 from tensile_help import help_widget, control_row
+from tensile_widget_lifecycle import close_owned_widget
 import uuid
 
 from tensile_group_picker import GroupCheckboxes
@@ -58,7 +59,7 @@ class PlotView:
 
     def _dispose_cards(self):
         for widget in reversed(self._owned):
-            widget.close()
+            close_owned_widget(widget)
         self._owned = []
         self._cards = []
         self._item_widgets = {}
@@ -155,7 +156,7 @@ class PlotView:
                     widgets = set(self._item_widgets.pop(item['key']))
                     for widget in reversed(self._owned):
                         if widget in widgets:
-                            widget.close()
+                            close_owned_widget(widget)
                     self._owned = [widget for widget in self._owned if widget not in widgets]
                 card = self._build_card(item)
                 replaced.add(item['key'])
@@ -201,7 +202,7 @@ class PlotView:
             self._item_parts.pop(key, None)
         for widget in reversed(self._owned):
             if widget in widgets:
-                widget.close()
+                close_owned_widget(widget)
         self._owned = [widget for widget in self._owned if widget not in widgets]
         self._items = [item for item, _ in kept]
         self._cards = [card for _, card in kept]

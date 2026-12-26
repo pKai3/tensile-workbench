@@ -5,6 +5,7 @@ from tensile_colors import group_badge
 from tensile_help import help_html, help_widget, control_row
 from pathlib import Path
 
+from tensile_widget_lifecycle import close_owned_widget
 import numpy as np
 from tensile_properties import (specimen_calculation, elongation_report, specimen_uts, uts_measurements,
                                 stress_fit_diagnostics)
@@ -16,7 +17,9 @@ from tensile_fracture import (endpoint_available, automatic_fracture_endpoint, f
                               ISO_DROP_RATIO, ISO_CONFIRM_FRACTION, ASTM_END_FRACTION,
                               RAPID_RATE_CONTRAST)
 from tensile_gauge import gauge_record
-from tensile_activity import busy
+import asyncio
+from tensile_ui_tasks import REVIEW_EXECUTOR
+from tensile_activity import busy, loading_html
 from tensile_plot_theme import apply_plot_theme, source_color, swatch_style
 
 # Shared colour roles for the yield and UTS fit reviews.
@@ -712,7 +715,8 @@ def inspection_summary(payload):
                       'at the first eligible crossing after the elastic-fit region and before the recorded peak.</p>')
     result.append('<p><b>Calc UTS:</b> ' + escape(p['Calc UTS status']) +
                   '. Uniform elongation uses the engineering strain at the selected shared slope crossing. '
-                  'That crossing satisfies the Considère condition; a raw corner has no unique derivative. '
+                  'A labelled maximum-stress fallback keeps properties and plots available when no crossing is confirmed; '
+                  'its elongation is an estimate. A raw corner has no unique derivative. '
                   'Recorded peak stress: ' + number(p['Recorded peak stress (MPa)']) +
                   ' MPa. Tensile plots, fracture EL and '
                   'toughness use the selected CSV endpoint, or its reconstruction when enabled. Missing detection '
@@ -758,7 +762,11 @@ ENGINEERING_STRESS_COLOR = '#8b5cf6'
 def uts_fit_diagnostics_html(fit):
     """Keep estimator detail inspectable without crowding the active controls."""
     paragraphs = []
-    if np.isfinite(fit.get('highest_crossing_stress_mpa', np.nan)):
+    if 'maximum_fallback' in fit.get('selection_kind', ''):
+        paragraphs.append('Maximum-stress fallback: no supported Considère crossing was confirmed. '
+            'The fitted maximum is used when supported, otherwise the recorded maximum. '
+            'Strain at maximum is an elongation estimate, not confirmed necking; the actual derivative is retained.')
+    elif np.isfinite(fit.get('highest_crossing_stress_mpa', np.nan)):
         paragraphs.append("The highest-stress supported descending crossing is selected. "
             f"Highest crossing: {fit['highest_crossing_stress_mpa']:.4g} MPa at "
             f"{fit['highest_crossing_strain_pct']:.4g}% engineering strain. "
@@ -960,6 +968,9 @@ class SpecimenInspector:
     def __init__(self, widgets, loader=None, on_apply=None, on_failure_apply=None, on_review=None,
                  on_uts_settings=None):
         self.w, self.loader = widgets, loader
+        self._load_task = None
+        self._load_token = None
+        self._pending_groups = set()
         self.on_apply = on_apply
         self.on_failure_apply = on_failure_apply
         self.on_review = on_review
@@ -1128,17 +1139,21 @@ class SpecimenInspector:
         self._navigation()
 
     def _dispose(self):
+        self._load_token = None
+        if self._load_task is not None:
+            self._load_task.cancel()
+            self._load_task = None
         self.uts_chart_box.children = ()
         if self.uts_chart is not None:
-            self.uts_chart.close()
+            close_owned_widget(self.uts_chart)
         self.uts_chart, self._uts_payload, self._uts_figure = None, None, None
         self.uts_summary.value = 'Choose a specimen to inspect its Calc UTS fit.'
         self.chart_box.children = ()
         self._clear_layers()
         if self.chart is not None:
-            self.chart.close()
+            close_owned_widget(self.chart)
         if self._probe is not None:
-            self._probe.close()
+            close_owned_widget(self._probe)
         self._probe = None
         self.chart, self._payload = None, None
         self._draft = None
@@ -1161,7 +1176,7 @@ class SpecimenInspector:
     def _clear_layers(self):
         self.layer_groups.children = ()
         for widget in reversed(self._layer_widgets):
-            widget.close()
+            close_owned_widget(widget)
         self._layer_widgets = []
         self.layers_panel.layout.display = 'none'
 
@@ -1270,6 +1285,12 @@ class SpecimenInspector:
         self._navigation()
         self.status.value = 'Click a specimen name in the Specimens table, or choose one above.'
 
+    def mark_pending(self, groups):
+        self._pending_groups = set(groups)
+        row = self._presentation_rows.get(self.choice.value)
+        if row and row['group'] in self._pending_groups:
+            self._selected()
+
     def set_rows(self, rows):
         self._presentation_rows = {row['id']: row for row in rows}
         selected = self.choice.value
@@ -1325,25 +1346,57 @@ class SpecimenInspector:
             self.status.value = 'Click a specimen name in the Specimens table, or choose one above.'
             self._navigation()
             return
-        self.status.value = 'Loading specimen calculation…'
+        self.status.value = loading_html('Loading specimen calculation…')
+        if row and row['group'] in self._pending_groups:
+            self.summary.value = loading_html('Updating specimen values…')
+            self.uts_summary.value = loading_html('Updating UTS plot…')
+            self._navigation()
+            return
+        ident = self.choice.value
+        token = self._load_token = object()
         try:
-            payload = self.loader(self.choice.value)
-            self._editing = True
-            self.mode.value = 'inspect'
-            self._editing = False
-            self._saved_payload = payload
-            self._seed_editor(payload)
-            self._seed_failure_editor(payload)
-            self._paint(payload)
-            self.status.value = help_html('Inspecting and adjusting',
-                'Drag to zoom; Reset zoom restores this view. Adjustments remain previews until Apply override. '
-                'Saved fit and EL overrides apply to this specimen in every analysis. '
-                'Mark checks reviewed clears the current notifications; changed data or calculations require review again.')
-            self.edit_status.value = 'Choose Manual range or Manual line to start an unsaved preview.'
-        except Exception as error:
-            self._dispose()
-            self.status.value = '<b>Inspection unavailable:</b> ' + escape(str(error))
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            try:
+                self._show_selected(self.loader(ident))
+            except Exception as error:
+                self._dispose()
+                self.status.value = '<b>Inspection unavailable:</b> ' + escape(str(error))
+            self._navigation()
+            return
+        self.summary.value = loading_html('Calculating specimen values…')
+        self.uts_summary.value = loading_html('Preparing UTS plot…')
+        async def finish():
+            try:
+                payload = await loop.run_in_executor(REVIEW_EXECUTOR, self.loader, ident)
+                if self._load_token is token:
+                    self._show_selected(payload)
+            except asyncio.CancelledError:
+                pass
+            except Exception as error:
+                if self._load_token is token:
+                    self._dispose()
+                    self.status.value = '<b>Inspection unavailable:</b> ' + escape(str(error))
+            finally:
+                if self._load_token is token:
+                    self._load_task = None
+                    self._navigation()
+        self._load_task = loop.create_task(finish())
         self._navigation()
+
+    def _show_selected(self, payload):
+        self._editing = True
+        self.mode.value = 'inspect'
+        self._editing = False
+        self._saved_payload = payload
+        self._seed_editor(payload)
+        self._seed_failure_editor(payload)
+        self._paint(payload)
+        self.status.value = help_html('Inspecting and adjusting',
+            'Drag to zoom; Reset zoom restores this view. Adjustments remain previews until Apply override. '
+            'Saved fit and EL overrides apply to this specimen in every analysis. '
+            'Mark checks reviewed clears the current notifications; changed data or calculations require review again.')
+        self.edit_status.value = 'Choose Manual range or Manual line to start an unsaved preview.'
 
     def _seed_failure_editor(self, payload):
         self._failure_sync = True
@@ -1630,7 +1683,7 @@ class SpecimenInspector:
         self.uts_chart._tw_theme = theme
         self.uts_chart_box.children = (self.uts_chart,)
         if previous is not None:
-            previous.close()
+            close_owned_widget(previous)
 
     def _apply_theme(self, theme):
         # Shape colour updates must not be interpreted as manual-fit dragging.

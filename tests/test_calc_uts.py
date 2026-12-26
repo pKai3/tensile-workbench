@@ -38,15 +38,24 @@ class CalcUtsTests(unittest.TestCase):
         self.assertTrue(np.isnan(value).all())
         self.assertTrue(np.isnan(slope).all())
 
-    def test_no_fabricated_crossing_or_peak_fallback(self):
+    def test_maximum_fallback_is_labelled_and_invalid_data_stays_unresolved(self):
         x = np.linspace(0, 10, 1001)
         y = 50*x
         for xx, yy, kwargs in ((x, y, {}), (x, 800-(x-5)**2, {'last_row': 500}),
                                (np.full_like(x, np.nan), y, {})):
             with self.subTest(kwargs=kwargs):
                 fit = fit_uts(xx, yy, include_curve=True, **kwargs)
-                self.assertTrue(fit['reason'])
-                self.assertTrue(np.isnan(fit['stress_mpa']))
+                self.assertFalse(fit['crossing_resolved'])
+                if np.isfinite(xx).any():
+                    self.assertFalse(fit['reason'])
+                    self.assertTrue(np.isfinite(fit['stress_mpa']))
+                    self.assertIn('maximum_fallback', fit['selection_kind'])
+                    self.assertTrue(any('necking is not confirmed' in note for note in fit['review_reasons']))
+                    self.assertLessEqual(fit['strain_pct'], xx[kwargs.get('last_row', -1)])
+                else:
+                    self.assertEqual(fit['selection_kind'], 'unresolved')
+                    self.assertTrue(fit['reason'])
+                    self.assertTrue(np.isnan(fit['stress_mpa']))
                 self.assertEqual(fit['raw_stress_mpa'], np.max(yy))
         rising = fit_uts(x, y, include_curve=True)
         self.assertIn('engineering_fit', rising)
@@ -75,8 +84,8 @@ class CalcUtsTests(unittest.TestCase):
         y = 800-(x-5)**2
         x[49] = np.nan
         fit = fit_uts(x, y, include_curve=True)
-        self.assertTrue(fit['reason'])
-        self.assertTrue(np.isnan(fit['stress_mpa']))
+        self.assertFalse(fit['crossing_resolved'])
+        self.assertTrue(np.isfinite(fit['stress_mpa']))
         if 'engineering_fit' in fit:
             self.assertTrue(np.isfinite(evaluate_uts_fit(fit, 4.)[0]))
             self.assertTrue(np.isnan(evaluate_uts_fit(fit, 4.9)[0]))

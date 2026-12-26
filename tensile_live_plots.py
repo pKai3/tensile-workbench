@@ -188,7 +188,12 @@ class LivePlotScheduler:
                 continue
             flight = _Flight(generation, job, future)
             self._active = flight
-            future.add_done_callback(lambda completed, flight=flight: self._future_done(flight))
+            # Do not create Future -> callback -> Flight -> Future cycles
+            # retaining entire decoded plots until a cyclic-GC collection.
+            import weakref
+            reference = weakref.ref(flight)
+            future.add_done_callback(lambda completed, reference=reference:
+                self._future_done(reference()) if reference() is not None else None)
         self._maybe_done()
 
     def _future_done(self, flight):

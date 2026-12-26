@@ -1,4 +1,5 @@
 """Compare available measured properties with the analysis's eligible population."""
+from tensile_widget_lifecycle import close_owned_widget
 from html import escape
 import math
 
@@ -137,7 +138,7 @@ class ExclusionImpactView:
         self.chart.children = ()
         for widget in (self.probe, self.figure):
             if widget is not None:
-                widget.close()
+                close_owned_widget(widget)
         self.figure = self.probe = None
 
     def render(self):

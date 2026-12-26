@@ -1,4 +1,5 @@
 """Shared category/card folding and responsive packing for the plot results."""
+from tensile_widget_lifecycle import close_owned_widget
 from collections import OrderedDict
 from html import escape
 
@@ -16,7 +17,7 @@ class GalleryGroups:
         self.board.children = ()
         self.board.remove_class('tw-grouped-plot-board')
         for item in reversed(self._owned):
-            item.close()
+            close_owned_widget(item)
         self._owned, self._panels, self._grids = [], {}, []
         self._items, self._cards = [], []
         self.grouped = False
@@ -163,7 +164,7 @@ class GalleryGroups:
                 self.board.children = tuple(sections)
             for widget in reversed(self._owned):
                 if widget not in owned:
-                    widget.close()
+                    close_owned_widget(widget)
             self._owned = [widget for widget in self._owned if widget in owned]
             self._panels, self._grids = panels, grids
         finally:

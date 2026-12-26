@@ -1,5 +1,9 @@
 # Upcoming changes
 
+- Loading popups and page-wide control lockout are removed. Pending specimen values, summary rows and review plots show local spinners; fit reviews and inspector loading run in the background. Unrelated group selection changes preserve the current group’s UTS plots.
+- Brittle/no-crossing curves retain a labelled maximum-stress fallback, with an elongation estimate and review warning. WH/Considère keep the actual fitted slope; no crossing is invented. Missing peak coordinates remain unavailable.
+- Review and plot replacement release their layout/style widgets. Derived caches now have size budgets as well as entry limits, and background jobs release duplicate serialized payloads and completed-job references.
+
 - Choose Savitzky–Golay or the retained smoothing spline in Group UTS fits. SG defaults to a 0.75 engineering-strain pp window and order 2. Its local polynomials supply both stress and slope directly; no extra cubic or integration anchor is used. UTS, work hardening and Considère reuse the same estimates, including through landmark averaging.
 - The spline now uses a 0.50 engineering-strain pp smoothing scale instead of the adjacent-point noise estimate and strength multiplier. Optional sharp-peak protection reduces the scale when a fitted peak exceeds nearby measurements; effective scales and stress residual RMS are inspectable. Broad secondary peaks remain visible, and an unmet protection check requires review. SG remains the default method.
 - Calc UTS selects the highest-stress supported descending crossing. The allowance for a lower later peak has been removed from calculations, controls and audit exports; previously saved allowances are ignored. Exact stress ties use the latest crossing. Stress and strain remain paired, and UTS, WH and Considère use that same choice. Multiple crossings, SG end-window influence and substantial stress overshoot remain review flags.

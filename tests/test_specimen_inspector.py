@@ -67,8 +67,10 @@ class CalculationTests(unittest.TestCase):
         self.assertAlmostEqual(p['Yield (MPa)'], expected_stress)
         self.assertEqual(p['Recorded peak stress (MPa)'], 559.)
         self.assertEqual(p['Recorded peak strain (%)'], 8.)
-        self.assertTrue(np.isnan(p['UTS (MPa)']))  # Only one post-peak reading before fracture.
-        self.assertTrue(np.isnan(p['Uniform elongation (%)']))
+        self.assertTrue(np.isfinite(p['UTS (MPa)']))  # Explicit fallback: inadequate post-peak support.
+        self.assertTrue(np.isfinite(p['Uniform elongation (%)']))
+        self.assertIn('maximum_fallback', p['Calc UTS selection'])
+        self.assertIn('necking is not confirmed', p['Calc UTS review'])
         self.assertEqual(p['Failure elongation (%)'], 9.)  # last measurement before the sudden drop
         mask = calculation['elastic_mask']
         # Starting fractions are a search seed, not fixed final fit bounds.
@@ -112,7 +114,8 @@ class CalculationTests(unittest.TestCase):
         p = data['calculation']['properties']
         self.assertEqual(p['Yield status'], 'unresolved')
         self.assertTrue(np.isfinite(p['Fitted E (GPa)']))
-        self.assertTrue(np.isnan(p['UTS (MPa)']))
+        self.assertTrue(np.isfinite(p['UTS (MPa)']))
+        self.assertIn('maximum_fallback', p['Calc UTS selection'])
         self.assertTrue(np.isfinite(p['Recorded peak stress (MPa)']))
         names = {trace.name for trace in inspection_figure(data).data}
         self.assertNotIn('Calc YS', names)

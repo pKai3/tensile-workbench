@@ -24,6 +24,7 @@ from tensile_move_review import MoveReview
 from tensile_overrides import clear_disabled
 from tensile_override_view import SavedOverridesView
 from tensile_activity import BusyOverlay, busy
+from tensile_cache import BoundedCache
 from tensile_instron import InstronSummaries
 from tensile_tables import property_tables, PropertyTablesView, specimen_review_mask
 from tensile_properties import specimen_calculation, specimen_uts
@@ -195,8 +196,8 @@ class PreviewSession:
         self.show_sample_data = sample_settings['show_sample_data']
         self.set_project(self.project)
         self._records = {}
-        self._models = OrderedDict()
-        self._previews = OrderedDict()
+        self._models = BoundedCache(96*1024**2, 8)
+        self._previews = BoundedCache(128*1024**2, 12)
         self.reload_data()
 
     def reload_data(self, *, preserve_groups=(), sample_visibility_only=False):
@@ -265,7 +266,7 @@ class PreviewSession:
             self._records.clear()
             self._models.clear()
             self._previews.clear()
-            self._property_frames = {}
+            self._property_frames = BoundedCache(32*1024**2, 8)
         self.instron = instron
         # Inventory only: no numerical curves, fits or fracture detection. Count
         # all imported specimens, including globally/partially excluded ones.
@@ -741,6 +742,8 @@ class PreviewSession:
         """
         fractions = spec.get('landmark_yield_fit_fractions', self.engine.LANDMARK_YIELD_FIT_FRACTIONS)
         for group in self.visible_groups(state['groups']):
+            if ident not in self._group_specimen_ids([group]):
+                continue
             for record in self._load(group):
                 if specimen_id(record) == ident:
                     reference = self.instron.match(group, record)
@@ -1619,6 +1622,10 @@ class TensileWorkbench:
                                         aligned_group_loader=lambda group: self.session.group_review_landmark(
                                             group, self.state(), self._current()['definition']))
         self.fit_warning = notice_widget(w)
+        for review in (self.tables.uts_review, self.tables.yield_review):
+            review.input_key = lambda group: (self.session.data_generation,
+                self.session.fit_signature([group]),
+                self._current()['definition'].get('landmark_yield_fit_fractions'))
         self.fit_warning.layout.flex = '1 1 auto'
         self.review_fits = w.Button(description='Review specimens', layout=w.Layout(width='145px', flex='0 0 145px'), disabled=True)
         self.review_fits.on_click(self._review_fits)
@@ -3172,6 +3179,8 @@ class TensileWorkbench:
             self._folder_watch.enabled = False
             self._folder_watch.close()
         self.labels_editor.close()
+        self.tables.clear()
+        self.viewer.clear()
         self.ui.close()
 
     def _move_applied(self, action='File identities updated'):
@@ -3460,7 +3469,8 @@ class TensileWorkbench:
     def _inspect_specimen(self, ident):
         with redirect_stdout(io.StringIO()):
             payload = self.session.specimen_inspection(self.state(), self._current()['definition'], ident)
-            samples = self.session.property_tables(self.state(), self._current()['definition'])['tensile_samples']
+            samples = self.session.property_tables({**self.state(), 'groups': [payload['group']]},
+                self._current()['definition'])['tensile_samples']
             matches = samples.loc[samples['Specimen ID'] == ident]
             if not matches.empty:
                 payload['review'] = matches.iloc[0][['Checks', 'Reviewed checks', 'Review fingerprint', 'Needs review']].to_dict()
@@ -3491,6 +3501,10 @@ class TensileWorkbench:
 
     @busy('Calculating specimen properties and tables…')
     def _refresh_properties(self):
+        scheduler = self._background_scheduler()
+        if scheduler is not None:
+            self._update_background(self.state(), scheduler, tables_only=True)
+            return
         state, spec = self.state(), self._current()['definition']
         colors = self.session.color_map(state, spec)
         labels = dict(spec.get('name_overrides', {}))
@@ -3510,12 +3524,14 @@ class TensileWorkbench:
             self.tables.clear()
             return
         self.tables_update_button.disabled = True
+        keys = self._begin_table_update(state, spec)
         try:
             with redirect_stdout(io.StringIO()):
                 frames = self.session.property_tables(state, spec)
             self.tables.set_frames(frames, color_map=colors, group_labels=labels,
                                    group_order=state.get('group_order', []), group_nicknames=nicknames)
             self._table_view_signature = signature
+            self._ready_table_groups = keys
             self._update_fit_warning(frames)
             self.table_export_button.disabled = frames['tensile_samples'].empty and frames['import_diagnostics'].empty
         except Exception as error:
@@ -3525,7 +3541,11 @@ class TensileWorkbench:
 
     def _update_tables(self, _=None):
         if self.save_current():
-            self._refresh_properties()
+            scheduler = self._background_scheduler()
+            if scheduler is None:
+                self._refresh_properties()
+            else:
+                self._update_background(self.state(), scheduler, tables_only=True)
 
     @busy('Exporting specimen tables…')
     def _export_properties(self, _=None):
@@ -3619,7 +3639,7 @@ class TensileWorkbench:
             self._live_scheduler.cancel()
         self._live_context = None
         if table_pending:
-            self.tables.status.value = 'Not up to date. Update tables or plots to refresh.'
+            self.tables.end_update('Not up to date. Update tables or plots to refresh.')
             self.table_export_button.disabled = True
         if mark_stale and any(item.get('updating') for item in self.viewer.items):
             self.viewer.reconcile_items([
@@ -3633,6 +3653,19 @@ class TensileWorkbench:
                 and context['generation'] == generation
                 and context['data_generation'] == self.session.data_generation
                 and context['signature'] == self._current_signature())
+
+    def _table_group_keys(self, state, spec):
+        return {group: (self.session.data_generation,
+                       self.session.property_table_key({**state, 'groups': [group]}, spec))
+                for group in state['groups']}
+
+    def _begin_table_update(self, state, spec):
+        keys = self._table_group_keys(state, spec)
+        previous = getattr(self, '_ready_table_groups', {})
+        pending = [group for group, key in keys.items() if previous.get(group) != key]
+        catalogue = self.session.specimen_variable_catalogue(pending)
+        self.tables.begin_update(pending, catalogue, state['groups'])
+        return keys
 
     def _update_background(self, state, scheduler, *, tables_only=False):
         from tensile_background import capture_session
@@ -3660,7 +3693,7 @@ class TensileWorkbench:
         jobs = []
         if not self.tables.frames or table_signature != getattr(self, '_table_view_signature', None):
             jobs.append({'key': '__tables__', 'kind': 'tables', 'state': deepcopy(state), 'spec': spec})
-            self.tables.status.value = 'Updating specimen tables…'
+            context['table_group_keys'] = self._begin_table_update(state, spec)
             self.table_export_button.disabled = True
         if tables_only:
             # Initial tables must also be asynchronous when automatic plots are
@@ -3716,7 +3749,7 @@ class TensileWorkbench:
                     self.update(save=False)
                     return
             elif error is not None:
-                self.tables.status.value = '<b>Table update failed:</b> ' + escape(str(error))
+                self.tables.end_update('<b>Table update failed:</b> ' + escape(str(error)))
                 return
             else:
                 frames = result['frames']
@@ -3736,6 +3769,7 @@ class TensileWorkbench:
             self.tables.set_threshold(self.store.data.get('yield_r2_warning', .98))
             self.tables.set_frames(frames, color_map=colors, group_labels=labels,
                 group_order=state.get('group_order', []), group_nicknames=nicknames)
+            self._ready_table_groups = self._live_context.get('table_group_keys', {})
             self._table_view_signature = json.dumps([self.session.data_generation, table_key,
                 state.get('group_order', []), colors, labels, nicknames, state['landmark_points']], sort_keys=True)
             self._update_fit_warning(frames)

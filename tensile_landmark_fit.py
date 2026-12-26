@@ -20,6 +20,8 @@ def compose_landmark_fit(landmark, settings):
     smooth = all(item['fit'].get('settings', {}).get('smooth', True) for item in components)
     result = dict(strain_pct=np.nan, stress_mpa=np.nan, loading_end_pct=float(target[2]),
                   settings={**settings, 'smooth': smooth}, method='landmark_composition', reason='')
+    result['crossing_resolved'] = all(item['fit'].get('crossing_resolved', True) for item in components)
+    result['selection_kind'] = ('aligned_crossings' if result['crossing_resolved'] else 'aligned_maxima_with_fallback')
     shared = dict(method='Exact mean of landmark-aligned specimen fits', smooth=smooth,
                   segments=[], support=[], derivative_breaks=[], available=False)
     for stage in range(2):
