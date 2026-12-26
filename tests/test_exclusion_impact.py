@@ -12,9 +12,9 @@ import numpy as np
 import pandas as pd
 
 from selection_fixture import make_fixture
-from tensile_exclusion_impact import _percent_change, exclusion_impact, impact_figure
-from tensile_tables import PropertyTablesView
-from tensile_workbench import PreviewSession
+from tensile.ui.exclusion_impact import _percent_change, exclusion_impact, impact_figure
+from tensile.ui.tables import PropertyTablesView
+from tensile.app.workbench import PreviewSession
 
 
 class ExclusionImpactTests(WidgetTestCase):

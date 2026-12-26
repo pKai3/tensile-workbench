@@ -3,7 +3,7 @@ from copy import deepcopy
 import unittest
 from tests.widget_fixture import WidgetTestCase
 
-from tensile_settings import UTS_DEFAULTS, UTS_GROUP_OVERRIDES, uts_processing, uts_processing_group_overrides
+from tensile.storage.settings import UTS_DEFAULTS, UTS_GROUP_OVERRIDES, uts_processing, uts_processing_group_overrides
 
 
 class SharedProcessingSettingsTests(WidgetTestCase):

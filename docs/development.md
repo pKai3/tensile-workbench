@@ -14,11 +14,18 @@ package install, build step or new dependency is required.
 | `tensile/runtime` | Background work, scheduling, caches and widget lifecycle |
 | `web`, `macos`, `tools` | Existing web resources, native launcher and maintenance tools |
 
-Edit the implementation files under `tensile/`. The old top-level `tensile_*.py`,
-`workbench_project.py` and `workbench_backups.py` files are compatibility imports.
-They alias the real modules, so legacy scripts, monkey patches and worker class
-identities use the same objects. The mapping lives in `tensile/_module_map.py`.
-Internal application imports use the package paths. The package namespace itself
+Edit the implementation files under `tensile/`. Only three historical Python
+entry points remain: `tensile_workbench.py`, `tensile_startup.py` and
+`tensile_core.py`. Existing notebooks and copied analysis projects use these.
+The other 65 root wrappers have been removed.
+
+Application code and tests import package paths directly. For older code loaded
+through an entry point, importing `tensile` registers a small, lazy compatibility
+resolver for historical internal names. It aliases real modules, preserving
+monkey patches and historical worker class identities. The mapping lives in
+`tensile/_module_map.py`; no environment install, `.pth` file or Python startup
+hook is needed. Standalone scripts should import the canonical package paths,
+or import `tensile` before using historical internal names. The namespace itself
 does not import the scientific stack or construct a UI.
 
 The standalone core is loaded into a separate module per workspace because its

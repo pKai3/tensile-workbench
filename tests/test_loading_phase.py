@@ -12,13 +12,13 @@ from unittest.mock import patch
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tensile_core import landmark_specimen, prepare_average_curves
-from tensile_fracture import fracture_endpoint, loading_curve
-from tensile_gauge import prepared_indices
-from tensile_inspector import inspection_figure, inspection_ranges, instron_ys_strain
-from tensile_properties import specimen_calculation
+from tensile.analysis.core import landmark_specimen, prepare_average_curves
+from tensile.analysis.fracture import fracture_endpoint, loading_curve
+from tensile.analysis.gauge import prepared_indices
+from tensile.ui.inspector import inspection_figure, inspection_ranges, instron_ys_strain
+from tensile.analysis.properties import specimen_calculation
 from selection_fixture import make_fixture
-from tensile_workbench import PreviewSession
+from tensile.app.workbench import PreviewSession
 
 
 def recoil_record(direction='backward', *, acquisition=True):

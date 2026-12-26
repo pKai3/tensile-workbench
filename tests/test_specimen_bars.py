@@ -8,11 +8,11 @@ from unittest.mock import patch
 
 import numpy as np
 import test_specimen_variables as fixture
-from tensile_locations import SPECIMEN_COUNT
-from tensile_moves import migrate_settings, forget_group, references
-from tensile_plotly import figure_to_plotly
-from tensile_property_variants import SPECIMEN_FAMILY, SPECIMEN_VARIANTS_KEY
-from tensile_settings import SPECIMEN_TREND_KEY, SPECIMEN_GROUPS_KEY, validate_group_display
+from tensile.storage.locations import SPECIMEN_COUNT
+from tensile.data.moves import migrate_settings, forget_group, references
+from tensile.plotting.plotly import figure_to_plotly
+from tensile.plotting.property_variants import SPECIMEN_FAMILY, SPECIMEN_VARIANTS_KEY
+from tensile.storage.settings import SPECIMEN_TREND_KEY, SPECIMEN_GROUPS_KEY, validate_group_display
 
 
 class SpecimenBarTests(WidgetTestCase):

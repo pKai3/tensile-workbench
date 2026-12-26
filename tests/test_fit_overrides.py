@@ -16,9 +16,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from selection_fixture import make_fixture
 from test_specimen_inspector import bilinear_record
-from tensile_fit import validate_threshold, validate_override
-from tensile_properties import specimen_calculation, specimen_properties
-from workbench_project import validate_project, ProjectConflict
+from tensile.analysis.fit import validate_threshold, validate_override
+from tensile.analysis.properties import specimen_calculation, specimen_properties
+from tensile.storage.project import validate_project, ProjectConflict
 
 IDENT = 'Alloy A/coupon_1.csv'
 
@@ -179,7 +179,7 @@ class FitIntegrationTests(WidgetTestCase):
         p = self.frame().loc[IDENT].copy()
         self.assertTrue(p['Fit review required'])
         # Review now includes identity/fracture checks, not only elastic R².
-        from tensile_tables import specimen_review_mask
+        from tensile.ui.tables import specimen_review_mask
         flagged = self.frame().loc[specimen_review_mask(self.frame())]
         count = len(flagged)
         self.assertIn(f'{count} specimen' + (' needs' if count == 1 else 's need'), self.app.fit_warning.value)

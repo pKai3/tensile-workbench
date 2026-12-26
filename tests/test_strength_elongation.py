@@ -11,10 +11,10 @@ from unittest.mock import patch
 import numpy as np
 
 from selection_fixture import make_fixture
-from tensile_plotly import figure_to_plotly
-from tensile_plot_theme import apply_plot_theme
-from tensile_core import scatter_specimen_labels
-from tensile_workbench import PROPERTY_FAMILIES
+from tensile.plotting.plotly import figure_to_plotly
+from tensile.plotting.plot_theme import apply_plot_theme
+from tensile.analysis.core import scatter_specimen_labels
+from tensile.app.workbench import PROPERTY_FAMILIES
 
 
 class StrengthElongationTests(WidgetTestCase):

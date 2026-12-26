@@ -2,6 +2,26 @@
 
 ## Change notes — 2026-12-26
 
+### Remove root compatibility clutter — completed 2026-12-26
+
+- Follow-up to `a688852`: the user rejected leaving the old root file pile.
+  Remove 65 internal wrappers; retain only the workbench, startup and standalone
+  core entry points used by existing notebooks and copied analysis projects.
+- First-party imports now use canonical package paths. A lazy compatibility
+  resolver inside `tensile` supports old internal imports after an existing
+  entry point or the package is loaded. No Python installation/startup hook,
+  environment change, scientific change or personal-file migration is needed.
+- Launch preflight checks packaged files and imports. Actual update rehearsals
+  from both flat commit `830e8c7` and `a688852` pass, including removal/rollback
+  of all 65 obsolete files and preservation of settings/data/environment
+  pointers. Both reuse the existing environment with zero setup calls.
+- Full regression run exercised 930 tests in 167.850 seconds with 15 host/
+  platform skips and zero retained widgets. Its only failure was a test still
+  expecting the old module name in `sys.modules`; after updating that assertion
+  and the lightweight-import guard, all 31 environment tests pass on rerun.
+  Numerical and UI implementations are unchanged; only their import consumers
+  and bootstrap validation use the new paths.
+
 ### Application package organization — completed 2026-12-26
 
 - User requested a TEM-style source organization without reinstalling. Finish

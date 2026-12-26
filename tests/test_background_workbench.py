@@ -14,9 +14,9 @@ from unittest.mock import patch
 from pandas.testing import assert_frame_equal
 
 from selection_fixture import make_fixture
-from tensile_background import BackgroundPlots
-from tensile_live_plots import LivePlotScheduler
-from tensile_workbench import PreviewSession
+from tensile.runtime.background import BackgroundPlots
+from tensile.runtime.live_plots import LivePlotScheduler
+from tensile.app.workbench import PreviewSession
 
 
 class ControlledWorker:

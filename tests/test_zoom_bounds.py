@@ -2,7 +2,7 @@
 import unittest
 from tests.widget_fixture import WidgetTestCase
 import plotly.graph_objects as go
-from tensile_plotly import limit_zoom, width_probe
+from tensile.plotting.plotly import limit_zoom, width_probe
 
 
 class ZoomBoundsTests(WidgetTestCase):

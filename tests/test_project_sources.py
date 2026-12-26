@@ -11,12 +11,12 @@ from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 
 from selection_fixture import make_fixture
-from tensile_sources import (FolderChanges, browse, default_source, folder_snapshot,
+from tensile.data.sources import (FolderChanges, browse, default_source, folder_snapshot,
                              resolve_sources, validate_sources)
-from tensile_workbench import PreviewSession
-from tensile_moves import scan_moves, migrate_settings
-from tensile_startup import WorkbenchLauncher, local_settings
-from workbench_backups import validate_paths
+from tensile.app.workbench import PreviewSession
+from tensile.data.moves import scan_moves, migrate_settings
+from tensile.app.startup import WorkbenchLauncher, local_settings
+from tensile.storage.backups import validate_paths
 
 
 class ProjectSourcesTests(WidgetTestCase):

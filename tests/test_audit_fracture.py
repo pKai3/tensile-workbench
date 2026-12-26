@@ -2,7 +2,7 @@
 import unittest
 from tests.widget_fixture import WidgetTestCase
 import numpy as np
-from tensile_fracture import detect_drop_onset
+from tensile.analysis.fracture import detect_drop_onset
 
 
 def progressive_curve(count=8000, noise=0., quantum=0., seed=1, power=2):

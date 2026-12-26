@@ -2,7 +2,7 @@ from copy import deepcopy
 import unittest
 from tests.widget_fixture import WidgetTestCase
 import ipywidgets as w
-from tensile_variables import GroupVariablesView, merge_variable_drafts
+from tensile.storage.variables import GroupVariablesView, merge_variable_drafts
 
 
 class VariableDraftAuditTests(WidgetTestCase):

@@ -18,13 +18,13 @@ import ipywidgets as widgets
 
 from selection_fixture import make_fixture
 from test_relative_comparison import frames as comparison_frames
-from tensile_comparison import ComparisonView
+from tensile.ui.comparison import ComparisonView
 from matplotlib.colors import to_hex
-from tensile_exports import export_results
-from tensile_moves import forget_group, references, graph_blocks
-from tensile_order import ordered_groups, sort_group_frame
-from tensile_plotly import figure_to_plotly
-from workbench_project import validate_project
+from tensile.plotting.exports import export_results
+from tensile.data.moves import forget_group, references, graph_blocks
+from tensile.storage.order import ordered_groups, sort_group_frame
+from tensile.plotting.plotly import figure_to_plotly
+from tensile.storage.project import validate_project
 
 
 class GroupOrderTests(WidgetTestCase):

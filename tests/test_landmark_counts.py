@@ -14,9 +14,9 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import numpy as np
 
-import tensile_core as core
-from tensile_plotly import figure_to_plotly
-from tensile_group_review import GroupCurveReview
+import tensile.analysis.core as core
+from tensile.plotting.plotly import figure_to_plotly
+from tensile.ui.group_review import GroupCurveReview
 
 
 def synthetic_landmark(shape=2, ys=3, uts=3, el=2, uniform=2):
@@ -273,7 +273,7 @@ class LandmarkCountTests(WidgetTestCase):
 
     def test_landmark_tensile_and_hardening_specimen_settings_are_independent(self):
         from selection_fixture import make_fixture
-        from tensile_workbench import TensileWorkbench
+        from tensile.app.workbench import TensileWorkbench
         with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):
             root = Path(directory)
             make_fixture(root)
@@ -303,7 +303,7 @@ class LandmarkCountTests(WidgetTestCase):
             self.assertFalse(any(line.get_alpha() == .18 for line in ax.lines))
 
     def test_wh_comparison_inherits_shape_only_legend(self):
-        from tensile_workbench import PreviewSession
+        from tensile.app.workbench import PreviewSession
         result = (np.linspace(.2, 2., 10), np.linspace(2000., 800., 10), None)
         landmark = synthetic_landmark(shape=2, ys=3, uts=4, uniform=3)
         for show in (False, True):

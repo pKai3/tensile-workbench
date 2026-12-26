@@ -4,8 +4,8 @@ import unittest
 from tests.widget_fixture import WidgetTestCase
 import numpy as np
 import pandas as pd
-from tensile_core import compute_strain_percent, compute_stress_mpa, load_and_prepare_curve, coerce_numeric
-from tensile_units import CurveImportError
+from tensile.analysis.core import compute_strain_percent, compute_stress_mpa, load_and_prepare_curve, coerce_numeric
+from tensile.analysis.units import CurveImportError
 
 
 class AcquisitionUnitsTests(WidgetTestCase):

@@ -11,12 +11,12 @@ import ipywidgets as w
 import numpy as np
 from openpyxl import load_workbook
 
-import tensile_core as core
-from tensile_exports import export_results
-from tensile_inspector import inspection_checks, inspection_summary
-from tensile_properties import ELASTIC_SENSITIVITY_DEFAULTS, specimen_calculation
-from tensile_tables import property_tables, specimen_review_mask, specimen_check_failures
-from tensile_yield_review import GroupYieldReview
+import tensile.analysis.core as core
+from tensile.plotting.exports import export_results
+from tensile.ui.inspector import inspection_checks, inspection_summary
+from tensile.analysis.properties import ELASTIC_SENSITIVITY_DEFAULTS, specimen_calculation
+from tensile.ui.tables import property_tables, specimen_review_mask, specimen_check_failures
+from tensile.ui.yield_review import GroupYieldReview
 
 
 def sensitive_record():

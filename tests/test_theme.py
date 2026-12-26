@@ -6,7 +6,7 @@ import subprocess
 import unittest
 from tests.widget_fixture import WidgetTestCase
 
-from tensile_page_layout import ContentWidth
+from tensile.ui.page_layout import ContentWidth
 
 
 ROOT = Path(__file__).resolve().parents[1]

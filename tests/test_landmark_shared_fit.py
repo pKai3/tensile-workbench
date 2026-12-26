@@ -11,11 +11,11 @@ from unittest.mock import patch
 import numpy as np
 from scipy.interpolate import PPoly
 
-import tensile_core as core
-from tensile_considere import compute_considere
-from tensile_curve_fit import evaluate_engineering_fit
-from tensile_landmark_fit import compose_landmark_fit
-from tensile_uts import evaluate_uts_fit
+import tensile.analysis.core as core
+from tensile.plotting.considere import compute_considere
+from tensile.analysis.curve_fit import evaluate_engineering_fit
+from tensile.analysis.landmark_fit import compose_landmark_fit
+from tensile.analysis.uts import evaluate_uts_fit
 
 
 def specimen(peak=6., height=800., curvature=12., support=(1., 9.)):
@@ -95,7 +95,7 @@ class LandmarkSharedFitTests(WidgetTestCase):
 
     def test_real_preparation_path_never_refits_mean_or_depends_on_stage_sampling(self):
         from selection_fixture import make_fixture
-        from tensile_workbench import PreviewSession
+        from tensile.app.workbench import PreviewSession
         with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):
             root = Path(directory)
             project = make_fixture(root)
@@ -116,7 +116,7 @@ class LandmarkSharedFitTests(WidgetTestCase):
                                        atol=1e-8, rtol=1e-10)
 
     def test_raw_peak_corner_does_not_become_smooth_after_alignment(self):
-        from tensile_uts import fit_uts
+        from tensile.analysis.uts import fit_uts
         x = np.array([2., 3., 4., 5., 6., 7., 8.])
         source = fit_uts(x, [400., 500., 600., 700., 600., 500., 400.], smooth=False, include_curve=True)
         mean = model([dict(fit=source, knots=(0., 3., 5.))], target=(0., 3., 5.))
@@ -127,7 +127,7 @@ class LandmarkSharedFitTests(WidgetTestCase):
         self.assertIsNone(result['intersection'])
 
     def test_mixed_sg_and_spline_group_preserves_each_methods_own_slope(self):
-        from tensile_uts import fit_uts
+        from tensile.analysis.uts import fit_uts
         x=np.linspace(1,10,2001)
         items=[]
         for method,peak in (('savgol',5.),('spline',7.)):

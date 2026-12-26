@@ -12,7 +12,7 @@ import pandas as pd
 import ipywidgets as widgets
 
 from selection_fixture import make_fixture
-from tensile_comparison import relative_comparison, comparison_figure, comparison_properties, spread_table, ComparisonView
+from tensile.ui.comparison import relative_comparison, comparison_figure, comparison_properties, spread_table, ComparisonView
 
 
 def frames():
@@ -159,8 +159,8 @@ class RelativeComparisonTests(WidgetTestCase):
             self.assertIn('No included specimens', view.box.children[0].value)
 
     def test_uts_only_has_no_chart_but_mismatch_still_flagged(self):
-        from tensile_instron import _verify_reference
-        from tensile_tables import specimen_check_failures
+        from tensile.data.instron import _verify_reference
+        from tensile.ui.tables import specimen_check_failures
         reference = _verify_reference({'values': {'uts': 700.}, 'resolution': {'uts': .01}},
             {'_acquisition': {'stress': [0., 701., 300.], 'check_resolution': {'uts': .01}}}, True)
         self.assertIn('UTS: CSV maximum 701.00 MPa vs Instron 700.00 MPa', '\n'.join(reference['check_failures']))

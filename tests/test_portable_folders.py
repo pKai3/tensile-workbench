@@ -16,9 +16,9 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from tensile_startup import (DEFAULT_FOLDERS, SETTINGS_NAME, WorkbenchLauncher,
+from tensile.app.startup import (DEFAULT_FOLDERS, SETTINGS_NAME, WorkbenchLauncher,
                                 resolve_folder, save_folders, validate_folders)
-from tensile_workbench import PreviewSession
+from tensile.app.workbench import PreviewSession
 import launch_workbench
 from migrate_tensile_project import migrate
 import launch_workbench_windows as windows

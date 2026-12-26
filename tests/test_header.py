@@ -3,7 +3,7 @@ import shutil
 import subprocess
 import unittest
 from tests.widget_fixture import WidgetTestCase
-from tensile_header import ConnectionStatus
+from tensile.ui.header import ConnectionStatus
 
 
 @unittest.skipUnless(shutil.which('node'), 'Node needed for connection-status checks')

@@ -10,13 +10,13 @@ from unittest.mock import Mock
 import ipywidgets as w
 from ipywidgets.widgets.widget import _instances
 import numpy as np
-from tensile_activity import loading_html
-from tensile_background import _ResultFuture
-from tensile_cache import BoundedCache
-from tensile_settings import uts_processing
-from tensile_tables import PropertyTablesView
-from tensile_widget_lifecycle import close_owned_widget
-from tensile_yield_review import GroupYieldReview
+from tensile.ui.activity import loading_html
+from tensile.runtime.background import _ResultFuture
+from tensile.runtime.cache import BoundedCache
+from tensile.storage.settings import uts_processing
+from tensile.ui.tables import PropertyTablesView
+from tensile.runtime.widget_lifecycle import close_owned_widget
+from tensile.ui.yield_review import GroupYieldReview
 from test_specimen_inspector import bilinear_record
 
 
@@ -142,8 +142,8 @@ class AsyncReviewTests(WidgetAsyncTestCase):
         finally:review.clear()
 
     async def test_group_and_inspector_loaders_publish_without_stuck_progress(self):
-        from tensile_group_review import GroupCurveReview
-        from tensile_inspector import SpecimenInspector
+        from tensile.ui.group_review import GroupCurveReview
+        from tensile.ui.inspector import SpecimenInspector
         from test_specimen_inspector import payload
         record=bilinear_record();record['specimen_id']='A/a.csv'
         group=GroupCurveReview(w,loader=lambda _: [record])

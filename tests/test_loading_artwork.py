@@ -9,7 +9,7 @@ import nbformat
 from voila.configuration import VoilaConfiguration
 from voila.exporter import VoilaExporter
 
-from tensile_activity import BusyOverlay
+from tensile.ui.activity import BusyOverlay
 from workbench_server import WorkbenchVoila
 
 

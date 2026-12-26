@@ -15,8 +15,8 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from selection_fixture import make_fixture
-from tensile_properties import specimen_properties, specimen_calculation
-from tensile_inspector import inspection_figure, inspection_ranges, inspection_summary
+from tensile.analysis.properties import specimen_properties, specimen_calculation
+from tensile.ui.inspector import inspection_figure, inspection_ranges, inspection_summary
 
 
 def bilinear_record():

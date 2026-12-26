@@ -8,11 +8,11 @@ from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 
 import ipywidgets as w
-from tensile_instron import InstronSummaries, read_catalogue_csv
-from tensile_variables import GroupVariablesView
+from tensile.data.instron import InstronSummaries, read_catalogue_csv
+from tensile.storage.variables import GroupVariablesView
 from selection_fixture import make_fixture
 from variable_fixture import column, cell, set_cell
-from tensile_locations import LOCATION
+from tensile.storage.locations import LOCATION
 
 
 STRAIN = ['Tensile strain (Strain 1)']

@@ -14,9 +14,9 @@ import numpy as np
 
 from selection_fixture import make_fixture
 from test_specimen_inspector import bilinear_record
-from tensile_inspector import inspection_figure
-from tensile_properties import specimen_calculation
-from tensile_yield_review import FIT_LAYERS, GroupYieldReview, fit_review_exclusion_label, yield_fit_figure
+from tensile.ui.inspector import inspection_figure
+from tensile.analysis.properties import specimen_calculation
+from tensile.ui.yield_review import FIT_LAYERS, GroupYieldReview, fit_review_exclusion_label, yield_fit_figure
 
 
 class YieldFigureTests(WidgetTestCase):
@@ -88,7 +88,7 @@ class YieldFigureTests(WidgetTestCase):
 
 class YieldReviewTests(WidgetTestCase):
     def test_uts_warning_stays_compact_and_complete_in_every_view(self):
-        from tensile_settings import uts_processing
+        from tensile.storage.settings import uts_processing
         x = np.linspace(0, 10, 1001)
         record = dict(specimen_id='Group/rising.csv', source_file='Group/rising.csv', sample='Rising specimen',
                       strain_pct=x, stress_mpa=50*x)

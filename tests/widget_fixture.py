@@ -31,7 +31,7 @@ class WidgetCleanup:
                 pyplot.close(number)
 
     def make_workbench(self, *args, **kwargs):
-        from tensile_workbench import TensileWorkbench
+        from tensile.app.workbench import TensileWorkbench
         app = TensileWorkbench(*args, **kwargs)
         self.addCleanup(app.close)
         return app

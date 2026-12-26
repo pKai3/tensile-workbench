@@ -12,8 +12,8 @@ from unittest.mock import patch
 import numpy as np
 
 from selection_fixture import make_fixture
-from tensile_locations import LOCATION, SPECIMEN_COUNT
-from tensile_workbench import PreviewSession, SPECIMEN_FAMILY
+from tensile.storage.locations import LOCATION, SPECIMEN_COUNT
+from tensile.app.workbench import PreviewSession, SPECIMEN_FAMILY
 
 
 class BackgroundRequestKeyTests(WidgetTestCase):

@@ -15,8 +15,8 @@ from openpyxl import load_workbook
 from openpyxl.utils.exceptions import IllegalCharacterError
 from openpyxl.worksheet._writer import ALL_TEMP_FILES
 
-from tensile_exports import write_workbook
-from tensile_fit import fit_display_places
+from tensile.plotting.exports import write_workbook
+from tensile.analysis.fit import fit_display_places
 
 
 class ExportWriterTests(WidgetTestCase):

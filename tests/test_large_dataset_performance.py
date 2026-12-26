@@ -15,10 +15,10 @@ import numpy as np
 import pandas as pd
 
 from selection_fixture import make_fixture
-from tensile_display import PREVIEW_POINTS, preview_indices
-from tensile_plotly import PlotlyView, figure_to_plotly
-from tensile_properties import specimen_calculation
-from tensile_workbench import PreviewSession
+from tensile.plotting.display import PREVIEW_POINTS, preview_indices
+from tensile.plotting.plotly import PlotlyView, figure_to_plotly
+from tensile.analysis.properties import specimen_calculation
+from tensile.app.workbench import PreviewSession
 
 
 class DisplaySubsetTests(WidgetTestCase):

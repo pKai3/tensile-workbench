@@ -12,8 +12,8 @@ from unittest.mock import patch
 import numpy as np
 
 from selection_fixture import make_fixture
-from tensile_group_plot import GROUP_FAMILY, ordered_groups, render_group_properties, validate_group_display
-from tensile_plotly import figure_to_plotly, resize_chart
+from tensile.plotting.group_plot import GROUP_FAMILY, ordered_groups, render_group_properties, validate_group_display
+from tensile.plotting.plotly import figure_to_plotly, resize_chart
 
 
 class GroupPropertiesTests(WidgetTestCase):
@@ -171,7 +171,7 @@ class GroupPropertiesTests(WidgetTestCase):
         self.assertIs(plain['figure'], changed['figure'])
 
     def test_short_names_apply_to_hover_only_with_full_name_fallback(self):
-        from tensile_plotly import short_hover_label
+        from tensile.plotting.plotly import short_hover_label
         result = self.session.render(self.state(show_individuals=True))
         figure = result['figure']
         original = figure_to_plotly(figure)

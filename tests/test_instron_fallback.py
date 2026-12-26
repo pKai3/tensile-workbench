@@ -11,12 +11,12 @@ from unittest.mock import patch
 import numpy as np
 import pandas as pd
 
-from tensile_columns import STRAIN_COLS, STRESS_COLS
-from tensile_instron import InstronSummaries, read_summary_csv
-from tensile_instron_pdf import read_summary_pdf
-from tensile_selection import csv_files, discover_sample_groups
-from tensile_tables import summary_source_notice
-from tensile_inspector import inspection_summary
+from tensile.data.columns import STRAIN_COLS, STRESS_COLS
+from tensile.data.instron import InstronSummaries, read_summary_csv
+from tensile.data.instron_pdf import read_summary_pdf
+from tensile.data.selection import csv_files, discover_sample_groups
+from tensile.ui.tables import summary_source_notice
+from tensile.ui.inspector import inspection_summary
 from selection_fixture import make_fixture
 from pdf_fixture import write_pdf
 

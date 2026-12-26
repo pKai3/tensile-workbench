@@ -1,6 +1,7 @@
 # Upcoming changes
 
 - Application code is organized into focused packages while retaining existing import and launcher entry points. Compatible installations use their current Python environment; the reorganization does not require a reinstall.
+- Removed 65 obsolete root compatibility wrappers. Existing notebook/workbench/core entry points remain; internal code lives under `tensile/` and launch checks validate the package layout.
 - Folder disclosure arrows are centred. Filter controls follow the calculation order: plastic support, Hampel, rolling median, then SG/spline. Explanations are available through help controls.
 - UTS zoom retains available curve data through the window edges and changes axes only. The derivative-range option is now labelled **Show extreme values**.
 

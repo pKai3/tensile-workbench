@@ -1,7 +1,7 @@
 import unittest
 from tests.widget_fixture import WidgetTestCase
 import numpy as np
-from tensile_properties import specimen_calculation
+from tensile.analysis.properties import specimen_calculation
 
 
 def noisy_loading_record(seed=0, *, seating=False, noise=.006, quantum=.0005):

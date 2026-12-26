@@ -13,9 +13,9 @@ import numpy as np
 from openpyxl import load_workbook
 
 from selection_fixture import make_fixture
-import tensile_core
-from tensile_considere import FAMILY, SPECIMEN_FAMILY, REPRESENTATIVE_FAMILY, OVERLAY_FAMILY, compute_considere, first_necking_crossing, prepeak_specimen_curve
-from tensile_plotly import figure_to_plotly
+import tensile.analysis.core as tensile_core
+from tensile.plotting.considere import FAMILY, SPECIMEN_FAMILY, REPRESENTATIVE_FAMILY, OVERLAY_FAMILY, compute_considere, first_necking_crossing, prepeak_specimen_curve
+from tensile.plotting.plotly import figure_to_plotly
 
 
 class ConsidereNumerics(WidgetTestCase):
@@ -27,7 +27,7 @@ class ConsidereNumerics(WidgetTestCase):
         return {'x': x, 'y': y, 'mean_uts': 800., 'knots': [x[0], x[6], peak]}
 
     def test_specimen_helper_uses_shared_fit_for_both_default_and_explicit_fit_requests(self):
-        from tensile_uts import evaluate_uts_fit
+        from tensile.analysis.uts import evaluate_uts_fit
         eng = np.linspace(0, .10, 1001)
         stress = np.minimum(115000*eng, 800 - 70000*(eng-.06013)**2)
         record = {'strain_pct': eng*100, 'stress_mpa': stress,
@@ -68,7 +68,7 @@ class ConsidereNumerics(WidgetTestCase):
         self.assertEqual(first_necking_crossing([4, 5], [100, 0]), 5)
 
     def test_inset_avoids_curve_segments_even_between_samples(self):
-        from tensile_considere import inset_geometry
+        from tensile.plotting.considere import inset_geometry
         empty, _ = inset_geometry([], (0, 10), (0, 10), 1.5)
         crowded, _ = inset_geometry([([0, 10], [6, 6])], (0, 10), (0, 10), 1.5)
         self.assertEqual(empty[2:], (.58, .54))
@@ -81,7 +81,7 @@ class ConsidereNumerics(WidgetTestCase):
 
 class ConsidereIntegration(WidgetTestCase):
     def test_landmark_context_derivative_only_log_inset_and_uts_bars(self):
-        from tensile_exports import export_curves
+        from tensile.plotting.exports import export_curves
         with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):
             root = Path(directory)
             make_fixture(root)
@@ -372,7 +372,7 @@ class ConsidereIntegration(WidgetTestCase):
             self.assertEqual(neck_only.axes[0].get_ylim(), (720, 1400))
             self.assertEqual(neck_only.axes[0].get_xlim(), (4, 8))
             self.assertEqual(neck_only._considere_rows, full['figure']._considere_rows)
-            from tensile_plotly import _track_detail_callout
+            from tensile.plotting.plotly import _track_detail_callout
             _track_detail_callout(inset_chart)
             inset_chart.layout.xaxis.range = (1, 3)
             self.assertFalse(box.visible)
@@ -427,7 +427,7 @@ class ConsidereIntegration(WidgetTestCase):
             self.assertEqual(revised['property_counts']['UTS (MPa)'], 3)
 
     def test_long_static_legend_labels_do_not_squeeze_the_plot(self):
-        from tensile_considere import render_considere
+        from tensile.plotting.considere import render_considere
         landmark = ConsidereNumerics.landmark()
         models = {str(i): {'landmark': landmark,
                            'label': f'Group {i}: Long heat-treatment label with temperatures and duration (500 °C, 2 h, AC)'}

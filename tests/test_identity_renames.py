@@ -12,13 +12,13 @@ import ipywidgets as widgets
 
 from selection_fixture import make_fixture
 from test_reduction_area import photo, rectangle
-from tensile_move_review import MoveReview
-from tensile_moves import scan_moves
-from tensile_properties import specimen_properties
-from tensile_reduction_area import ReductionAreaStore, result_for
-from tensile_selection import selection_state
-from tensile_workbench import PreviewSession
-from workbench_project import ProjectStore
+from tensile.ui.move_review import MoveReview
+from tensile.data.moves import scan_moves
+from tensile.analysis.properties import specimen_properties
+from tensile.analysis.reduction_area import ReductionAreaStore, result_for
+from tensile.data.selection import selection_state
+from tensile.app.workbench import PreviewSession
+from tensile.storage.project import ProjectStore
 
 
 class IdentityRenameIntegrationTests(WidgetTestCase):

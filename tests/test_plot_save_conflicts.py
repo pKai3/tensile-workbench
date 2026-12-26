@@ -9,7 +9,7 @@ from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 
 from selection_fixture import make_fixture
-from workbench_project import ProjectStore
+from tensile.storage.project import ProjectStore
 
 
 class PlotSaveConflictTests(WidgetTestCase):

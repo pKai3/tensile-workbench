@@ -13,11 +13,11 @@ import ipywidgets as w
 import pandas as pd
 
 from selection_fixture import make_fixture
-from tensile_group_significance import (GroupSignificanceView, _confidence_half_width, _p_scientific,
+from tensile.analysis.group_significance import (GroupSignificanceView, _confidence_half_width, _p_scientific,
                                         _student_t_two_sided, compare_groups,
                                         significance_figure, significance_status)
-from tensile_tables import PropertyTablesView, _stats
-from tensile_workbench import PreviewSession
+from tensile.ui.tables import PropertyTablesView, _stats
+from tensile.app.workbench import PreviewSession
 
 
 def detail(groups, property_name='UTS', source='Calculated'):

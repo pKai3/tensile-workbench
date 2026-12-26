@@ -6,8 +6,8 @@ from tests.widget_fixture import WidgetTestCase
 
 import ipywidgets as w
 
-from tensile_group_picker import GroupCheckboxes, group_tree
-from tensile_selection import SAMPLE_GROUP_PREFIX, discover_sample_groups
+from tensile.ui.group_picker import GroupCheckboxes, group_tree
+from tensile.data.selection import SAMPLE_GROUP_PREFIX, discover_sample_groups
 
 
 class FolderDiscoveryTests(WidgetTestCase):

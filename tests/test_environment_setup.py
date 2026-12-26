@@ -26,8 +26,11 @@ blocked = {'numpy', 'pandas', 'matplotlib', 'scipy', 'openpyxl', 'ipywidgets',
            'jupyterlab', 'voila', 'ipykernel', 'plotly', 'anywidget',
            'tensile_core', 'tensile_workbench', 'tensile_fracture',
            'tensile_gauge', 'tensile_group_plot'}
+blocked_modules = {'tensile.analysis.core', 'tensile.app.workbench',
+                   'tensile.analysis.fracture', 'tensile.analysis.gauge',
+                   'tensile.plotting.group_plot'}
 def reject_heavy_import(event, args):
-    if event == 'import' and args[0].split('.')[0] in blocked:
+    if event == 'import' and (args[0].split('.')[0] in blocked or args[0] in blocked_modules):
         raise RuntimeError('Preflight imported ' + args[0])
 sys.addaudithook(reject_heavy_import)
 '''
@@ -345,7 +348,7 @@ class EnvironmentTests(WidgetTestCase):
                 self.assertEqual(path.read_bytes(), before)
 
     def test_full_check_still_exercises_calculation_imports(self):
-        script = environment.CHECK + "\nassert 'numpy' in sys.modules and 'tensile_workbench' in sys.modules\n"
+        script = environment.CHECK + "\nassert 'numpy' in sys.modules and 'tensile.app.workbench' in sys.modules\n"
         result = subprocess.run([sys.executable, '-c', script, str(self.root), sys.prefix],
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)

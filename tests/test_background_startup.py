@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from selection_fixture import make_fixture
 from test_background_workbench import ControlledWorker
-from tensile_workbench import PreviewSession
+from tensile.app.workbench import PreviewSession
 
 
 class BackgroundStartupTests(WidgetTestCase):
@@ -89,7 +89,7 @@ class BackgroundStartupTests(WidgetTestCase):
                                       side_effect=AssertionError('Reloaded completed curves')), \
                          patch('tensile_properties.fit_uts', side_effect=AssertionError('Repeated fit')):
                         reviewed = app.session.uts_review_records('Alloy A')
-                        from tensile_properties import specimen_uts
+                        from tensile.analysis.properties import specimen_uts
                         for row in reviewed:
                             self.assertTrue(specimen_uts(row, include_curve=True)['engineering_fit']['available'])
                 finally:

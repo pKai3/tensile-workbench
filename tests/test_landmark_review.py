@@ -12,12 +12,12 @@ import ipywidgets as w
 import numpy as np
 
 from selection_fixture import make_fixture
-from tensile_comparison import relative_comparison
-from tensile_group_review import GroupCurveReview
-from tensile_selection import DATA_MODES, curve_allowed, property_allowed
-from tensile_tables import specimen_table_data, specimen_export_frame
-from tensile_workbench import PreviewSession
-from workbench_project import validate_project
+from tensile.ui.comparison import relative_comparison
+from tensile.ui.group_review import GroupCurveReview
+from tensile.data.selection import DATA_MODES, curve_allowed, property_allowed
+from tensile.ui.tables import specimen_table_data, specimen_export_frame
+from tensile.app.workbench import PreviewSession
+from tensile.storage.project import validate_project
 
 
 class LandmarkReviewTests(WidgetTestCase):

@@ -12,12 +12,12 @@ import numpy as np
 from openpyxl import load_workbook
 
 import test_group_properties as fixture
-from tensile_variables import GroupVariablesView, validate_variables, variable_axis, variable_usage
-from tensile_property_variants import VARIANTS_KEY, TITLE_KEY, validate_variants
-from tensile_group_plot import GROUP_FAMILY
-from tensile_moves import migrate_settings, forget_group, references
-from tensile_plotly import figure_to_plotly
-from tensile_locations import SPECIMEN_COUNT
+from tensile.storage.variables import GroupVariablesView, validate_variables, variable_axis, variable_usage
+from tensile.plotting.property_variants import VARIANTS_KEY, TITLE_KEY, validate_variants
+from tensile.plotting.group_plot import GROUP_FAMILY
+from tensile.data.moves import migrate_settings, forget_group, references
+from tensile.plotting.plotly import figure_to_plotly
+from tensile.storage.locations import SPECIMEN_COUNT
 from variable_fixture import column, cell, set_cell
 
 

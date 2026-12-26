@@ -14,7 +14,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from tensile_core import average_landmark_shapes
+from tensile.analysis.core import average_landmark_shapes
 
 OUTPUT = ROOT / 'docs' / 'figures'
 NAME = 'landmark_averaging_schematic'

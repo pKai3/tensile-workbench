@@ -8,11 +8,11 @@ import unittest
 from tests.widget_fixture import WidgetTestCase
 
 from PIL import Image
-from workbench_project import ProjectStore
-from workbench_backups import ProjectConflict
-from tensile_reduction_area import (KEY, VARIABLE, ReductionAreaStore, empty_state, image_match,
+from tensile.storage.project import ProjectStore
+from tensile.storage.backups import ProjectConflict
+from tensile.analysis.reduction_area import (KEY, VARIABLE, ReductionAreaStore, empty_state, image_match,
                                     measure_shape, result_for, validate_state)
-from tensile_reduction_area_view import ReductionAreaView
+from tensile.ui.reduction_area_view import ReductionAreaView
 
 ROOT=Path(__file__).resolve().parents[1]
 
@@ -189,7 +189,7 @@ class ReductionAreaTests(WidgetTestCase):
         self.assertIn('error',widget.send.call_args.args[0])
 
     def test_specimen_links_follow_approved_move_and_forget(self):
-        from tensile_moves import references, migrate_settings, forget_group
+        from tensile.data.moves import references, migrate_settings, forget_group
         cal,sample=self.prepared();self.repo.use_for_specimen(sample)
         state=self.repo.state;state['folder_groups']={'batch:AB':'Project/AB'};self.repo.save(state)
         old=self.catalogue[0]['id'];new='Moved/AB/specimen_1.csv'
@@ -254,7 +254,7 @@ class ReductionAreaTests(WidgetTestCase):
         self.assertEqual(self.repo.state['removal_history'],[])
 
     def test_folder_assignments_use_operator_numbers_not_csv_rows(self):
-        from tensile_reduction_area import folder_identity
+        from tensile.analysis.reduction_area import folder_identity
         rows=[dict(id='Batch/Group-A/exports/curve_1.csv',label='Batch/Group-A · Batch_A_#4',
                    operator_label='Batch_A_#4',number=None,group='Batch/Group-A'),
               dict(id='Batch/Group-A/exports/curve_2.csv',label='Batch/Group-A · Batch_A_#1',
@@ -341,7 +341,7 @@ class ReductionAreaTests(WidgetTestCase):
         view.undo_remove.click();self.assertIsNotNone(view.images.value)
 
     def test_folder_name_match_uses_whole_tokens_and_is_order_independent(self):
-        from tensile_reduction_area import folder_group_match
+        from tensile.analysis.reduction_area import folder_group_match
         groups=['Batch/B09-STA','Batch/B09-AB','Batch/B09-ST','Batch/B09-SR']
         for order in (groups,list(reversed(groups))):
             for suffix in ('AB','SR','ST','STA'):

@@ -4,7 +4,7 @@ from tests.widget_fixture import WidgetTestCase
 from statistics import NormalDist
 import numpy as np
 
-from tensile_fracture import _load_noise_estimate, detect_drop_onset, fracture_audit
+from tensile.analysis.fracture import _load_noise_estimate, detect_drop_onset, fracture_audit
 
 
 class FractureNoiseTests(WidgetTestCase):

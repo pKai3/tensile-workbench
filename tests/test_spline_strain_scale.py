@@ -3,9 +3,9 @@ import unittest
 from tests.widget_fixture import WidgetTestCase
 import numpy as np
 from scipy.interpolate import make_smoothing_spline
-from tensile_curve_fit import fit_engineering_curve, evaluate_engineering_fit, engineering_fit_roots
-from tensile_settings import uts_processing
-from tensile_uts import fit_uts
+from tensile.analysis.curve_fit import fit_engineering_curve, evaluate_engineering_fit, engineering_fit_roots
+from tensile.storage.settings import uts_processing
+from tensile.analysis.uts import fit_uts
 
 
 class SplineStrainScaleTests(WidgetTestCase):

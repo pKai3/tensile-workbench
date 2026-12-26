@@ -6,7 +6,7 @@ import threading
 import unittest
 from tests.widget_fixture import WidgetTestCase
 
-from tensile_live_plots import LivePlotScheduler
+from tensile.runtime.live_plots import LivePlotScheduler
 
 
 class Handle:

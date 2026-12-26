@@ -12,8 +12,8 @@ import numpy as np
 from openpyxl import load_workbook
 
 from selection_fixture import make_fixture
-from tensile_considere import FAMILY, REPRESENTATIVE_FAMILY, prepeak_specimen_curve
-from tensile_plotly import figure_to_plotly
+from tensile.plotting.considere import FAMILY, REPRESENTATIVE_FAMILY, prepeak_specimen_curve
+from tensile.plotting.plotly import figure_to_plotly
 
 
 class RepresentativeHardeningTests(WidgetTestCase):

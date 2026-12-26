@@ -16,8 +16,8 @@ import plotly.graph_objects as go
 
 from selection_fixture import make_fixture
 from test_relative_comparison import frames
-from tensile_plot_theme import apply_plot_theme, dark_color, DARK_BACKGROUND, source_color
-from tensile_plotly import PlotlyView, figure_to_plotly, resize_chart
+from tensile.plotting.plot_theme import apply_plot_theme, dark_color, DARK_BACKGROUND, source_color
+from tensile.plotting.plotly import PlotlyView, figure_to_plotly, resize_chart
 
 
 class PlotAppearanceTests(WidgetTestCase):

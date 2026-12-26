@@ -10,11 +10,11 @@ from unittest.mock import patch
 import numpy as np
 
 from selection_fixture import make_fixture
-from tensile_considere import FAMILY
-from tensile_inspector import uts_inspection_figure
-from tensile_uts import evaluate_uts_fit
-from tensile_settings import UTS_DEFAULTS
-from workbench_project import validate_project
+from tensile.plotting.considere import FAMILY
+from tensile.ui.inspector import uts_inspection_figure
+from tensile.analysis.uts import evaluate_uts_fit
+from tensile.storage.settings import UTS_DEFAULTS
+from tensile.storage.project import validate_project
 
 
 class UtsProcessingControlsTests(WidgetTestCase):
@@ -65,7 +65,7 @@ class UtsProcessingControlsTests(WidgetTestCase):
 
     def test_derivative_outlier_does_not_control_default_display_bounds(self):
         import plotly.graph_objects as go
-        from tensile_yield_review import GroupYieldReview
+        from tensile.ui.yield_review import GroupYieldReview
         for log in (False, True):
             figure = go.Figure([
                 go.Scatter(x=[0., 4., 8.], y=[0., 700., 750.], name='Raw true stress'),
@@ -446,7 +446,7 @@ class UtsProcessingControlsTests(WidgetTestCase):
     def test_group_smoothing_inherits_and_overrides_across_calculations(self):
         import json
         import shutil
-        from tensile_settings import UTS_GROUP_OVERRIDES, uts_processing
+        from tensile.storage.settings import UTS_GROUP_OVERRIDES, uts_processing
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
             root = Path(tmp)
             project = make_fixture(root)

@@ -6,8 +6,8 @@ from unittest.mock import patch
 import ipywidgets as w
 import matplotlib.pyplot as plt
 
-from tensile_plot_view import DualPlotView, PlotView
-from tensile_plotly import PlotlyView
+from tensile.ui.plot_view import DualPlotView, PlotView
+from tensile.plotting.plotly import PlotlyView
 
 
 class PlotRemovalViewTests(WidgetTestCase):

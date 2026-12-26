@@ -14,8 +14,8 @@ import numpy as np
 from pandas.testing import assert_frame_equal
 
 from selection_fixture import make_fixture
-from tensile_background import BackgroundPlots, SessionSnapshot, capture_session
-from tensile_workbench import PreviewSession
+from tensile.runtime.background import BackgroundPlots, SessionSnapshot, capture_session
+from tensile.app.workbench import PreviewSession
 
 
 class BackgroundPlotTests(WidgetTestCase):
@@ -94,7 +94,7 @@ class BackgroundPlotTests(WidgetTestCase):
                 else:
                     self.assertIn('preview_warning', result)
                 # Existing lazy Plotly conversion still accepts the returned artists.
-                from tensile_plotly import figure_to_plotly
+                from tensile.plotting.plotly import figure_to_plotly
                 converted = figure_to_plotly(figure)
                 self.assertTrue(len(converted.data))
 

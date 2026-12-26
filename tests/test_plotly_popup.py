@@ -7,8 +7,8 @@ import ipywidgets as w
 import matplotlib.pyplot as plt
 import plotly.graph_objects as go
 
-from tensile_plotly import PlotlyView, rendered_trace_colors, restore_trace_colors
-from tensile_plot_theme import DARK_BACKGROUND, dark_color
+from tensile.plotting.plotly import PlotlyView, rendered_trace_colors, restore_trace_colors
+from tensile.plotting.plot_theme import DARK_BACKGROUND, dark_color
 
 
 class PlotlyPopupTests(WidgetTestCase):

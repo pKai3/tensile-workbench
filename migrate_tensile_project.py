@@ -4,8 +4,8 @@ from datetime import datetime
 import hashlib
 import json
 from pathlib import Path
-from workbench_project import validate_project
-from workbench_backups import BackupVault, atomic_bytes, settings_lock
+from tensile.storage.project import validate_project
+from tensile.storage.backups import BackupVault, atomic_bytes, settings_lock
 
 
 def migrate(root):

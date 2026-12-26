@@ -16,11 +16,11 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from selection_fixture import make_fixture
-from tensile_workbench import FAMILIES
-from tensile_selection import csv_files
-from tensile_tables import METRICS, summary_html
-from tensile_instron import InstronSummaries
-from workbench_project import ProjectStore, ProjectConflict, validate_project
+from tensile.app.workbench import FAMILIES
+from tensile.data.selection import csv_files
+from tensile.ui.tables import METRICS, summary_html
+from tensile.data.instron import InstronSummaries
+from tensile.storage.project import ProjectStore, ProjectConflict, validate_project
 
 
 class FixtureTests(WidgetTestCase):
@@ -57,7 +57,7 @@ class SelectionTests(FixtureTests):
         self.assertTrue(self.app.export_button.disabled)
 
     def test_summary_counts_properties_full_shape_and_pre_uts_separately(self):
-        from tensile_tables import summary_copy_frame, summary_html
+        from tensile.ui.tables import summary_copy_frame, summary_html
         self.app._specimen_changed('Alloy A/coupon_2.csv', True, '', action='mode', mode='exclude_shape')
         self.app._specimen_changed('Alloy A/coupon_3.csv', True, '', action='mode', mode='after_uts')
         frames = self.frames()

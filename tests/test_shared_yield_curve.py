@@ -5,10 +5,10 @@ from tests.widget_fixture import WidgetTestCase
 
 import numpy as np
 
-from tensile_curve_fit import fit_engineering_curve, evaluate_engineering_fit
-from tensile_properties import specimen_calculation, specimen_uts, stress_fit_diagnostics
-from tensile_inspector import uts_inspection_figure
-from tensile_uts import fit_uts
+from tensile.analysis.curve_fit import fit_engineering_curve, evaluate_engineering_fit
+from tensile.analysis.properties import specimen_calculation, specimen_uts, stress_fit_diagnostics
+from tensile.ui.inspector import uts_inspection_figure
+from tensile.analysis.uts import fit_uts
 
 
 def synthetic_record(*, smooth=True):
@@ -23,7 +23,7 @@ def synthetic_record(*, smooth=True):
 
 class SharedYieldCurveTests(WidgetTestCase):
     def test_plastic_fit_excludes_elastic_reversals_before_filtering(self):
-        from tensile_uts import true_plastic_strain_pct, _stress_filters
+        from tensile.analysis.uts import true_plastic_strain_pct, _stress_filters
         record = synthetic_record()
         record['strain_pct'][8:11] -= .05
         with patch('tensile_uts._stress_filters', wraps=_stress_filters) as filters:
@@ -87,7 +87,7 @@ class SharedYieldCurveTests(WidgetTestCase):
 
     def test_segment_diagnostics_pool_actual_local_scales_and_residuals(self):
         import json
-        from tensile_inspector import uts_fit_diagnostics_html
+        from tensile.ui.inspector import uts_fit_diagnostics_html
         rng = np.random.default_rng(32)
         a, b = np.linspace(0., 1., 101), np.linspace(2., 4., 61)
         shared = fit_engineering_curve(np.r_[a, np.nan, b],
@@ -138,7 +138,7 @@ class SharedYieldCurveTests(WidgetTestCase):
                     self.assertTrue(np.isnan(evaluate_engineering_fit(fit['engineering_fit'], 2.02)[0]))
 
     def test_review_plot_preserves_gap_narrower_than_display_grid(self):
-        from tensile_uts import fit_uts
+        from tensile.analysis.uts import fit_uts
         x = 1 + np.array([0., .1, .2, .3, .4, np.nan, .40001, .5, .6, .7, .8])
         y = 100.-100.*(x-1.6)**2
         fit = fit_uts(x, y, include_curve=True)

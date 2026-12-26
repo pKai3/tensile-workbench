@@ -4,7 +4,7 @@ from tests.widget_fixture import WidgetTestCase
 
 import ipywidgets as w
 
-from tensile_plot_view import PlotView
+from tensile.ui.plot_view import PlotView
 
 
 class Figure:

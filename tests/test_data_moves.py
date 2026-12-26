@@ -8,8 +8,8 @@ import unittest
 from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 
-from tensile_moves import scan_moves, migrate_settings, validate_tracking, automatic_move
-from tensile_selection import discover_sample_groups
+from tensile.data.moves import scan_moves, migrate_settings, validate_tracking, automatic_move
+from tensile.data.selection import discover_sample_groups
 
 
 class DataMoveTests(WidgetTestCase):
@@ -203,7 +203,7 @@ class DataMoveTests(WidgetTestCase):
         self.assertFalse(self.scan()[0]['review'])
 
     def test_cross_group_transfer_keeps_group_settings_and_requires_review(self):
-        from tensile_selection import selection_state
+        from tensile.data.selection import selection_state
         (self.root / 'Destination').mkdir()
         (self.root / 'Destination/c.csv').write_text('Another specimen')
         self.project['display_names']['Destination'] = 'Destination treatment'
@@ -314,7 +314,7 @@ class DataMoveTests(WidgetTestCase):
 
     def review_panel(self):
         import ipywidgets as w
-        from tensile_move_review import MoveReview
+        from tensile.ui.move_review import MoveReview
         root = self.root
         class Store:
             def __init__(self, project):

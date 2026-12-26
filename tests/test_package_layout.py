@@ -24,7 +24,7 @@ class PackageLayoutTests(WidgetTestCase):
                 self.assertIs(legacy, implementation)
                 self.assertEqual(Path(implementation.__file__).resolve(),
                                  APP_ROOT / (new.replace('.', '/') + '.py'))
-        from tensile_background import SessionSnapshot
+        from tensile.runtime.background import SessionSnapshot
         snapshot = SessionSnapshot(b'synthetic worker payload')
         original = SessionSnapshot.__module__
         try:
@@ -33,8 +33,10 @@ class PackageLayoutTests(WidgetTestCase):
         finally:
             SessionSnapshot.__module__ = original
         self.assertEqual(pickle.loads(legacy_pickle), snapshot)
-        # Canonical-first imports in a fresh process must also share objects.
+        # An unchanged legacy entry point enables old internal imports in a
+        # fresh process, without installing a package or startup hook.
         script = """
+import tensile_workbench
 import importlib
 from tensile._module_map import MODULES
 for old, new in MODULES.items():
@@ -62,9 +64,9 @@ import tensile.ui.reduction_area_view
             subprocess.run([sys.executable, '-c', script, str(APP_ROOT)], cwd=tmp, env=env, check=True)
 
     def test_packaged_and_copied_legacy_engine_loaders_keep_workspace_globals_separate(self):
-        from tensile_workbench import PreviewSession
-        from tensile_background import capture_session, _restore_session
-        import tensile_core as shared
+        from tensile.app.workbench import PreviewSession
+        from tensile.runtime.background import capture_session, _restore_session
+        import tensile.analysis.core as shared
         with tempfile.TemporaryDirectory() as tmp:
             roots = [Path(tmp).resolve() / name for name in ('packaged', 'legacy')]
             for root in roots:

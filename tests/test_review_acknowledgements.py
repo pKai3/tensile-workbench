@@ -8,8 +8,8 @@ import unittest
 from tests.widget_fixture import WidgetTestCase
 
 from selection_fixture import make_fixture
-from tensile_tables import review_fields, specimen_review_mask
-from workbench_project import ProjectStore
+from tensile.ui.tables import review_fields, specimen_review_mask
+from tensile.storage.project import ProjectStore
 
 
 class ReviewAcknowledgementTests(WidgetTestCase):
@@ -20,7 +20,7 @@ class ReviewAcknowledgementTests(WidgetTestCase):
             with redirect_stdout(io.StringIO()):
                 app = self.make_workbench(root)
                 ident = 'Alloy A/coupon_1.csv'
-                from tensile_locations import LOCATION
+                from tensile.storage.locations import LOCATION
                 project = deepcopy(app.store.data)
                 project['specimen_variables'][LOCATION]['values'][ident] = 10
                 app.store.save(project)
@@ -59,7 +59,7 @@ class ReviewAcknowledgementTests(WidgetTestCase):
 
     def test_changed_check_result_or_source_requires_review_again(self):
         record = {'specimen_id': 'A/test.csv', 'source_file': 'test.csv', 'source_sha256': 'source'}
-        from tensile_selection import specimen_id
+        from tensile.data.selection import specimen_id
         ident = specimen_id(record)
         properties, reference = {'E': 110.0}, {'sha256': 'summary'}
         check = 'Elastic fit sensitive to selected range.'

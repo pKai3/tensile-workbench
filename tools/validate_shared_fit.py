@@ -14,7 +14,7 @@ import scipy
 from scipy.optimize import brentq
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tensile_curve_fit import (fit_engineering_curve, engineering_fit_roots,
+from tensile.analysis.curve_fit import (fit_engineering_curve, engineering_fit_roots,
                                evaluate_engineering_fit)
 
 

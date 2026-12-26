@@ -11,9 +11,9 @@ from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 
 from selection_fixture import make_fixture
-from tensile_inspector import inspection_checks, inspection_summary
-from tensile_plot_theme import apply_plot_theme
-from tensile_tables import specimen_check_failures
+from tensile.ui.inspector import inspection_checks, inspection_summary
+from tensile.plotting.plot_theme import apply_plot_theme
+from tensile.ui.tables import specimen_check_failures
 
 
 class DetailParser(HTMLParser):

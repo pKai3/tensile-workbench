@@ -3,7 +3,7 @@ import shutil
 import subprocess
 import unittest
 from tests.widget_fixture import WidgetTestCase
-from tensile_plotly import visibility_probe, width_probe
+from tensile.plotting.plotly import visibility_probe, width_probe
 
 
 @unittest.skipUnless(shutil.which('node'), 'Node needed for browser-probe checks')

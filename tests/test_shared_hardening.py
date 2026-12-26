@@ -7,10 +7,10 @@ from unittest.mock import patch
 
 import numpy as np
 
-import tensile_core as core
-from tensile_considere import compute_considere
-from tensile_curve_fit import fit_engineering_curve
-from tensile_uts import evaluate_uts_fit, fit_uts
+import tensile.analysis.core as core
+from tensile.plotting.considere import compute_considere
+from tensile.analysis.curve_fit import fit_engineering_curve
+from tensile.analysis.uts import evaluate_uts_fit, fit_uts
 
 
 class SharedHardeningTests(WidgetTestCase):

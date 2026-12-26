@@ -6,7 +6,7 @@ from tests.widget_fixture import WidgetTestCase
 import numpy as np
 import pandas as pd
 
-from tensile_tables import METRICS, property_table_sources, summary_html, summary_wide
+from tensile.ui.tables import METRICS, property_table_sources, summary_html, summary_wide
 
 
 def summary_fixture():

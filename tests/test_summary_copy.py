@@ -11,9 +11,9 @@ import ipywidgets as w
 import pandas as pd
 
 from selection_fixture import make_fixture
-from tensile_summary_copy import SummaryCopyTable, summary_copy_rows
-from tensile_tables import PropertyTablesView, summary_copy_frame, summary_wide
-from tensile_workbench import PreviewSession
+from tensile.ui.summary_copy import SummaryCopyTable, summary_copy_rows
+from tensile.ui.tables import PropertyTablesView, summary_copy_frame, summary_wide
+from tensile.app.workbench import PreviewSession
 from test_summary_alignment import summary_fixture
 
 

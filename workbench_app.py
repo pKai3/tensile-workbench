@@ -14,9 +14,9 @@ if str(root) not in sys.path:
     sys.path.insert(0, str(root))
 
 from migrate_tensile_project import migrate
-from tensile_startup import launch
-from tensile_header import app_header
-from tensile_page_layout import preferred_width
+from tensile.app.startup import launch
+from tensile.ui.header import app_header
+from tensile.ui.page_layout import preferred_width
 
 display(w.HTML('''<style>
 html { scrollbar-gutter: stable; }

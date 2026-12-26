@@ -3,8 +3,8 @@ import unittest
 from tests.widget_fixture import WidgetTestCase
 from pathlib import Path
 
-from tensile_activity import BusyOverlay, busy
-from tensile_page_layout import ContentWidth
+from tensile.ui.activity import BusyOverlay, busy
+from tensile.ui.page_layout import ContentWidth
 
 
 class ActivityLayoutTests(WidgetTestCase):

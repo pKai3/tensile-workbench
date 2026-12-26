@@ -13,15 +13,15 @@ import ipywidgets as w
 import pandas as pd
 
 from selection_fixture import make_fixture
-from tensile_workbench import PreviewSession
-from tensile_selection import selection_state, property_allowed, curve_allowed, DATA_MODES
-from tensile_tables import specimen_table_data, specimen_export_frame
-from tensile_comparison import relative_comparison
-from tensile_group_review import GroupCurveReview, review_marker_points
-from tensile_display import PREVIEW_POINTS, preview_indices
-from tensile_specimens import SpecimenTable
-from tensile_exports import export_curves
-from workbench_project import validate_project
+from tensile.app.workbench import PreviewSession
+from tensile.data.selection import selection_state, property_allowed, curve_allowed, DATA_MODES
+from tensile.ui.tables import specimen_table_data, specimen_export_frame
+from tensile.ui.comparison import relative_comparison
+from tensile.ui.group_review import GroupCurveReview, review_marker_points
+from tensile.plotting.display import PREVIEW_POINTS, preview_indices
+from tensile.data.specimens import SpecimenTable
+from tensile.plotting.exports import export_curves
+from tensile.storage.project import validate_project
 
 
 class PartialDataTests(WidgetTestCase):
@@ -344,7 +344,7 @@ class PartialDataTests(WidgetTestCase):
         self.assertEqual(self.session.project, original_project)
 
     def test_review_marker_positions_respect_measured_rows_and_manual_endpoint(self):
-        from tensile_fracture import fracture_endpoint
+        from tensile.analysis.fracture import fracture_endpoint
         record = self.session.group_review_records('Alloy A', self.session.graphs[0])[0]
         p, raw = record['_review_properties'], record['_acquisition']
         end = fracture_endpoint(record)
@@ -461,7 +461,7 @@ class PartialDataTests(WidgetTestCase):
         record['stress_mpa'] = record['raw_stress_mpa'] = stress[record['_measurement_indices']]
         record.pop('_property_cache', None)
         record.pop('_fracture_detection', None)
-        from tensile_fracture import fracture_endpoint, endpoint_available
+        from tensile.analysis.fracture import fracture_endpoint, endpoint_available
         self.assertFalse(endpoint_available(fracture_endpoint(record)))
         self.assertNotIn(record['specimen_id'], self.models()['landmark']['shape_specimens'])
 

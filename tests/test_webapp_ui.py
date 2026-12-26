@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from tensile_workbench import graph_menu_options, NEW_GRAPH_ACTION
+from tensile.app.workbench import graph_menu_options, NEW_GRAPH_ACTION
 import launch_workbench
 
 

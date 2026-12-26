@@ -12,7 +12,7 @@ from unittest.mock import patch
 import numpy as np
 from scipy.optimize import brentq
 
-from tensile_curve_fit import (fit_engineering_curve, evaluate_engineering_fit,
+from tensile.analysis.curve_fit import (fit_engineering_curve, evaluate_engineering_fit,
                                engineering_fit_roots)
 
 

@@ -1,7 +1,7 @@
 """Presentation-only group labels must never rewrite dataset identities."""
 import unittest
 from tests.widget_fixture import WidgetTestCase
-from tensile_selection import group_display_name
+from tensile.data.selection import group_display_name
 
 
 class GroupDisplayNameTests(WidgetTestCase):

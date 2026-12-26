@@ -15,11 +15,11 @@ import ipywidgets as widgets
 
 from selection_fixture import make_fixture
 from test_relative_comparison import frames
-from tensile_colors import (PALETTES, COLOR_SLOTS, group_color_map, palette_colors,
+from tensile.plotting.colors import (PALETTES, COLOR_SLOTS, group_color_map, palette_colors,
                             palette_preview, reconcile_color_slots)
-from tensile_comparison import ComparisonView
-from tensile_plotly import figure_to_plotly
-from workbench_project import validate_project
+from tensile.ui.comparison import ComparisonView
+from tensile.plotting.plotly import figure_to_plotly
+from tensile.storage.project import validate_project
 
 
 class PaletteTests(WidgetTestCase):

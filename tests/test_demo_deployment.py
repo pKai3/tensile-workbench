@@ -16,13 +16,13 @@ import ipywidgets as w
 import numpy as np
 
 from migrate_tensile_project import migrate
-from tensile_startup import (DEFAULT_FOLDERS, DEFAULT_SAMPLE_DATA, SETTINGS_NAME, WorkbenchLauncher,
+from tensile.app.startup import (DEFAULT_FOLDERS, DEFAULT_SAMPLE_DATA, SETTINGS_NAME, WorkbenchLauncher,
                              save_folders, save_sample_data_visibility, sample_data_settings)
-from tensile_selection import SAMPLE_GROUP_PREFIX, SAMPLE_ID_PREFIX, valid_specimen_id
-from tensile_property_variants import SPECIMEN_FAMILY
-from tensile_considere import SPECIMEN_FAMILY as CONSIDERE_SPECIMEN
-from tensile_workbench import FAMILIES, PreviewSession, upgrade_legacy_demo_graph
-from workbench_project import ProjectStore, validate_project
+from tensile.data.selection import SAMPLE_GROUP_PREFIX, SAMPLE_ID_PREFIX, valid_specimen_id
+from tensile.plotting.property_variants import SPECIMEN_FAMILY
+from tensile.plotting.considere import SPECIMEN_FAMILY as CONSIDERE_SPECIMEN
+from tensile.app.workbench import FAMILIES, PreviewSession, upgrade_legacy_demo_graph
+from tensile.storage.project import ProjectStore, validate_project
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -197,7 +197,7 @@ class DemoDeploymentTests(WidgetTestCase):
 
     def test_unselected_sample_visibility_keeps_results_without_research_io_or_calculation(self):
         from selection_fixture import make_fixture
-        from tensile_instron import InstronSummaries
+        from tensile.data.instron import InstronSummaries
         make_fixture(self.root)
         save_folders(self.root, DEFAULT_FOLDERS)
         save_sample_data_visibility(self.root, False)

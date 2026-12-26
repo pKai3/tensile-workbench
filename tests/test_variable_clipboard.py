@@ -2,8 +2,8 @@
 from copy import deepcopy
 import unittest
 from tests.widget_fixture import WidgetTestCase
-from tensile_variable_table import paste_cells
-from tensile_variables import plot_text, property_chart_title
+from tensile.ui.variable_table import paste_cells
+from tensile.storage.variables import plot_text, property_chart_title
 
 
 class VariableClipboardTests(WidgetTestCase):

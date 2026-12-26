@@ -16,10 +16,10 @@ import ipywidgets as w
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-import workbench_backups as backups
-from workbench_project import ProjectStore, ProjectConflict, decode_project
-from tensile_backup_ui import BackupPanel
-from tensile_startup import (WorkbenchLauncher, DEFAULT_FOLDERS, save_folders,
+import tensile.storage.backups as backups
+from tensile.storage.project import ProjectStore, ProjectConflict, decode_project
+from tensile.ui.backup_ui import BackupPanel
+from tensile.app.startup import (WorkbenchLauncher, DEFAULT_FOLDERS, save_folders,
                              save_sample_data_visibility, local_settings)
 from migrate_tensile_project import migrate
 

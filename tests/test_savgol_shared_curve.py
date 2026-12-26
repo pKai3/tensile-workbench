@@ -4,9 +4,9 @@ from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 import numpy as np
 from scipy.signal import savgol_filter
-from tensile_curve_fit import _savgol_piece, fit_engineering_curve, evaluate_engineering_fit
-from tensile_settings import uts_processing
-from tensile_uts import fit_uts
+from tensile.analysis.curve_fit import _savgol_piece, fit_engineering_curve, evaluate_engineering_fit
+from tensile.storage.settings import uts_processing
+from tensile.analysis.uts import fit_uts
 
 
 class SavgolSharedCurveTests(WidgetTestCase):
