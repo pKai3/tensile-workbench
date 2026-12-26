@@ -778,6 +778,23 @@ def uts_fit_diagnostics_html(fit):
                 f"order {piece.get('sg_poly_order', '?')}; {piece.get('sg_grid_points', '?')} resampled points. "
                 f"Stress residual RMS: {piece.get('residual_unweighted_rms', np.nan):.4g} MPa. "
                 'RMS measures stress agreement; it does not certify the derivative or uniqueness of UTS.')
+    elif pieces and fit['settings']['smooth'] and 'spline_effective_scale_pct' in pieces[0]:
+        paragraphs.append('A natural cubic spline fits measured engineering stress directly. '
+            'Strain-cell weights make the smoothing scale independent of sampling density. '
+            'The same spline and its analytic derivative supply UTS, WH and Considère. '
+            'Neighbouring-point noise and the former strength multiplier are not used. '
+            'The scale is an approximate interior half-amplitude wavelength, not an SG window. '
+            'Broad secondary peaks are retained; a single crossing is not imposed.')
+        for index, piece in enumerate(pieces, 1):
+            paragraphs.append(f"Segment {index}: requested/effective spline scale "
+                f"{piece['spline_requested_scale_pct']:.4g}/{piece['spline_effective_scale_pct']:.4g} engineering-strain pp; "
+                f"{piece['spline_scale_reductions']} sharp-peak protection reductions. "
+                f"Local fitted-peak excess {piece['spline_local_peak_overshoot_mpa']:.4g} MPa; "
+                f"guard limit {piece['spline_peak_guard_limit_mpa']:.4g} MPa. "
+                f"Strain-weighted stress RMS: {piece['residual_rms']:.4g} MPa; "
+                f"per-reading RMS: {piece['residual_unweighted_rms']:.4g} MPa. "
+                'The guard checks measured maxima within ±0.05 strain pp (wider for sparse readings). '
+                'RMS and the guard do not certify physical necking or remove competing broad peaks.')
     elif pieces and fit['settings']['smooth']:
         diagnostics = stress_fit_diagnostics(fit)
         low, median, high = (diagnostics.get('noise_sigma_' + part + '_mpa', np.nan)
@@ -1576,7 +1593,7 @@ class SpecimenInspector:
         fit = specimen_uts(record, include_curve=True)
         settings = fit['settings']
         prefilters = ', '.join(name for key, name in (('despike', 'Hampel'), ('median', 'rolling median')) if settings[key])
-        methodology = (f"Cubic smoothing spline · strength {settings['smoothing_strength']:g} × estimated noise allowance."
+        methodology = (f"Cubic smoothing spline · requested scale {settings['spline_scale_pct']:g} engineering-strain pp."
                        if settings['smooth'] else "Stress smoothing off · piecewise-linear stress.")
         if settings['smooth'] and settings['smoothing_method'] == 'savgol':
             methodology = (f"Savitzky–Golay · {settings['sg_window_pct']:g} engineering-strain pp window, "

@@ -7,9 +7,11 @@ import math
 import re
 
 # Plastic-region default selected after instrument-data review; explicit saved
-# strengths remain user choices. Elastic and offset-yield fits use raw data.
+# legacy strength is retained for old-file compatibility, not applied by the
+# strain-scale spline. Elastic and offset-yield fits use raw data.
 UTS_DEFAULTS = {'smooth': True, 'smoothing_method': 'savgol',
                 'sg_window_pct': .40, 'sg_poly_order': 2, 'smoothing_strength': 20.,
+                'spline_scale_pct': .50, 'spline_adaptive': True,
                 'peak_tolerance_pct': .1,
                 'despike': False, 'despike_window': .30, 'despike_sigma': 4.,
                 'median': False, 'median_window': .30, 'modulus_gpa': 115.}
@@ -51,12 +53,13 @@ def uts_processing(project, group=None):
     if (isinstance(strength, bool) or not isinstance(strength, (int, float))
             or not math.isfinite(strength) or not .01 <= strength <= 100):
         raise ValueError('Spline smoothing strength must be 0.01–100 times the estimated noise allowance.')
-    for name in ('smooth', 'despike', 'median'):
+    for name in ('smooth', 'despike', 'median', 'spline_adaptive'):
         if not isinstance(values[name], bool):
             raise ValueError('Smoothing filters must be on or off.')
     for name, low, high in (('despike_window', .05, 5), ('median_window', .05, 5),
                             ('despike_sigma', 1, 10), ('modulus_gpa', 1, 1000),
-                            ('sg_window_pct', .05, 5), ('peak_tolerance_pct', 0., 5.)):
+                            ('sg_window_pct', .05, 5), ('peak_tolerance_pct', 0., 5.),
+                            ('spline_scale_pct', .05, 5.)):
         v = values[name]
         if (isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not low <= v <= high):
             raise ValueError(f'{name}: use a value between {low:g} and {high:g}.')

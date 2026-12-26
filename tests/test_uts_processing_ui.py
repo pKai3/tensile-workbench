@@ -45,10 +45,16 @@ class UtsProcessingControlsTests(unittest.TestCase):
             self.assertEqual(policy['peak_tolerance_pct'], .5)
             c['smoothing_method'].value = 'spline'
             self.assertEqual(c['sg_window_pct'].layout.display, 'none')
-            self.assertFalse(c['smoothing_strength'].disabled)
+            self.assertTrue(c['smoothing_strength'].disabled)
+            self.assertFalse(c['spline_scale_pct'].disabled)
+            c['spline_scale_pct'].value = .75
+            c['spline_adaptive'].value = False
             view.uts_apply.click()
             self.assertEqual(app.session._wh_settings(state, spec)['wh_filter_settings']['processing']['smoothing_method'], 'spline')
             self.assertEqual(app.store.data['uts_processing']['sg_window_pct'], 1.1)
+            self.assertEqual(app.store.data['uts_processing']['spline_scale_pct'], .75)
+            self.assertFalse(app.store.data['uts_processing']['spline_adaptive'])
+            self.assertEqual(app.session._wh_settings(state, spec)['wh_filter_settings']['processing']['spline_scale_pct'], .75)
             self.assertEqual(app.store.data['uts_processing']['peak_tolerance_pct'], .5)
 
     def test_derivative_outlier_does_not_control_default_display_bounds(self):
@@ -172,7 +178,8 @@ class UtsProcessingControlsTests(unittest.TestCase):
             app.tables.show_group_uts()
             view = app.tables.uts_review
             saved = deepcopy(app.store.data)
-            view.uts_controls['smoothing_strength'].value = 2.
+            view.uts_controls['smoothing_method'].value = 'spline'
+            view.uts_controls['spline_scale_pct'].value = .75
             view.uts_preview.click()
             self.assertEqual(view.uts_extent.value, 'zoom')
             # Full numeric range is now an explicit display option.
@@ -355,7 +362,7 @@ class UtsProcessingControlsTests(unittest.TestCase):
             self.assertEqual(app.tables.tabs.get_title(app.tables.tabs.selected_index), 'Group UTS fits')
             self.assertEqual(len(view.entries), 3)
             settings = view.uts_controls
-            self.assertEqual(settings['smoothing_strength'].value, UTS_DEFAULTS['smoothing_strength'])
+            self.assertEqual(settings['spline_scale_pct'].value, UTS_DEFAULTS['spline_scale_pct'])
             self.assertNotIn('domain', settings)
             self.assertNotIn('window_pct', settings)
             self.assertNotIn('poly_order', settings)
@@ -363,39 +370,30 @@ class UtsProcessingControlsTests(unittest.TestCase):
             before = app.session.property_tables(state, spec)
             first = before['tensile_samples'].iloc[0]
             settings['smoothing_method'].value = 'spline'
-            settings['smoothing_strength'].value = 4.
+            settings['spline_scale_pct'].value = 4.
             settings['modulus_gpa'].value = 130.
             settings['despike'].value = True
             settings['median'].value = True
             view.uts_preview.click()
             self.assertIn('Preview only', view.uts_status.value)
             self.assertNotIn('uts_processing', app.store.data)
-            self.assertTrue(all(entry['calculation']['fit']['settings']['smoothing_strength'] == 4. for entry in view.entries))
+            self.assertTrue(all(entry['calculation']['fit']['settings']['spline_scale_pct'] == 4. for entry in view.entries))
             view.uts_apply.click()
             self.assertIn('Analysis defaults saved', view.uts_status.value)
-            self.assertEqual(app.store.data['uts_processing']['smoothing_strength'], 4.)
-            self.assertEqual(app.session._wh_settings(state, spec)['wh_filter_settings']['processing']['smoothing_strength'], 4)
+            self.assertEqual(app.store.data['uts_processing']['spline_scale_pct'], 4.)
+            self.assertEqual(app.session._wh_settings(state, spec)['wh_filter_settings']['processing']['spline_scale_pct'], 4)
             self.assertEqual(app.session._wh_settings({**state, 'modulus_gpa': 40.}, spec)['youngs_modulus_mpa'], 130000.)
             self.assertNotIn('poly_order', app._current()['settings'])
             after = app.session.property_tables(state, spec)
             self.assertFalse(np.isclose(first['Uniform Elongation (%)'],
                                         after['tensile_samples'].iloc[0]['Uniform Elongation (%)']))
-            self.assertTrue((after['specimen_diagnostics']['Calc UTS smoothing strength'] == 4).all())
+            self.assertTrue((after['specimen_diagnostics']['Calc UTS spline requested scale (pp)'] == 4).all())
             diagnostics = after['specimen_diagnostics']
-            for field in ('Calc UTS standardized stress noise scale (MPa)',
-                          'Calc UTS global stress noise estimate (MPa)',
-                          'Calc UTS local stress noise minimum (MPa)',
-                          'Calc UTS local stress noise median (MPa)',
-                          'Calc UTS local stress noise maximum (MPa)',
-                          'Calc UTS weighted stress fit RMS (MPa)',
+            for field in ('Calc UTS weighted stress fit RMS (MPa)',
                           'Calc UTS unweighted stress fit RMS (MPa)',
-                          'Calc UTS stress noise window (points)',
-                          'Calc UTS stress noise global fallback points'):
+                          'Calc UTS spline effective scale (pp)'):
                 self.assertTrue(diagnostics[field].notna().all(), field)
-            self.assertTrue((diagnostics['Calc UTS local stress noise minimum (MPa)']
-                             <= diagnostics['Calc UTS local stress noise median (MPa)']).all())
-            self.assertTrue((diagnostics['Calc UTS local stress noise median (MPa)']
-                             <= diagnostics['Calc UTS local stress noise maximum (MPa)']).all())
+            self.assertTrue(diagnostics['Calc UTS standardized stress noise scale (MPa)'].isna().all())
             plot = app.session.render({**state, 'family': FAMILY, 'graph_index': app._index()})
             row = plot['figure']._considere_rows[0]
             self.assertNotEqual(row['status'], 'Calc UTS')
@@ -405,7 +403,7 @@ class UtsProcessingControlsTests(unittest.TestCase):
                 model['landmark'], app.session.uts_settings(state['groups'][0]))
             self.assertAlmostEqual(row['uts_strain'], 100*np.log1p(group_fit['strain_pct']/100))
             self.assertEqual(row['status'], 'Shared selected stress-slope crossing')
-            self.assertEqual(plot['specimen_fit_policy']['uts_processing']['smoothing_strength'], 4)
+            self.assertEqual(plot['specimen_fit_policy']['uts_processing']['spline_scale_pct'], 4)
             button = view.grid.children[0].children[-1]
             self.assertEqual(button.description, 'Inspect / adjust')
             button.click()
@@ -413,12 +411,12 @@ class UtsProcessingControlsTests(unittest.TestCase):
             self.assertEqual(inspector.choice.value, first['Specimen ID'])
             self.assertEqual(inspector.view.value, 'uts')
             self.assertEqual(app.tables.tabs.get_title(app.tables.tabs.selected_index), 'Calculation inspector')
-            self.assertIn('strength 4', inspector.uts_summary.value)
+            self.assertIn('scale 4', inspector.uts_summary.value)
             self.assertIn('Original engineering stress', inspector.uts_summary.value)
             self.assertIn('<details><summary>Shared-curve diagnostics</summary>', inspector.uts_summary.value)
-            self.assertIn('Estimated local stress noise: median', inspector.uts_summary.value)
-            self.assertIn('Weighted stress residual RMS:', inspector.uts_summary.value)
-            self.assertIn('Unweighted stress residual RMS:', inspector.uts_summary.value)
+            self.assertIn('Strain-cell weights', inspector.uts_summary.value)
+            self.assertIn('Strain-weighted stress RMS:', inspector.uts_summary.value)
+            self.assertIn('per-reading RMS:', inspector.uts_summary.value)
             self.assertNotIn('<details open', inspector.uts_summary.value)
             self.assertEqual(inspector.uts_chart.data[-1].name, 'Calc UTS')
             self.assertAlmostEqual(inspector.uts_chart.data[-1].x[0],
@@ -426,8 +424,8 @@ class UtsProcessingControlsTests(unittest.TestCase):
             inspector.uts_settings_button.click()
             self.assertEqual(app.tables.tabs.get_title(app.tables.tabs.selected_index), 'Group UTS fits')
             rejected = deepcopy(app.store.data)
-            rejected['uts_processing']['smoothing_strength'] = 101
-            with self.assertRaisesRegex(ValueError, 'strength'):
+            rejected['uts_processing']['spline_scale_pct'] = 101
+            with self.assertRaisesRegex(ValueError, 'spline_scale_pct'):
                 validate_project(rejected)
 
     def test_group_smoothing_inherits_and_overrides_across_calculations(self):
@@ -454,31 +452,33 @@ class UtsProcessingControlsTests(unittest.TestCase):
             view = app.tables.uts_review
             view.group.value = 'Alloy A'
             view.uts_scope.value = 'group'
-            view.uts_controls['smoothing_strength'].value = 4
+            view.uts_controls['smoothing_method'].value = 'spline'
+            view.uts_controls['spline_scale_pct'].value = 4
             view.uts_controls['modulus_gpa'].value = 125.
             view.uts_controls['median'].value = True
             view.uts_controls['smooth'].value = False
-            self.assertTrue(view.uts_controls['smoothing_strength'].disabled)
+            self.assertTrue(view.uts_controls['spline_scale_pct'].disabled)
             view.uts_preview.click()
             self.assertNotIn(UTS_GROUP_OVERRIDES, app.store.data)
-            self.assertEqual(view.entries[0]['calculation']['fit']['settings']['smoothing_strength'], 4)
+            self.assertEqual(view.entries[0]['calculation']['fit']['settings']['spline_scale_pct'], 4)
             view.uts_apply.click()
             self.assertIn('Group override saved', view.uts_status.value)
-            self.assertEqual(app.store.data[UTS_GROUP_OVERRIDES]['Alloy A']['smoothing_strength'], 4)
-            self.assertEqual(app.session._load('Alloy A')[0]['_uts_processing']['smoothing_strength'], 4)
-            self.assertEqual(app.session._load('Alloy B')[0]['_uts_processing']['smoothing_strength'], UTS_DEFAULTS['smoothing_strength'])
+            self.assertEqual(app.store.data[UTS_GROUP_OVERRIDES]['Alloy A']['spline_scale_pct'], 4)
+            self.assertEqual(app.session._load('Alloy A')[0]['_uts_processing']['spline_scale_pct'], 4)
+            self.assertEqual(app.session._load('Alloy B')[0]['_uts_processing']['spline_scale_pct'], UTS_DEFAULTS['spline_scale_pct'])
             view.group.value = 'Alloy B'
             self.assertIn('inherits', view.uts_status.value)
-            self.assertEqual(view.uts_controls['smoothing_strength'].value, UTS_DEFAULTS['smoothing_strength'])
-            view.uts_controls['smoothing_strength'].value = 3
+            self.assertEqual(view.uts_controls['spline_scale_pct'].value, UTS_DEFAULTS['spline_scale_pct'])
+            view.uts_controls['smoothing_method'].value = 'spline'
+            view.uts_controls['spline_scale_pct'].value = 3
             view.uts_controls['modulus_gpa'].value = 118.
             view.uts_apply.click()
             state, spec = app.state(), app._current()['definition']
             wh = app.session._wh_settings({**state, 'modulus_gpa': 40.}, spec)
             self.assertEqual(wh['youngs_modulus_mpa'], 118000.)
             self.assertEqual(wh['youngs_modulus_overrides'], {'Alloy A': 125000.})
-            self.assertEqual(wh['wh_filter_settings']['processing']['smoothing_strength'], 3)
-            self.assertEqual(wh['wh_filter_overrides']['Alloy A']['processing']['smoothing_strength'], 4)
+            self.assertEqual(wh['wh_filter_settings']['processing']['spline_scale_pct'], 3)
+            self.assertEqual(wh['wh_filter_overrides']['Alloy A']['processing']['spline_scale_pct'], 4)
             self.assertTrue(wh['wh_filter_overrides']['Alloy A']['processing']['median'])
             self.assertFalse(wh['wh_filter_overrides']['Alloy A']['processing']['smooth'])
             self.assertTrue(wh['wh_filter_settings']['processing']['smooth'])
@@ -486,12 +486,12 @@ class UtsProcessingControlsTests(unittest.TestCase):
             for family in ('work_hardening', 'work_hardening_landmark', FAMILY):
                 app.session.render({**state, 'family': family, 'graph_index': app._index()})
             app.graph.value = '1'
-            self.assertEqual(app.session.uts_settings('Alloy A')['smoothing_strength'], 4)
+            self.assertEqual(app.session.uts_settings('Alloy A')['spline_scale_pct'], 4)
             app.tables.show_group_uts()
             view.group.value = 'Alloy A'
             self.assertEqual(view.uts_scope.value, 'group')
-            self.assertEqual(view.uts_controls['smoothing_strength'].value, 4)
+            self.assertEqual(view.uts_controls['spline_scale_pct'].value, 4)
             view.uts_clear.click()
             self.assertNotIn(UTS_GROUP_OVERRIDES, app.store.data)
-            self.assertEqual(view.uts_controls['smoothing_strength'].value, 3)
+            self.assertEqual(view.uts_controls['spline_scale_pct'].value, 3)
             self.assertEqual(app.session.uts_settings('Alloy A'), uts_processing(app.store.data))

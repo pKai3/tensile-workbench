@@ -338,7 +338,11 @@ def stress_fit_diagnostics(fit):
              'noise_window_points', 'noise_global_fallback_points', 'residual_rms',
              'residual_unweighted_rms', 'residual_sum_squares', 'residual_budget', 'knot_count',
              'sg_grid_points', 'sg_grid_spacing_pct', 'sg_window_points',
-             'sg_effective_window_pct', 'sg_requested_window_pct', 'sg_poly_order')
+             'sg_effective_window_pct', 'sg_requested_window_pct', 'sg_poly_order',
+             'spline_requested_scale_pct', 'spline_effective_scale_pct',
+             'spline_scale_reductions', 'spline_adaptive', 'spline_penalty_normalized',
+             'spline_local_peak_overshoot_mpa', 'spline_peak_guard_limit_mpa',
+             'spline_peak_guard_satisfied')
     audit = []
     for piece in pieces:
         item = {'strain_bounds_pct': list(map(float, piece['domain'])), 'points': len(piece['x'])}
@@ -461,7 +465,9 @@ def specimen_calculation(record, fit_fractions=DEFAULT_FIT_FRACTIONS, r2_warning
               'Selected UTS stress difference (%)': uts_result.get('selected_peak_loss_pct', np.nan),
               'Eligible UTS crossing span (pp)': uts_result.get('near_peak_span_pct', np.nan),
               'Calc UTS spline smoothing': uts_result['settings']['smooth'] and uts_result['settings']['smoothing_method'] == 'spline',
-              'Calc UTS smoothing strength': uts_result['settings']['smoothing_strength'],
+              'Calc UTS spline requested scale (pp)': uts_result['settings']['spline_scale_pct'],
+              'Calc UTS spline effective scale (pp)': fit_diagnostics.get('spline_effective_scale_pct', np.nan),
+              'Calc UTS spline sharp-peak protection': uts_result['settings']['spline_adaptive'],
               'Calc UTS stress fit segment count': fit_diagnostics['segment_count'],
               'Calc UTS stress fit segment diagnostics': fit_diagnostics['segment_diagnostics'],
               'Calc UTS stress noise model': fit_diagnostics.get('noise_model', 'Not estimated'),

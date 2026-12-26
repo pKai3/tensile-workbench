@@ -5,7 +5,7 @@ from tensile_settings import uts_processing
 from tensile_curve_fit import (fit_engineering_curve, evaluate_engineering_fit,
                                engineering_fit_roots)
 
-UTS_METHOD = 'Latest supported stress-slope crossing within peak tolerance (v4)'
+UTS_METHOD = 'Latest supported stress-slope crossing within peak tolerance (v5)'
 UTS_GRID_STEP_PCT = .01
 MAX_STRAIN_RECOIL_PCT = .10
 MIN_FIT_PLASTIC_STRAIN_PCT = .20
@@ -162,10 +162,14 @@ def fit_uts(strain_pct, stress_mpa, *, last_row=None, include_curve=False, **pro
         fitted = fit_engineering_curve(packed_x[:-1], packed_y[:-1], smooth=settings['smooth'],
             smoothing_strength=settings['smoothing_strength'], weights=packed_w[:-1],
             smoothing_method=settings['smoothing_method'], sg_window_pct=settings['sg_window_pct'],
-            sg_poly_order=settings['sg_poly_order'])
+            sg_poly_order=settings['sg_poly_order'], spline_scale_pct=settings['spline_scale_pct'],
+            spline_adaptive=settings['spline_adaptive'])
     except (ValueError, np.linalg.LinAlgError) as error:
         return {**result, 'reason': 'Stress fit unavailable: '+str(error)}
     result['engineering_fit'] = fitted
+    for piece in fitted.get('segments', ()):
+        if piece.get('spline_adaptive') and not piece.get('spline_peak_guard_satisfied', True):
+            result['review_reasons'].append('Spline sharp-peak protection reached its minimum scale; local fitted overshoot remains')
     if not len(fitted.get('x', ())):
         return {**result, 'reason': fitted.get('reason') or 'No supported engineering-stress fit'}
     # Sampling is only for display/compatibility; roots and derivatives use the

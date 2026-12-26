@@ -4,11 +4,14 @@ SG fits a local polynomial at each evenly spaced strain-grid point and keeps
 its central value and its own slope together. Off-grid queries linearly
 interpolate these paired estimates; no extra cubic or derivative of a drawn
 stress line is used.
-The retained spline path uses SciPy's adaptive-knot cubic smoothing solver;
-only that path uses ``smoothing_strength`` and a noise estimate.
+The application spline uses a natural cubic smoothing spline with an explicit
+engineering-strain scale and optional sharp-peak protection. The old
+noise-budget spline is retained only for callers omitting spline_scale_pct,
+so historical comparisons remain reproducible.
 Raw mode is a piecewise-linear curve through duplicate-aggregated measurements.
 
-References: scipy.interpolate.splrep; Dierckx, Curve and surface fitting
+Current spline: scipy.interpolate.make_smoothing_spline.
+Historical noise-budget references: scipy.interpolate.splrep; Dierckx, Curve and surface fitting
 with splines (1993); Czesla et al., A&A 609, A39 (2018),
 doi:10.1051/0004-6361/201730618. The noise estimate assumes locally linear,
 sufficiently sampled signal and independent Gaussian errors with locally
@@ -20,7 +23,7 @@ import warnings
 
 import numpy as np
 from math import comb
-from scipy.interpolate import BSpline, PPoly, splrep
+from scipy.interpolate import BSpline, PPoly, splrep, make_smoothing_spline
 from scipy.signal import convolve
 from scipy.special import ndtri
 from scipy.stats import median_abs_deviation
@@ -28,6 +31,117 @@ from scipy.stats import median_abs_deviation
 
 CURVE_FIT_METHOD = 'Shared engineering-stress adaptive-knot smoothing spline (v1)'
 SG_FIT_METHOD = 'Shared Savitzky–Golay local-polynomial stress and slope estimates (v2)'
+SPLINE_SCALE_METHOD = 'Shared strain-scale cubic smoothing spline (v2)'
+
+
+def _strain_scale_solution(x, y, scale_pct):
+    """Natural cubic spline with a sampling-density-independent strain scale.
+
+    Trapezoidal strain-cell weights approximate the stress-residual integral.
+    On normalized strain u, lambda=(L/(2*pi*span))**4. L is the approximate
+    interior half-amplitude wavelength, not a moving-window width. Boundary
+    response differs. Knots use the actual prepared measured coordinates.
+    """
+    span = float(x[-1] - x[0])
+    u = (x - x[0]) / span
+    cells = np.r_[np.diff(u)[0]/2, (u[2:]-u[:-2])/2, np.diff(u)[-1]/2]
+    # Equivalent floating-point coordinates can differ by a few ulps after
+    # conversion/concatenation. Such intervals make the natural-spline system
+    # ill-conditioned. Merge only numerical coincidences, not physical strain
+    # increments; original readings remain available for residual diagnostics.
+    tolerance = 64*np.finfo(float).eps*max(1., float(np.max(np.abs(x))))
+    starts = np.r_[0, 1+np.flatnonzero(np.diff(x) > tolerance)]
+    counts = np.diff(np.r_[starts, len(x)])
+    nodes = np.add.reduceat(x, starts)/counts
+    values = np.add.reduceat(y, starts)/counts
+    if len(nodes) < 5:
+        raise ValueError('Insufficient numerically distinct strain locations for a spline')
+    nodes[0], nodes[-1] = x[0], x[-1]
+    u_nodes = (nodes-x[0])/span
+    node_cells = np.r_[np.diff(u_nodes)[0]/2, (u_nodes[2:]-u_nodes[:-2])/2,
+                       np.diff(u_nodes)[-1]/2]
+    center = float(np.average(values, weights=node_cells))
+    penalty = (scale_pct / (2*np.pi*span))**4
+    base = make_smoothing_spline(u_nodes, values-center, w=node_cells, lam=penalty)
+    if not np.all(np.isfinite(base.c)):
+        raise ValueError('Strain-scale spline returned nonfinite coefficients')
+    pp = PPoly.from_spline(base, extrapolate=False)
+    coefficients = pp.c.copy()
+    coefficients *= span ** -np.arange(len(coefficients)-1, -1, -1)[:, None]
+    coefficients[-1] += center
+    knots = x[0] + pp.x*span
+    knots[pp.x == 0.] = x[0]
+    knots[pp.x == 1.] = x[-1]
+    return PPoly(coefficients, knots, extrapolate=False), cells, penalty
+
+
+def _spline_peak_overshoot(spline, x, y):
+    """Detect a near-peak fitted maximum above its local measured envelope.
+
+    This guard addresses smoothing across sharp stress falls. It does not
+    score physical peaks, remove secondary maxima, or force one crossing.
+    """
+    roots = spline.derivative().roots(discontinuity=False, extrapolate=False)
+    roots = roots[np.isfinite(roots) & (roots > x[0]) & (roots < x[-1])]
+    roots = roots[spline(roots, nu=2) < 0.]
+    if not len(roots):
+        return 0.
+    heights = spline(roots)
+    near = heights >= .99*np.max(heights)
+    half_width = max(.05, 2*float(np.median(np.diff(x))))
+    excess = 0.
+    for q, height in zip(roots[near], heights[near]):
+        lo = np.searchsorted(x, q-half_width)
+        hi = np.searchsorted(x, q+half_width, side='right')
+        # Sparse support: include the nearest bracketing measurements.
+        if hi <= lo:
+            right = int(np.searchsorted(x, q))
+            lo, hi = max(0, right-1), min(len(x), right+1)
+        excess = max(excess, float(height-np.max(y[lo:hi])))
+    return excess
+
+
+def _strain_scale_piece(x, y, scale_pct, adaptive):
+    """Fit once per candidate scale; retain only the selected stress spline.
+
+    Start at the requested scale. If a near-peak maximum exceeds the local
+    measured envelope by >0.02% of measured peak stress, reduce L by 20% and
+    refit. Stop at 0.05 pp and report an unmet guard. This empirical guard was
+    checked on real sharp-drop records; it is not a confidence interval.
+    """
+    scale = float(scale_pct)
+    reductions = 0
+    limit = .0002 * float(np.max(np.abs(y)))
+    while True:
+        spline, cells, penalty = _strain_scale_solution(x, y, scale)
+        overshoot = _spline_peak_overshoot(spline, x, y)
+        if not adaptive or overshoot <= limit or scale <= .05*(1+1e-12):
+            break
+        scale = max(.05, .8*scale)
+        reductions += 1
+    precision = len(x)*cells
+    errors = spline(x)-y
+    residual = float(np.sum(precision*errors**2))
+    return spline, {
+        'selection': 'Strain-scale natural cubic smoothing spline',
+        'spline_requested_scale_pct': float(scale_pct),
+        'spline_effective_scale_pct': scale,
+        'spline_scale_reductions': reductions,
+        'spline_adaptive': bool(adaptive),
+        'spline_penalty_normalized': penalty,
+        'spline_local_peak_overshoot_mpa': overshoot,
+        'spline_peak_guard_limit_mpa': limit,
+        'spline_peak_guard_satisfied': overshoot <= limit,
+        'noise_sigma_mpa': np.nan, 'noise_status': 'Not used by strain-scale spline',
+        'noise_model': 'Strain-cell weights; no noise estimate',
+        'noise_window_points': 0, 'noise_global_fallback_points': 0,
+        'noise_global_sigma_mpa': np.nan, 'noise_sigma_min_mpa': np.nan,
+        'noise_sigma_median_mpa': np.nan, 'noise_sigma_max_mpa': np.nan,
+        'precision_weights': precision, 'residual_budget': np.nan,
+        'residual_sum_squares': residual,
+        'residual_rms': float(np.sqrt(residual/len(x))),
+        'residual_unweighted_rms': float(np.sqrt(np.mean(errors**2))),
+        'knot_count': len(np.unique(spline.x))}
 
 
 def _savgol_piece(x, y, weights, window_pct, order):
@@ -265,16 +379,27 @@ def _aggregate(x, y, weights):
 
 def fit_engineering_curve(x_pct, y_mpa, *, smooth=True, smoothing_strength=1.1,
                           weights=None, segments=None, smoothing_method='spline',
-                          sg_window_pct=.40, sg_poly_order=2):
-    """Fit engineering stress with SG or the retained adaptive smoothing spline.
+                          sg_window_pct=.40, sg_poly_order=2,
+                          spline_scale_pct=None, spline_adaptive=True):
+    """Fit engineering stress with SG or a cubic smoothing spline.
+
+    Application callers pass spline_scale_pct explicitly. It controls the
+    physical strain scale, using strain-cell quadrature weights after duplicate
+    aggregation. Duplicate means use baseline weights, but the smoother weights
+    represented strain intervals, not acquisition density. Its analytic slope
+    is reused unchanged. spline_adaptive enables the local overshoot guard.
+    No noise estimate controls this path. Omitting spline_scale_pct retains
+    the historical noise-budget API described below for reproducibility.
+
 
     x is engineering strain in percentage points; y is stress in MPa. weights
     are positive baseline relative precision (inverse variance), not inverse
-    standard deviation; the spline option estimates local variance to adjust precision.
+    standard deviation; the historical noise-budget spline estimates local
+    variance to adjust precision.
     SG instead uses equal weighting on its uniform strain grid.
     Duplicate x values in one segment use weighted mean stress and
     summed precision; raw arrays remain in the returned record unchanged.
-    For the spline option, strength multiplies the estimated noise RMS: the residual budget is
+    For the historical spline API, strength multiplies the estimated noise RMS: the residual budget is
     n*(strength*sigma)**2, with mean-one effective precision weights. Local
     contrast variance accounts for changes in noise along the curve. A zero
     estimated allowance gives an explicitly diagnosed cubic interpolation
@@ -306,14 +431,21 @@ def fit_engineering_curve(x_pct, y_mpa, *, smooth=True, smoothing_strength=1.1,
         raise ValueError('Smoothing strength must be finite and positive; use smooth=False for raw mode')
     if smoothing_method not in ('savgol', 'spline'):
         raise ValueError('Unknown stress smoothing method')
+    if spline_scale_pct is not None and (not np.isfinite(spline_scale_pct) or spline_scale_pct < .05):
+        raise ValueError('Spline strain scale must be at least 0.05 percentage points')
+    if not isinstance(spline_adaptive, (bool, np.bool_)):
+        raise ValueError('Spline sharp-peak protection must be true or false')
     if (not np.isfinite(sg_window_pct) or sg_window_pct <= 0 or isinstance(sg_poly_order, bool)
             or not isinstance(sg_poly_order, (int, np.integer)) or not 1 <= sg_poly_order <= 5):
         raise ValueError('SG needs a positive strain window and polynomial order 1–5')
     method = SG_FIT_METHOD if smoothing_method == 'savgol' else CURVE_FIT_METHOD
+    if smoothing_method == 'spline' and spline_scale_pct is not None:
+        method = SPLINE_SCALE_METHOD
     fit = {'method': method if smooth else 'Shared engineering-stress piecewise linear (v1)',
            'available': False, 'status': 'Unavailable', 'reason': '',
            'smooth': bool(smooth), 'smoothing_strength': strength,
            'smoothing_method': smoothing_method, 'sg_window_pct': sg_window_pct, 'sg_poly_order': sg_poly_order,
+           'spline_scale_pct': spline_scale_pct, 'spline_adaptive': bool(spline_adaptive),
            'raw_x': x, 'raw_y': y, 'raw_weights': w, 'segments': [], 'support': [],
            'omitted_segments': [], 'duplicate_policy': 'Weighted mean within each acquisition segment',
            'x': np.array([]), 'y': np.array([]), 'slopes': np.array([]), 'spline': None,
@@ -335,6 +467,8 @@ def fit_engineering_curve(x_pct, y_mpa, *, smooth=True, smoothing_strength=1.1,
                 raise ValueError('Separate acquisition segments have overlapping strain domains')
             if smooth and smoothing_method == 'savgol':
                 spline, diagnostics = _savgol_piece(xx, yy, ww, sg_window_pct, sg_poly_order)
+            elif smooth and spline_scale_pct is not None:
+                spline, diagnostics = _strain_scale_piece(xx, yy, spline_scale_pct, spline_adaptive)
             elif smooth:
                 spline, diagnostics = _smooth_piece(xx, yy, ww, strength)
             else:

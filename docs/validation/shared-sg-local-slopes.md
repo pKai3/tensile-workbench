@@ -5,6 +5,10 @@ path, not the rejected construction that differentiated a cubic interpolator
 through SG-filtered stress. Source measurements, identities, hashes, comparison
 figures and per-specimen results remain private; no research data are bundled.
 
+The application spline has since moved from a noise budget to a strain scale;
+see [the spline revision](strain-scale-spline.md). The SG contract below is
+unchanged. Strength-20 comparisons below are explicitly historical.
+
 ## Calculation contract
 
 1. Preserve acquisition data, fracture endpoint and raw elastic/offset-yield
@@ -44,11 +48,12 @@ plastic hardening is `H/(1-H/E)` on valid support. WH triangles use converted
 table stress and strain, not derivative height. A Considère intersection
 therefore does not imply equality of the plastic hardening rate and UTS stress.
 
-The adjacent-point noise estimator is used **only by the spline**. SG window
-selection uses strain scale, not that noise estimate. Residual RMS measures
+Neither current application method uses the adjacent-point noise estimator.
+The historical spline comparisons below used it; the new spline uses a strain
+scale and optional local peak-overshoot protection. Residual RMS measures
 stress agreement and cannot certify derivative quality or physical necking.
 
-## Real-data checks
+## Historical real-data checks: SG versus strength-20 spline
 
 The frozen inventory contains **222 samples in 32 groups**, of which **213**
 are eligible for calculated UTS under saved data-use settings. All 222 were

@@ -2,6 +2,30 @@
 
 ## Change notes — 2026-12-26
 
+### Strain-scale spline with sharp-peak protection — implemented 2026-12-26
+
+- User-directed: replace the inadequate adjacent-point noise-based spline
+  control with a useful default or per-specimen adaptation. SG remains the
+  default, unchanged at 0.40 engineering-strain pp and order 2.
+- Adopt a natural cubic spline with strain-cell residual weights and a 0.50
+  engineering-strain pp scale. No DER_SNR or neighbouring-point noise estimate
+  controls the application spline. Preserve the old strength as inactive legacy
+  state rather than converting its units.
+- Protect sharp peaks by reducing scale in 20% steps when near-peak fitted
+  maxima exceed nearby measured stress by more than 0.02% of the measured peak.
+  Stop at 0.05 pp; flag an unmet guard. Expose effective scales and residual RMS.
+  Preserve broad secondary maxima and the 0.1% crossing-selection rule.
+- Reuse the retained spline and analytic derivative everywhere, including exact
+  landmark composition. No second fit, forced marker alignment, raw elastic/YS
+  change or automatic exclusion. New controls propagate to background workers.
+- Final implementation exercised on all 222 real records and 32 groups, with
+  shared-consumer, independent landmark composition, elastic-prefix and axis
+  checks. Private comparisons summarize paired deltas by sample group; only
+  conspicuous individual cases need separate inspection. See
+  [the validation note](docs/validation/strain-scale-spline.md).
+- Full suite: 920 discovered, 905 passed, 15 skipped, including unavailable
+  native-desktop cases. No real-data test server was started.
+
 ### Narrower crossing-selection allowance — implemented 2026-12-26
 
 - User-directed revision: reduce the default Peak tolerance from 1% to 0.1%.
@@ -29,8 +53,9 @@
   or peak anchor. These estimates are not one globally differentiable curve.
 - Adopted default: 0.40 engineering-strain pp, polynomial order 2. The all-data
   window sweep supports 0.30–0.50 pp as a starting comparison range. Wider group
-  windows can suppress broad-peak ripples but may distort sharp drops. Spline
-  strength 20 remains available; its noise estimate does not control SG.
+  windows can suppress broad-peak ripples but may distort sharp drops. The
+  strength-20 spline retained in this step is superseded by the strain-scale
+  revision above; its historical noise estimate never controlled SG.
 - Initially approved selection (superseded above): latest supported descending crossing within 1% of the
   highest crossing stress, adjustable via Peak tolerance. Preserve the selected
   stress/strain pair and audit the highest crossing, stress loss and eligible

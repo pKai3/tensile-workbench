@@ -317,6 +317,9 @@ class GroupYieldReview:
             'sg_poly_order': w.Dropdown(description='SG order:', options=list(range(1, 6)),
                 value=UTS_DEFAULTS['sg_poly_order'], style=style, layout=w.Layout(width='160px')),
             'smoothing_strength': value('smoothing_strength', 'Spline strength (× noise):', (.01, 100), .1),
+            'spline_scale_pct': value('spline_scale_pct', 'Spline scale (pp):', (.05, 5), .05),
+            'spline_adaptive': w.Checkbox(description='Protect sharp peaks',
+                value=UTS_DEFAULTS['spline_adaptive'], indent=False, layout=w.Layout(width='auto')),
             'peak_tolerance_pct': value('peak_tolerance_pct', 'Peak tolerance (%):', (0, 5), .1),
             'modulus_gpa': value('modulus_gpa', 'Modulus (GPa):', (1, 1000), 1.),
             'despike': w.Checkbox(description='Hampel despiking', indent=False, layout=w.Layout(width='auto')),
@@ -351,17 +354,20 @@ class GroupYieldReview:
                 'SG fits overlapping local polynomials on an evenly spaced engineering-strain grid. Each window supplies its central stress and its own slope. Windows advance one grid point. The plotted stress line is not differentiated. '
                 'SG window is the full width in engineering-strain percentage points; it uses no noise estimate. '
                 'UTS, WH and Considère reuse those same stress/slope estimates. Linear interpolation locates a crossing between adjacent estimates; no extra cubic is fitted. Peak tolerance selects the latest supported descending crossing within that percentage of the highest crossing stress. The selected stress and strain are reported together. Elastic modulus and offset yield use raw measurements. '
-                'For the spline option, local noise estimates weight the fit so regions with different stress scatter have different allowances. '
-                'Strength multiplies this estimated measurement-noise allowance. Larger values permit more stress residual '
-                'and usually a smoother derivative, but can bias the peak. '
+                'The spline fits measured engineering stress directly with a curvature penalty and strain-cell weights. '
+                'Its scale is an approximate half-amplitude wavelength in engineering-strain percentage points, not an SG window. '
+                'Larger scales suppress longer fluctuations. The default is 0.5 pp. '
+                'Protect sharp peaks automatically reduces the scale by 20% when a near-peak fitted maximum exceeds nearby measured stress by more than 0.02% of peak stress. '
+                'The local check uses ±0.05 strain pp (wider for sparse readings); reduction stops at 0.05 pp and an unmet check is flagged. '
+                'The chosen scale and residual RMS are available in Inspect / adjust. This is an empirical overshoot check, not a confidence interval or proof of necking. '
                 'Repeated strain readings use their mean stress in the analysis curve. '
-                'The spline option retains its noise-scaled allowance; neighbouring-point noise can underestimate correlated ripples and is not a fit-quality score. '
+                'The spline no longer uses neighbouring-point noise or the old strength multiplier. It preserves broad secondary peaks; it does not force a single crossing. '
                 'With smoothing off, prepared samples are joined linearly; with all filters off, no stress filter is applied. '
                 'The modulus converts the shared curve to plastic-strain coordinates for hardening. '
                 'Hampel and median widths are in engineering-strain percentage points.')]),
             control_row(w, [c['smooth'], c['smoothing_method'], c['modulus_gpa']]),
             control_row(w, [c['peak_tolerance_pct']]),
-            control_row(w, [c['sg_window_pct'], c['sg_poly_order'], c['smoothing_strength']]),
+            control_row(w, [c['sg_window_pct'], c['sg_poly_order'], c['spline_scale_pct'], c['spline_adaptive']]),
             control_row(w, [c['despike'], c['despike_window'], c['despike_sigma']]),
             control_row(w, [c['median'], c['median_window']]),
             control_row(w, [self.uts_preview, self.uts_apply, self.uts_reset, self.uts_clear]), self.uts_status],
@@ -371,8 +377,13 @@ class GroupYieldReview:
         c = self.uts_controls
         sg = c['smoothing_method'].value == 'savgol'
         c['smoothing_method'].disabled = not c['smooth'].value
-        c['smoothing_strength'].layout.display = 'none' if sg else ''
-        c['smoothing_strength'].disabled = not c['smooth'].value or sg
+        # Retain the old saved value for compatibility, without applying or
+        # reinterpreting it as the new strain-scale control.
+        c['smoothing_strength'].layout.display = 'none'
+        c['smoothing_strength'].disabled = True
+        for key in ('spline_scale_pct', 'spline_adaptive'):
+            c[key].layout.display = 'none' if sg else ''
+            c[key].disabled = not c['smooth'].value or sg
         for key in ('sg_window_pct', 'sg_poly_order'):
             c[key].layout.display = '' if sg else 'none'
             c[key].disabled = not c['smooth'].value or not sg
