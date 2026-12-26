@@ -1,4 +1,4 @@
-# Upcoming changes
+# Tensile Workbench 1.0.31
 
 - Application code is organized into focused packages while retaining existing import and launcher entry points. Compatible installations use their current Python environment; the reorganization does not require a reinstall.
 - Removed 65 obsolete root compatibility wrappers. Existing notebook/workbench/core entry points remain; internal code lives under `tensile/` and launch checks validate the package layout.
