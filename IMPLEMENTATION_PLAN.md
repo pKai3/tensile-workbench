@@ -2,6 +2,26 @@
 
 ## Change notes — 2026-12-26
 
+### Automatic plot updates and compact fit warnings — implemented 2026-12-26
+
+- Remove the auto-update option. Every analysis updates in the background on
+  opening and when its selections/settings change, including analyses saved
+  with the retired pause preference. Headless/script rendering stays explicit.
+- Label the optional action **Redraw plots**, with a visible automatic-update
+  note and help explaining that no manual click is required after editing.
+- Replace long group UTS/yield warning paragraphs with compact labelled badges;
+  reveal complete warnings on hover, keyboard focus or tap. Allow headings to
+  expand instead of placing warnings inside a fixed-height scrolling area.
+- Preserve numerical calculations, local progress, deferred folded plots,
+  instant removal, cancellation guards and current-result export checks. Table
+  refreshes retain pending plots; selected source changes restart current results.
+- Validation: the full suite exercised 931 cases with 15 existing skips. Its
+  only two failures were assertions expecting retired UI wording; both were
+  updated and all eight tests in their modules pass on rerun. Startup checks
+  cover old enabled/disabled/missing preferences and real background completion
+  without a manual click. Warning checks cover all three UTS view modes.
+  No numerical method or research input changed.
+
 ### Usable peak fallbacks, local progress and memory — implemented 2026-12-26
 
 - User-directed: when a supported descending crossing cannot be selected, use

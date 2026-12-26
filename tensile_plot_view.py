@@ -28,7 +28,7 @@ class PlotView:
         self.board = w.GridBox(layout=w.Layout(width='100%', grid_gap='16px', align_items='flex-start'))
         self.board.add_class('tw-plot-board')
         self.gallery = GalleryGroups(w, self.board, {} if folds is None else folds)
-        self.empty = w.HTML('Choose plots and click <b>Update plots</b> to see them here.')
+        self.empty = w.HTML('Choose plot types; selected plots appear here automatically.')
         self.choice = w.Dropdown(description='Plot:', layout=w.Layout(width='min(100%, 560px)'))
         self.choice.tooltip = 'Switch the enlarged plot without recalculating the results.'
         # A self-contained data URI avoids binary-widget transfer differences
@@ -65,7 +65,7 @@ class PlotView:
         self._item_widgets = {}
         self._item_parts = {}
 
-    def clear(self, message='Choose plots and click Update plots.'):
+    def clear(self, message='Choose plot types; selected plots appear here automatically.'):
         self.close_focus()
         self.gallery.clear()
         self._dispose_cards()
@@ -188,7 +188,7 @@ class PlotView:
             items.append(item)
         self.reconcile_items(items)
 
-    def retain_items(self, keys, message='Choose plots and click Update plots.'):
+    def retain_items(self, keys, message='Choose plot types; selected plots appear here automatically.'):
         """Discard deselected previews without rebuilding surviving widgets."""
         keys = set(keys)
         kept = [(item, card) for item, card in zip(self._items, self._cards) if item['key'] in keys]
@@ -314,7 +314,7 @@ class DualPlotView:
         self._plotly_current = False
         self._switch()
 
-    def clear(self, message='Choose plots and click Update plots.'):
+    def clear(self, message='Choose plot types; selected plots appear here automatically.'):
         if self.on_clear is not None:
             self.on_clear()
         self._items = []
@@ -324,7 +324,7 @@ class DualPlotView:
             self.plotly.clear(message)
         self._plotly_current = False
 
-    def retain_items(self, keys, message='Choose plots and click Update plots.'):
+    def retain_items(self, keys, message='Choose plot types; selected plots appear here automatically.'):
         """Prune both existing views without rendering or creating either view."""
         keys = set(keys)
         self._items = [item for item in self._items if item['key'] in keys]

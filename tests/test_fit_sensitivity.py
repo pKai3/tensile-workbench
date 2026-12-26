@@ -93,7 +93,10 @@ class FitSensitivityTests(unittest.TestCase):
         review.set_rows([{'id': record['specimen_id'], 'group': 'Synthetic', 'sample': record['sample'],
                           'included': True, 'mode': 'all'}])
         review.set_active(True)
-        self.assertIn('Fit sensitive to selected range', review.grid.children[0].children[0].value)
+        heading = review.grid.children[0].children[0].value
+        self.assertIn('Review fit', heading)
+        self.assertIn('tw-help-content" hidden', heading)
+        self.assertIn('sensitive to selected range', heading)
         self.assertIn('1 fit needs review', review.status.value)
         self.assertIn('Review fit', review.entries[0]['figure'].layout.annotations[-1].text)
 

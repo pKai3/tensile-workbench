@@ -112,7 +112,6 @@ class SelectionTests(FixtureTests):
                 self.app._results=[result];self.app._signature=self.app._current_signature()
                 self.app.export_button.disabled=False
                 summary=self.frames()['tensile_summary'].copy(deep=True)
-                self.app._paused=True;self.app.controls['live_update'].value=True;self.app._paused=False
                 with patch.object(self.app,'update') as redraw, patch.object(self.app.viewer,'clear') as clear, \
                      patch.object(self.app,'_refresh_properties') as refresh:
                     widget=self.app.tables.specimens
@@ -128,7 +127,6 @@ class SelectionTests(FixtureTests):
                 self.assertEqual(next(r for r in self.app.tables.specimens.rows if r['id']==ident)['reason'],'updated note')
                 pd.testing.assert_frame_equal(summary,self.frames()['tensile_summary'])
                 self.assertEqual(self.frames()['tensile_samples'].set_index('Specimen ID').loc[ident,'Exclusion Reason'],'updated note')
-                self.app._paused=True;self.app.controls['live_update'].value=False;self.app._paused=False
 
     def test_reason_edit_does_not_mark_stale_plots_ready(self):
         ident='Alloy A/coupon_2.csv';self.exclude()

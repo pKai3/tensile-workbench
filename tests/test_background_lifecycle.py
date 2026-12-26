@@ -94,7 +94,7 @@ class BackgroundLifecycleTests(unittest.TestCase):
             await case.turns()
             self.assertEqual(case.worker.calls[0][0]['kind'], 'tables')
             frames = app.tables.frames
-            app.controls['live_update'].value = False
+            app._cancel_background(mark_stale=True)
             self.assertIn('Not up to date', app.tables.status.value)
             self.assertNotIn('Updating', app.tables.status.value)
             self.assertTrue(app.table_export_button.disabled)

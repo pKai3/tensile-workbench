@@ -128,7 +128,7 @@ and exports retain their original colours and white backgrounds.
 2. **Review the data.** **Specimen properties · tables and calculation inspector** opens expanded. Summary shows group statistics; Specimens shows individual results and check messages. Click a specimen name to inspect its curve, elastic fit and fracture endpoint. Collapse the section when you want more room for plots.
 3. **Resolve questionable results.** Use **Group curve review** to overlay one group's raw specimen curves, or **Group yield fits** for an array of yield-detail plots with each specimen's fitted line and R². Preview and save manual yield-fit or failure-elongation overrides in the inspector when needed. Use **Data use** to exclude an entire specimen or only properties affected by AVE failure. Exclusions are global unless you explicitly select an analysis-only exception. Original data files are not altered.
 4. **Choose plots.** Use the illustrated **Static / Interactive** and **Groups only / With specimens / Both versions** selectors. Click an illustrated card to select or deselect that plot type. Its separate **⚙ Settings** button opens a popup for axes and plot-specific options. Changes save automatically; **Done**, Escape or clicking outside closes it. Hover over **ⓘ** help labels or focus them with the keyboard for a floating explanation; help never expands the page.
-5. **Review the plots.** New analyses enable **Auto-update plots**; existing analyses keep their saved preference. Updates run in the background with progress on affected plots, and controls remain available. Pause auto-update or click **Update plots** whenever needed. Removing a plot is immediate. Set layout and size in the plot-view area. Static plots can be enlarged; Plotly supports zoom, pan and hover. Interactive zoom-out is bounded by the initial view. Reset zoom restores the selected view.
+5. **Review the plots.** Plots update automatically in every analysis. Updates run in the background with progress on affected plots, and controls remain available. **Redraw plots** is an optional manual redraw or retry. Removing a plot is immediate. Set layout and size in the plot-view area. Static plots can be enlarged; Plotly supports zoom, pan and hover. Interactive zoom-out is bounded by the initial view. Reset zoom restores the selected view.
 6. **Export.** Use **Export plot set** for generated views, optionally with Excel tables. Use **Export tables only** when you do not need plots. Outputs go into analysis-specific subfolders of your chosen output folder.
 
 Opening or restoring an analysis loads its initial specimen tables in the background,
@@ -159,7 +159,7 @@ To plot against a numeric variable, such as shielding-gas CO₂ concentration:
 1. Select sample groups, then expand **Custom variables → Sample groups** below the sample selector/order controls.
 2. Edit variables directly in the table: names in row 1, units in row 2, then sample-group data. **Add variable (column)** creates another column. Leave unknown values blank; `0` is a real value. **Show all sample groups** lets you edit groups outside the current selection. The permanent **Specimen count** variable is described below.
 3. Click **Save all variables** to apply the complete table. Variables are shared across saved analyses.
-4. In the property plot's **Settings**, choose the variable under **X-axis**, switch the desired properties on/off, then **Update plots**. Add more plot variants to compare other variables or property combinations.
+4. In the property plot's **Settings**, choose the variable under **X-axis**, switch the desired properties on/off, and the plots update automatically. Add more plot variants to compare other variables or property combinations.
 
 Numeric X values use their actual spacing in ascending order. Groups with missing values are flagged and omitted from that plot only; groups sharing an X value remain separate, not pooled. Lines connect means, not fitted trends. Statistics, eligibility and ±1 sample SD bars follow the existing property calculations. With **Sample names** as the X-axis, the shared **Sample group order** applies; **X-axis labels · this plot only** provides short labels without renaming groups elsewhere.
 
@@ -288,8 +288,8 @@ For very old installations where personal definitions were tracked by Git, back 
 | Missing Python, or launcher cannot open | Rerun the **Install Tensile Workbench** file labelled **Windows** or **macOS** for your computer |
 | Mac will not execute a .command file | See [Mac permission troubleshooting](SETUP.md#troubleshooting) |
 | No groups appear | Check the Data folder, group subfolders and local file availability; click Reload data |
-| Plots did not change after editing settings | Click Update plots; live preview is normally off |
-| Startup or updates are slow | Leave live preview off, select fewer plots, and avoid repeatedly refreshing |
+| Plots did not change after editing settings | Check the local progress/error message; use Redraw plots to retry if needed |
+| Startup or updates are slow | Select fewer plots or fold unneeded plot sections; wait for local progress indicators rather than refreshing the page |
 | Browser requests a token | Use the full current URL printed by Launch |
 | Settings report a save conflict | Close other sessions editing the same project; retain your settings backup |
 

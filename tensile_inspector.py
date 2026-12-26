@@ -1519,7 +1519,7 @@ class SpecimenInspector:
                                   None if restore else deepcopy(self._failure_draft), self.failure_reason.value)
             self._selected()
             self.failure_status.value = ('Automatic EL restored in all analyses.' if restore else
-                                         'Manual EL saved for this specimen in all analyses. Update plots when ready.')
+                                         'Manual EL saved for this specimen in all analyses. Plots update automatically.')
         except Exception as error:
             self.failure_status.value = '<b>EL override not saved:</b> ' + escape(str(error))
 

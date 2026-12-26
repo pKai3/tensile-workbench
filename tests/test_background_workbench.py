@@ -70,7 +70,6 @@ class BackgroundWorkbenchTests(unittest.TestCase):
         self.worker = ControlledWorker()
         self.app._live_scheduler = LivePlotScheduler(
             self.worker, loop=asyncio.get_running_loop(), debounce_seconds=0)
-        self.app.controls['live_update'].value = True
 
     def reply(self, call=-1, *, marker='current'):
         arguments, future = self.worker.calls[call]
@@ -147,12 +146,12 @@ class BackgroundWorkbenchTests(unittest.TestCase):
                 self.assertEqual(export.call_args.args[0][0]['state']['families'], ['uts_vs_el'])
         self.run_without_parent_calculation(scenario)
 
-    def test_pausing_live_updates_discards_running_result_and_marks_old_plot_stale(self):
+    def test_cancelling_updates_discards_running_result_and_marks_old_plot_stale(self):
         async def scenario():
             self.attach()
             self.app.title_inputs['representative'].value = 'Pending change'
             await self.turns()
-            self.app.controls['live_update'].value = False
+            self.app._cancel_background(mark_stale=True)
             self.assertIsNone(self.app._live_context)
             self.assertTrue(any(item.get('stale') for item in self.app.viewer.items))
             self.reply(marker='must not publish')
@@ -211,12 +210,25 @@ class BackgroundWorkbenchTests(unittest.TestCase):
             self.assertFalse(self.app.export_button.disabled)
         self.run_without_parent_calculation(scenario)
 
+    def test_table_refresh_keeps_pending_automatic_plots(self):
+        async def scenario():
+            self.attach()
+            self.app.title_inputs['representative'].value = 'Pending automatic plot'
+            await self.turns()
+            self.app._update_tables()
+            self.reply(0, marker='replaced request')
+            await self.finish(marker='current request')
+            self.assertTrue(self.app._results)
+            self.assertEqual(self.app._signature, self.app._current_signature())
+            self.assertFalse(self.app.export_button.disabled)
+            self.assertFalse(any(item.get('updating') for item in self.app.viewer.items))
+        self.run_without_parent_calculation(scenario)
+
     def test_real_worker_delivers_current_figures_to_gallery_on_async_loop(self):
         async def scenario():
             worker = BackgroundPlots()
             self.app._live_scheduler = LivePlotScheduler(
                 worker, loop=asyncio.get_running_loop(), debounce_seconds=0)
-            self.app.controls['live_update'].value = True
             self.app.title_inputs['representative'].value = 'Background round trip'
             deadline = asyncio.get_running_loop().time() + 40
             while self.app._live_scheduler.busy:

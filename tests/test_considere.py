@@ -179,36 +179,34 @@ class ConsidereIntegration(unittest.TestCase):
             self.assertEqual({t.legendgroup for t in chart.data if t.xaxis == 'x2'},
                              {t.legendgroup for t in chart.data if t.xaxis != 'x2'})
 
-    def test_plot_settings_apply_once_on_close_with_or_without_live_preview(self):
+    def test_headless_plot_settings_apply_once_on_close(self):
         from unittest.mock import patch
-        for live in (False, True):
-            with self.subTest(live=live), tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):
-                root = Path(directory)
-                make_fixture(root)
-                app = TensileWorkbench(root)
-                app.family_boxes[FAMILY].value = True
-                app.controls['live_update'].value = live
-                picker = app.plot_picker
-                with patch.object(app, 'update') as update, patch.object(
-                        app, 'save_current', wraps=app.save_current) as save, patch.object(
-                        app, '_refresh_properties') as tables:
-                    picker.open_settings(FAMILY)
-                    app.title_inputs[FAMILY].value = 'First draft'
-                    app.controls['considere_necking_auto'].value = False
-                    self.assertFalse(app.controls['considere_necking_min'].disabled)
-                    app.title_inputs[FAMILY].value = 'Final title'
-                    update.assert_not_called()
-                    save.assert_not_called()
-                    tables.assert_not_called()
-                    picker.settings_close.click()
-                    self.assertFalse(picker.settings_open)
-                    save.assert_called_once_with()
-                    update.assert_called_once_with(save=False)
-                    self.assertEqual(app._current()['definition']['workbench_titles'][FAMILY], 'Final title')
-                    picker.open_settings(FAMILY)
-                    picker.close_settings()
-                    self.assertEqual(update.call_count, 1)
-                    self.assertEqual(save.call_count, 1)
+        with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):
+            root = Path(directory)
+            make_fixture(root)
+            app = TensileWorkbench(root)
+            app.family_boxes[FAMILY].value = True
+            picker = app.plot_picker
+            with patch.object(app, 'update') as update, patch.object(
+                    app, 'save_current', wraps=app.save_current) as save, patch.object(
+                    app, '_refresh_properties') as tables:
+                picker.open_settings(FAMILY)
+                app.title_inputs[FAMILY].value = 'First draft'
+                app.controls['considere_necking_auto'].value = False
+                self.assertFalse(app.controls['considere_necking_min'].disabled)
+                app.title_inputs[FAMILY].value = 'Final title'
+                update.assert_not_called()
+                save.assert_not_called()
+                tables.assert_not_called()
+                picker.settings_close.click()
+                self.assertFalse(picker.settings_open)
+                save.assert_called_once_with()
+                update.assert_called_once_with(save=False)
+                self.assertEqual(app._current()['definition']['workbench_titles'][FAMILY], 'Final title')
+                picker.open_settings(FAMILY)
+                picker.close_settings()
+                self.assertEqual(update.call_count, 1)
+                self.assertEqual(save.call_count, 1)
 
     def test_group_and_specimen_choices_share_a_card_and_settings(self):
         with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):

@@ -2,6 +2,7 @@
 from contextlib import redirect_stdout
 from copy import deepcopy
 import io
+import re
 from pathlib import Path
 import tempfile
 import unittest
@@ -86,6 +87,34 @@ class YieldFigureTests(unittest.TestCase):
 
 
 class YieldReviewTests(unittest.TestCase):
+    def test_uts_warning_stays_compact_and_complete_in_every_view(self):
+        from tensile_settings import uts_processing
+        x = np.linspace(0, 10, 1001)
+        record = dict(specimen_id='Group/rising.csv', source_file='Group/rising.csv', sample='Rising specimen',
+                      strain_pct=x, stress_mpa=50*x)
+        row = dict(id=record['specimen_id'], group='Group', sample=record['sample'],
+                   included=True, mode='all')
+        review = GroupYieldReview(w, Mock(return_value=[record]),
+                                  get_uts_settings=lambda group=None: uts_processing({}))
+        self.addCleanup(review.clear)
+        review.set_rows([row])
+        review.set_active(True)
+        for extent in ('zoom', 'focus', 'full'):
+            with self.subTest(extent=extent):
+                review.uts_extent.value = extent
+                heading = review.grid.children[0].children[0]
+                html = heading.value
+                visible = re.sub(r'<div class="tw-help-content" hidden>.*?</div>', '', html)
+                self.assertIn('UTS estimate', visible)
+                self.assertIn('Calc UTS', visible)
+                self.assertIn('Maximum-stress fallback:', html)
+                self.assertIn('necking is not confirmed', html)
+                self.assertNotIn('Maximum-stress fallback:', visible)
+                self.assertIn('tabindex="0" role="button"', html)
+                self.assertIsNone(heading.layout.height)
+                self.assertEqual(heading.layout.overflow, 'visible')
+                self.assertTrue(review.entries[0]['calculation']['fit']['review_reasons'])
+
     def test_fit_badges_distinguish_partial_and_property_exclusions(self):
         cases = {
             ('exclude', False, False): ('Excluded', 'Excluded'),

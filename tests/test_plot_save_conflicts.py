@@ -65,7 +65,7 @@ class PlotSaveConflictTests(unittest.TestCase):
         with patch.object(self.app.session, 'render', side_effect=AssertionError('Calculated plots')):
             self.app.family_boxes['representative'].value = False
         self.assertEqual(self.app.state()['families'], ['uts_vs_el'])
-        self.assertIn('Selected plots have not been calculated', self.app.viewer.static.empty.value)
+        self.assertIn('Selected plots are not ready yet', self.app.viewer.static.empty.value)
         self.assertNotIn('No plot types selected', self.app.status.value)
 
 

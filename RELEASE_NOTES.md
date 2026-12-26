@@ -1,5 +1,7 @@
 # Upcoming changes
 
+- Plots update automatically in every analysis, including on opening. The auto-update toggle is removed and old saved pause preferences are ignored. **Redraw plots** is labelled as an optional manual redraw or retry.
+- Group UTS/yield fit cards show compact warning badges with full details on hover, keyboard focus or tap. Headings no longer clip warning text into small scrolling regions.
 - Loading popups and page-wide control lockout are removed. Pending specimen values, summary rows and review plots show local spinners; fit reviews and inspector loading run in the background. Unrelated group selection changes preserve the current group’s UTS plots.
 - Brittle/no-crossing curves retain a labelled maximum-stress fallback, with an elongation estimate and review warning. WH/Considère keep the actual fitted slope; no crossing is invented. Missing peak coordinates remain unavailable.
 - Review and plot replacement release their layout/style widgets. Derived caches now have size budgets as well as entry limits, and background jobs release duplicate serialized payloads and completed-job references.
@@ -19,7 +21,7 @@
 - Mean specimen work hardening and landmark-derived hardening reuse the same specimen fits while retaining their different averaging definitions. Group Considère uses the same composed landmark mean as group work hardening.
 - Deselecting a plot type removes it immediately without recalculating tables or the remaining plots. Interactive zoom and open previews for retained plots are preserved, and exports omit removed plots.
 - Plot updates run in a separate local background worker, keeping controls usable. Each affected plot shows updating, stale or failed status; results from superseded settings cannot overwrite the latest request.
-- Auto-update plots is enabled for new analyses and can be paused. Existing analyses retain their saved preference. Unchanged plots retain their interactive view, and stale results cannot be exported.
+- Unchanged plots retain their interactive view, and stale results cannot be exported.
 - Fracture noise estimation now respects unequal acquisition-time spacing, so changing sample intervals do not turn a linear load trend into apparent noise. Equal-spacing behavior retains the same statistical basis.
 - Failure details and audit exports distinguish an unavailable noise estimate from zero and show its sampling basis and supporting count. Automatic endpoints with insufficient noise support require review.
 

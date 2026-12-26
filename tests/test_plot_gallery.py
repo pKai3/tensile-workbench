@@ -25,7 +25,6 @@ class PlotGalleryTests(unittest.TestCase):
                           if item['family'] == 'uts_vs_el']
             removed_key = next(item['key'] for item in app.viewer.items if item['family'] == 'representative')
             app.viewer.static.open_focus(removed_key)
-            app.controls['live_update'].value = True
             with patch.object(app, 'update') as update, patch.object(app.session, 'render') as render, \
                     patch.object(app, '_refresh_properties') as properties:
                 app.family_boxes['representative'].value = False
@@ -60,7 +59,6 @@ class PlotGalleryTests(unittest.TestCase):
             for family in ('representative', 'uts_vs_el'):
                 app.family_boxes[family].value = True
             app.update(save=False)
-            app.controls['live_update'].value = True
             app.plot_picker.open_settings('representative')
             app.title_inputs['uts_vs_el'].value = 'Pending new title'
             self.assertTrue(app._plot_settings_pending)

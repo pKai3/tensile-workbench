@@ -292,6 +292,8 @@ html[data-tw-theme="light"] .tw-themed-plot:not(.tw-theme-light):not(.tw-theme-f
 .tw-help {display:inline-block;margin:2px 10px 6px 0;padding:2px 0;cursor:help;color:var(--tw-muted,#64748b);font-size:13px;line-height:1.5;white-space:normal;}
 .tw-help:hover,.tw-help:focus-visible {color:var(--tw-accent,#167a9c);}
 .tw-help-icon {margin:0 3px;padding:2px;min-width:18px;text-align:center;vertical-align:middle;}
+.tw-fit-warning {display:inline-block;margin-left:6px;}
+.tw-fit-warning > .tw-help {color:var(--tw-warning-text,#a65b00);margin:0;padding:0 6px;border-radius:9px;background:var(--tw-warning-bg,#fff4dc);}
 .tw-group-toolbar .widget-label {margin-left:0;}
 .tw-group-toolbar > .widget {margin-left:0;}
 .tw-help:focus-visible {outline:2px solid var(--tw-accent,#167a9c);outline-offset:3px;border-radius:3px;}

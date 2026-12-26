@@ -740,7 +740,7 @@ class PlotlyView:
                           'Dense lines show every Nth reading; use the specimen inspector for full detail. '
                           'Use Left and Right in enlarged previews. Calculations and publication exports use the full data.')
         self.toolbar = control_row(w, [columns, plot_width, self.hint])
-        self.empty = w.HTML('Choose plots and click Update plots.')
+        self.empty = w.HTML('Choose plot types; selected plots appear here automatically.')
         self.board = w.GridBox(layout=w.Layout(width='100%', grid_gap='16px', align_items='flex-start'))
         self.board.add_class('tw-plot-board')
         self.gallery = GalleryGroups(w, self.board, {} if folds is None else folds)
@@ -764,7 +764,7 @@ class PlotlyView:
         self.choice.observe(self._choose, names='value')
         self._selecting = False
 
-    def clear(self, message='Choose plots and click Update plots.'):
+    def clear(self, message='Choose plot types; selected plots appear here automatically.'):
         self.close_focus()
         self.gallery.clear()
         self.focus_content.children = ()
@@ -883,7 +883,7 @@ class PlotlyView:
             items.append(item)
         self.reconcile_items(items)
 
-    def retain_items(self, keys, message='Choose plots and click Update plots.'):
+    def retain_items(self, keys, message='Choose plot types; selected plots appear here automatically.'):
         """Keep existing interactive charts, zoom and popup when removing peers."""
         keys = set(keys)
         removed = set(self._item_widgets) - keys

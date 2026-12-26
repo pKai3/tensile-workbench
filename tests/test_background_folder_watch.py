@@ -46,11 +46,10 @@ class BackgroundFolderWatchTests(unittest.TestCase):
 
         self.fixture.run_without_parent_calculation(scenario)
 
-    def test_unselected_change_preserves_pending_explicit_update_with_auto_off(self):
+    def test_unselected_change_preserves_pending_manual_redraw(self):
         async def scenario():
             case, app = self.fixture, self.app
             case.attach()
-            app.controls['live_update'].value = False
             app._paused = True
             app.title_inputs['representative'].value = 'Explicit update'
             app._paused = False
@@ -60,7 +59,6 @@ class BackgroundFolderWatchTests(unittest.TestCase):
             generation = app._live_context['generation']
             self.add_unselected_group()
             self.observe_change()
-            self.assertFalse(app.controls['live_update'].value)
             self.assertGreater(app._live_context['generation'], generation)
             case.reply(0, marker='obsolete explicit request')
             await case.finish(marker='current explicit request')
@@ -81,22 +79,24 @@ class BackgroundFolderWatchTests(unittest.TestCase):
         self.assertEqual(app._signature, app._current_signature())
         self.assertFalse(app.export_button.disabled)
 
-    def test_selected_change_still_clears_results_without_automatic_restart(self):
+    def test_selected_change_automatically_restarts_with_current_data(self):
         async def scenario():
             case, app = self.fixture, self.app
             case.attach()
             app.title_inputs['representative'].value = 'Pending selected source'
             await case.turns()
+            epoch = app.session.data_generation
             path = case.root / 'data' / 'Alloy A' / 'coupon_1.csv'
             path.write_bytes(path.read_bytes() + b'\n')
-            with patch.object(app, 'update', side_effect=AssertionError('Selected source automatically rendered')):
-                self.observe_change()
+            self.observe_change()
+            self.assertNotEqual(app.session.data_generation, epoch)
+            self.assertEqual(app._live_context['data_generation'], app.session.data_generation)
             case.reply(0, marker='obsolete selected source')
-            await case.turns()
-            self.assertIsNone(app._live_context)
-            self.assertEqual(app.viewer.items, [])
-            self.assertEqual(app._results, [])
-            self.assertTrue(app.export_button.disabled)
+            await case.finish(marker='current selected source')
+            self.assertTrue(app._results)
+            self.assertTrue(all(result['log'] == 'current selected source' for result in app._results))
+            self.assertEqual(app._signature, app._current_signature())
+            self.assertFalse(app.export_button.disabled)
             self.assertFalse(app._live_scheduler.busy)
 
         self.fixture.run_without_parent_calculation(scenario)

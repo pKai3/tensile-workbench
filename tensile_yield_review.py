@@ -1,7 +1,7 @@
 """Lazy, read-only group overview of the same fits used by the inspector."""
 from html import escape
 from tensile_colors import group_badge
-from tensile_help import help_widget, control_row
+from tensile_help import help_html, help_widget, control_row
 import re
 import json
 import asyncio
@@ -456,7 +456,7 @@ class GroupYieldReview:
                     status = 'Group override saved.'
                 else:
                     status = 'Analysis defaults saved. Groups with overrides are unchanged.'
-                self.uts_status.value = status + ' Use Update plots to regenerate charts.'
+                self.uts_status.value = status + ' Plots update automatically.'
             else:
                 self._draft_settings = settings
                 self.uts_status.value = '<b>Preview only.</b> Saved properties and charts are unchanged.'
@@ -737,15 +737,16 @@ class GroupYieldReview:
         import plotly.graph_objects as go
         from tensile_plotly import width_probe
         for row in rows:
-            info = '<b>' + escape(row['sample']) + '</b>'
+            title = '<b>' + escape(row['sample']) + '</b>'
+            info, review_notice = '', ''
             label, explanation = fit_review_exclusion_label(row, uts=self.uts)
             if label:
                 reason = row.get('reason')
-                title = explanation + (f' · {reason}' if isinstance(reason, str) and reason.strip() else '')
-                info += (' <span style="display:inline-block;white-space:nowrap;margin-left:4px;'
+                explanation += (f' · {reason}' if isinstance(reason, str) and reason.strip() else '')
+                title += (' <span style="display:inline-block;white-space:nowrap;margin-left:4px;'
                          'padding:0 6px;border-radius:9px;font-size:.85em;font-weight:600;'
                          'background:var(--tw-warning-bg,#fff4dc);color:var(--tw-warning-text,#944900)"'
-                         ' title="' + escape(title, quote=True) + '">' + escape(label) + '</span>')
+                         ' title="' + escape(explanation, quote=True) + '">' + escape(label) + '</span>')
             content = []
             if row['id'] in by_id:
                 _, record, calculation, ranges = by_id[row['id']]
@@ -753,14 +754,16 @@ class GroupYieldReview:
                 number = lambda value: f'{value:.2f}' if np.isfinite(value) else '—'
                 if self.uts:
                     fit = calculation['fit']
-                    info += ('<br>' + escape(fit['reason']) if fit['reason'] else
+                    info += ('<br>Calc UTS unavailable' if fit['reason'] else
                              '<br>Calc UTS ' + number(fit['stress_mpa']) + ' MPa · uniform EL '
                              + number(fit['strain_pct']) + '%')
                     figure = calculation.pop('figure')
                     info += '<br>' + calculation['instron_summary']
                     checks = [fit['reason']] if fit['reason'] else fit.get('review_reasons', [])
                     if checks:
-                        info += '<br><span style="color:var(--tw-warning-text,#a65b00)">' + escape('; '.join(checks)) + '</span>'
+                        label = ('UTS unavailable' if fit['reason'] else 'UTS estimate'
+                                 if fit.get('selection_kind', '').endswith('_fallback') else 'Review fit')
+                        review_notice = help_html(label, '<br>'.join(escape(check) for check in checks))
                     figure.update_layout(height=300, showlegend=False, autosize=False,
                                          margin={'l': 60, 'r': 12, 't': 25, 'b': 52}, font={'size': 11})
                 else:
@@ -772,9 +775,7 @@ class GroupYieldReview:
                     elif p['Fit review required']:
                         sensitivity = (p.get('Automatic fit sensitivity warning', '')
                                        if p['Fit method'] == 'Automatic' else '')
-                        review_label = 'Fit sensitive to selected range' if sensitivity else 'Fit needs review · inspect for details'
-                        info += ('<br><span style="color:var(--tw-warning-text,#a65b00)" title="' + escape(sensitivity or p['Notes'], quote=True) +
-                                 '">' + review_label + '</span>')
+                        review_notice = help_html('Review fit', escape(sensitivity or p['Notes']))
                     figure = yield_fit_figure(record, calculation, crop_range=crop, reviewed=reviewed)
                 x_range, y_range = self._apply_display_bounds(common if self.shared_axes.value else ranges)
                 # Serialize the intended initial scales before mounting. Early
@@ -786,8 +787,10 @@ class GroupYieldReview:
                 content.append(figure)
             else:
                 content.append(w.HTML('<b>Fit unavailable:</b> ' + escape(failures[row['id']])))
-            heading = w.HTML('<div style="line-height:1.45;overflow-wrap:anywhere">' + info + '</div>',
-                             layout=w.Layout(width='100%', min_width='0', height='84px', overflow='auto', margin='0'))
+            heading = w.HTML('<div style="line-height:1.45;overflow-wrap:anywhere">' + title
+                + ('<div class="tw-fit-warning">'
+                   + review_notice + '</div>' if review_notice else '') + info + '</div>',
+                layout=w.Layout(width='100%', min_width='0', min_height='84px', overflow='visible', margin='0'))
             button = w.Button(description='Inspect / adjust',
                               icon='search', disabled=self.on_inspect is None,
                               tooltip=('Open the saved Calc UTS fit in the specimen inspector.' if self.uts else
