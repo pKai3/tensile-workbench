@@ -4,6 +4,7 @@
 
 ### Shared SG local slopes and retained spline — implemented 2026-12-26
 
+- Implementation commit: `2cf8ffd` (feature PR #2).
 - Approved: retain both methods, default to SG, and use each local SG
   polynomial's central stress and own slope throughout UTS, WH and Considère.
   The rejected SG-stress → cubic → derivative candidate was not promoted.

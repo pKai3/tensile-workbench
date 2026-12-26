@@ -6,6 +6,8 @@ The workbench includes stress–strain curves, work-hardening plots, strength–
 
 Use **Analysis** for plots and specimen review. Each saved analysis contains its selected sample groups, settings, plots and tables. **Saved specimen overrides** lists manual fits, failure endpoints and data-use/exclusion settings across all your specimens and saved analyses. Tick rows to disable, re-enable or remove settings; you do not need to select those groups in the current analysis.
 
+The [implementation plan](IMPLEMENTATION_PLAN.md) records agreed development decisions, current work and completed changes.
+
 ## 1. Install and launch
 
 You need **standard Python 3.14, 64-bit**, a browser, and internet access during setup. Setup scripts support Windows x86-64 and macOS (Apple Silicon or Intel). **If Python is missing, setup offers to download and open the official installer**, then continues after you finish its screens. Manual installation is also supported; see [SETUP.md](SETUP.md#first-use).
