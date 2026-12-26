@@ -18,6 +18,59 @@ from workbench_project import validate_project
 
 
 class UtsProcessingControlsTests(unittest.TestCase):
+    def test_derivative_outlier_does_not_control_default_display_bounds(self):
+        import plotly.graph_objects as go
+        from tensile_yield_review import GroupYieldReview
+        for log in (False, True):
+            figure = go.Figure([
+                go.Scatter(x=[0., 4., 8.], y=[0., 700., 750.], name='Raw true stress'),
+                go.Scatter(x=[1., 4., 8.], y=[40000., 800., -16000000.], name='Spline derivative'),
+                go.Scatter(x=[4.], y=[800.], name='Calc UTS')])
+            if log:
+                figure.update_yaxes(type='log')
+            original = figure.to_json()
+            bounds = GroupYieldReview._uts_ranges(figure)
+            all_bounds = GroupYieldReview._uts_ranges(figure, all_values=True)
+            self.assertEqual(bounds[0], all_bounds[0])
+            lo, hi = 10**np.asarray(bounds[1]) if log else bounds[1]
+            self.assertLess(hi, 6000.)
+            self.assertGreaterEqual(hi, 800.)
+            if not log:
+                self.assertGreater(lo, -2000.)
+                self.assertLess(all_bounds[1][0], -16000000.)
+            else:
+                self.assertGreater(10**all_bounds[1][1], 40000.)
+            self.assertEqual(figure.to_json(), original)
+
+    def test_all_values_reuses_traces_without_refitting_or_saving(self):
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            root = Path(tmp)
+            make_fixture(root)
+            app = TensileWorkbench(root)
+            self.addCleanup(app.tables.clear)
+            app.tables.show_group_uts()
+            view = app.tables.uts_review
+            view.uts_extent.value = 'full'
+            saved = deepcopy(app.store.data)
+            figures = [e['figure'] for e in view.entries]
+            before = [[np.asarray(t.y).copy() for t in f.data] for f in figures]
+            bounded = [tuple(f.layout.yaxis.range) for f in figures]
+            self.assertIn('Derivative values extend', view.uts_range_note.value)
+            with patch('tensile_yield_review.specimen_uts', side_effect=AssertionError('Unexpected refit')):
+                view.uts_all_values.value = True
+                for figure in figures:
+                    values = np.concatenate([np.asarray(t.y, float) for t in figure.data])
+                    self.assertLessEqual(figure.layout.yaxis.range[0], np.nanmin(values))
+                    self.assertGreaterEqual(figure.layout.yaxis.range[1], np.nanmax(values))
+                self.assertEqual(view.uts_range_note.value, '')
+                view.uts_all_values.value = False
+            self.assertEqual([tuple(f.layout.yaxis.range) for f in figures], bounded)
+            for entry, figure, arrays in zip(view.entries, figures, before):
+                self.assertIs(entry['figure'], figure)
+                for trace, original in zip(figure.data, arrays):
+                    np.testing.assert_array_equal(trace.y, original)
+            self.assertEqual(app.store.data, saved)
+
     def test_matched_instron_uts_marker_uses_csv_peak_and_yield_review_colours(self):
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
             root = Path(tmp)
@@ -89,6 +142,8 @@ class UtsProcessingControlsTests(unittest.TestCase):
             view.uts_controls['smoothing_strength'].value = 2.
             view.uts_preview.click()
             self.assertEqual(view.uts_extent.value, 'zoom')
+            # Full numeric range is now an explicit display option.
+            view.uts_all_values.value = True
             zoom_raw = view.entries[0]['figure'].data[0]
             zoom_cross = next(t for t in view.entries[0]['figure'].data if t.name == 'Calc UTS')
             zoom_rate = next(t for t in view.entries[0]['figure'].data if t.name == 'Spline derivative')

@@ -1,5 +1,6 @@
 # Upcoming changes
 
+- Group UTS fits keep useful automatic axes when a derivative spikes near fracture. Out-of-range derivatives are identified visibly; **All values** restores their full range instantly, and manual axis limits remain available. Fitted curves and calculated properties are unchanged.
 - Considère axes explicitly identify true stress. UTS marker hovers show both true stress at Calc UTS and the engineering Calc UTS used in the tables.
 - Work-hardening UTS triangles now show calculated UTS stress and strain in the plot's true coordinates. Markers and error bars no longer use derivative heights, leaving disagreements visible. The attempted Plotly simplification change was reverted after user review.
 - Landmark work hardening and group Considère now derive their response directly from the aligned specimen fits, removing the second smoothing step that could distort the group derivative. Considère stress traces again include the measured elastic region; hardening remains restricted to fitted plastic support.

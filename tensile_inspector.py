@@ -912,7 +912,7 @@ def uts_inspection_figure(record, fit, *, reported_uts=np.nan, reported_uniform=
             values = np.asarray(trace.y, float)
             trace.y = np.where(values > 0, values, np.nan)
             trace.connectgaps = False
-    fig.update_layout(xaxis_title='Total true strain (%)', yaxis_title='Stress and hardening rate (MPa)',
+    fig.update_layout(xaxis_title='Total true strain (%)', yaxis_title='True stress and hardening rate (MPa)',
                       yaxis_type='log' if log_y else 'linear',
                       height=400, margin={'l': 75, 'r': 20, 't': 25, 'b': 55},
                       legend={'orientation': 'h', 'y': 1.02}, hovermode='closest')

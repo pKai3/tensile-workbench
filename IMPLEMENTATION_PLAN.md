@@ -1,5 +1,23 @@
 # Implementation record
 
+## Change notes — 2026-12-26
+
+### Bounded UTS review display — implemented
+
+- Automatic UTS review Y limits retain stress traces and UTS markers while
+  bounding derivative-driven expansion to −1 to 5 times the displayed peak
+  stress (plus padding). Full curve retains the recorded strain range.
+  Shared axes combine these bounded ranges instead of spreading one extreme
+  derivative across the entire specimen grid.
+- Show a visible notice when derivatives extend beyond the displayed range.
+  All values restores the complete numeric range without recomputing fits;
+  manual axis limits retain priority. Label the ordinate as true stress.
+- Verification: 24 focused UI, yield and shared-curve tests pass. Read-only
+  validation of all 14 real B007 records reproduces the existing strength-15
+  UTS values and derivative arrays exactly; the new bounds alter display only.
+  The proposed strain-scale smoothing method remains an external diagnostic
+  experiment and is not installed by this change.
+
 ## Change notes — 2026-12-25
 
 ### Explicit Considère stress basis — implemented

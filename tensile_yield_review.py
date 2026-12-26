@@ -130,6 +130,13 @@ class GroupYieldReview:
                                         layout=w.Layout(width='74px', flex='0 0 74px', margin='0'),
                                         tooltip='Use a logarithmic Y-axis. Zero and negative values are not shown.')
             self.uts_log_y.observe(self._extent_changed, names='value')
+            self.uts_all_values = w.Checkbox(description='All values', value=False, indent=False,
+                layout=w.Layout(width='auto'),
+                tooltip='Include every derivative value in automatic Y limits. By default, derivative-driven '
+                        'expansion is limited to −1 to 5 times the peak stress; stress traces and UTS markers '
+                        'remain included. This changes the view only. Manual axis limits take priority.')
+            self.uts_all_values.observe(self._uts_range_changed, names='value')
+            self.uts_range_note = w.HTML()
             self.uts_engineering = w.Checkbox(
                 description='Engineering stress', indent=False, value=False,
                 layout=w.Layout(width='auto'),
@@ -141,9 +148,9 @@ class GroupYieldReview:
                                         layout=w.Layout(display='none'))
             self._uts_manual_axes = {}
             limits_panel = self._build_uts_axis_controls()
-            view_controls = [control_row(w, [self.uts_extent, self.uts_engineering, self.uts_log_y])]
+            view_controls = [control_row(w, [self.uts_extent, self.uts_engineering, self.uts_log_y, self.uts_all_values])]
             chart_toolbar = [self.shared_axes, self.columns, self.uts_limits_button, self.reset]
-            extent_controls = [limits_panel, self.uts_full_note]
+            extent_controls = [limits_panel, self.uts_full_note, self.uts_range_note]
             legend = self._uts_legend()
             self.uts_preprocessing = w.Accordion(
                 children=[self._build_uts_controls()], selected_index=None,
@@ -466,6 +473,8 @@ class GroupYieldReview:
     def _dispose(self):
         self.generation = None
         self.plot.children = self.grid.children = ()
+        if self.uts:
+            self.uts_range_note.value = ''
         for widget in reversed(self._owned):
             widget.close()
         self._owned, self.entries = [], []
@@ -496,15 +505,40 @@ class GroupYieldReview:
                 entry['figure'].update_yaxes(range=y, autorange=False)
                 limit_zoom(entry['figure'])
         self._update_uts_auto_placeholders()
+        self._update_uts_range_note()
+
+    def _uts_range_changed(self, _):
+        # Reuse the already-computed traces: display changes must not refit.
+        for entry in self.entries:
+            entry['ranges'] = self._uts_ranges(entry['figure'],
+                stress_focus=self.uts_extent.value == 'focus', all_values=self.uts_all_values.value)
+        self._update_axes()
+
+    def _update_uts_range_note(self):
+        if not self.uts:
+            return
+        count = 0
+        for entry in self.entries:
+            figure = entry['figure']
+            lo, hi = figure.layout.yaxis.range
+            if figure.layout.yaxis.type == 'log':
+                lo, hi = 10**lo, 10**hi
+            count += any(np.any(np.isfinite(values) & ((values < lo) | (values > hi)))
+                         for trace in figure.data if 'derivative' in (trace.name or '').lower()
+                         for values in [np.asarray(trace.y, float)])
+        self.uts_range_note.value = (
+            f'<small>Derivative values extend beyond the displayed Y range in {count} of {len(self.entries)} plots. '
+            'Use <b>All values</b> or <b>Axis limits</b> to inspect them. Calculations are unchanged.</small>'
+            if count else '')
 
     @staticmethod
-    def _uts_ranges(figure, *, stress_focus=False):
+    def _uts_ranges(figure, *, stress_focus=False, all_values=False):
         result = []
         for field, fallback in (('x', [0., 10.]), ('y', [0., 1000.])):
             values = [np.asarray(getattr(trace, field), float) for trace in figure.data]
             values = np.concatenate(values) if values else np.array([])
             values = values[np.isfinite(values)]
-            if field == 'y' and stress_focus:
+            if field == 'y' and stress_focus and not all_values:
                 # Keep full strain, but don't let the large early hardening
                 # rate flatten the part of the stress curve around necking.
                 anchors = [float(v) for trace in figure.data
@@ -518,6 +552,22 @@ class GroupYieldReview:
                     bounds = [.75*min(anchors), 1.27*max(anchors)]
                     result.append(np.log10(bounds).tolist() if figure.layout.yaxis.type == 'log' else bounds)
                     continue
+            if field == 'y' and not all_values:
+                # A fracture drop over a tiny strain interval can produce a
+                # huge derivative. It must not flatten the entire group grid.
+                # Cap only its contribution to automatic limits, never data.
+                stress = [np.asarray(trace.y, float) for trace in figure.data
+                          if 'derivative' not in (trace.name or '').lower()]
+                stress = np.concatenate(stress) if stress else np.array([])
+                stress = stress[np.isfinite(stress)]
+                if len(stress) and np.max(stress) > 0:
+                    scale = float(np.max(stress))
+                    bounded = [stress]
+                    for trace in figure.data:
+                        if 'derivative' in (trace.name or '').lower():
+                            rate = np.asarray(trace.y, float)
+                            bounded.append(np.clip(rate[np.isfinite(rate)], -scale, 5*scale))
+                    values = np.concatenate(bounded)
             if field == 'y' and figure.layout.yaxis.type == 'log':
                 values = np.log10(values[values > 0])
                 fallback = [0., 3.]
@@ -561,7 +611,8 @@ class GroupYieldReview:
                                                    full_curve=self.uts_extent.value != 'zoom',
                                                    log_y=self.uts_log_y.value,
                                                    show_engineering=self.uts_engineering.value)
-                    ranges = self._uts_ranges(figure, stress_focus=self.uts_extent.value == 'focus')
+                    ranges = self._uts_ranges(figure, stress_focus=self.uts_extent.value == 'focus',
+                                              all_values=self.uts_all_values.value)
                     calculation = {'fit': fit, 'figure': figure, 'instron_summary': instron_uts_summary(fit, values),
                                    'properties': {'Fit review required': bool(fit['reason'])}}
                 else:
@@ -646,6 +697,7 @@ class GroupYieldReview:
             self._owned.extend([heading, *content, button, card])
             cards.append(card)
         self._update_uts_auto_placeholders()
+        self._update_uts_range_note()
         self.plot.add_class('tw-plot-theme-host')
         probe = width_probe(self._resize, on_theme=lambda theme:
             [apply_plot_theme(entry['figure'], theme) for entry in self.entries],
