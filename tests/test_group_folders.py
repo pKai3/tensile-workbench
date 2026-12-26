@@ -2,6 +2,7 @@
 from pathlib import Path
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 
 import ipywidgets as w
 
@@ -9,7 +10,7 @@ from tensile_group_picker import GroupCheckboxes, group_tree
 from tensile_selection import SAMPLE_GROUP_PREFIX, discover_sample_groups
 
 
-class FolderDiscoveryTests(unittest.TestCase):
+class FolderDiscoveryTests(WidgetTestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='tensile-folders-')
         self.addCleanup(self.temp.cleanup)
@@ -67,7 +68,7 @@ class FolderDiscoveryTests(unittest.TestCase):
         self.assertEqual(discover_sample_groups(self.root), {'Owner/Project/Alloy': [good]})
 
 
-class FolderPickerTests(unittest.TestCase):
+class FolderPickerTests(WidgetTestCase):
     def setUp(self):
         self.groups = ('Flat', 'Guofang/Project/Batch/Sample X',
                        'Guofang/Project/Batch/Sample Y', 'Guofang/Other/Sample X',

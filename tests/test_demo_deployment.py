@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 
 import ipywidgets as w
@@ -20,7 +21,7 @@ from tensile_startup import (DEFAULT_FOLDERS, DEFAULT_SAMPLE_DATA, SETTINGS_NAME
 from tensile_selection import SAMPLE_GROUP_PREFIX, SAMPLE_ID_PREFIX, valid_specimen_id
 from tensile_property_variants import SPECIMEN_FAMILY
 from tensile_considere import SPECIMEN_FAMILY as CONSIDERE_SPECIMEN
-from tensile_workbench import FAMILIES, PreviewSession, TensileWorkbench, upgrade_legacy_demo_graph
+from tensile_workbench import FAMILIES, PreviewSession, upgrade_legacy_demo_graph
 from workbench_project import ProjectStore, validate_project
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -35,7 +36,7 @@ class DummyWorkbench:
         return True
 
 
-class DemoDeploymentTests(unittest.TestCase):
+class DemoDeploymentTests(WidgetTestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='tensile-demo-test-')
         self.addCleanup(self.temp.cleanup)
@@ -107,7 +108,7 @@ class DemoDeploymentTests(unittest.TestCase):
             from selection_fixture import make_fixture
             make_fixture(folder)
             with redirect_stdout(io.StringIO()):
-                app = TensileWorkbench(folder)
+                app = self.make_workbench(folder)
                 app.sample_data_toggle.value = False
                 app.sample_data_toggle.value = True
             self.assertEqual(set(app.session.files), {'Alloy A'})
@@ -156,7 +157,7 @@ class DemoDeploymentTests(unittest.TestCase):
         project_path.write_text(json.dumps(project))
         save_folders(self.root, DEFAULT_FOLDERS)
         with redirect_stdout(io.StringIO()):
-            app = TensileWorkbench(self.root)
+            app = self.make_workbench(self.root)
             app.save_current()
         self.addCleanup(app.close)
         research_records = app.session._load('Alloy A')
@@ -180,7 +181,7 @@ class DemoDeploymentTests(unittest.TestCase):
         self.assertEqual(paths['data_directory'], './data')
         self.assertEqual(paths['output_directory'], './output')
         with redirect_stdout(io.StringIO()):
-            reopened = TensileWorkbench(self.root)
+            reopened = self.make_workbench(self.root)
             reopened.name.value = 'Renamed with samples hidden'
             reopened.save_current()
             reopened.sample_data_toggle.value = True
@@ -201,7 +202,7 @@ class DemoDeploymentTests(unittest.TestCase):
         save_folders(self.root, DEFAULT_FOLDERS)
         save_sample_data_visibility(self.root, False)
         with redirect_stdout(io.StringIO()):
-            app = TensileWorkbench(self.root)
+            app = self.make_workbench(self.root)
             app.family_boxes['landmark'].value = True
         self.addCleanup(app.close)
         discover = app.session.engine.find_sample_groups
@@ -275,7 +276,7 @@ class DemoDeploymentTests(unittest.TestCase):
         save_folders(self.root, DEFAULT_FOLDERS)
         before = (self.root / SETTINGS_NAME).read_bytes()
         with redirect_stdout(io.StringIO()):
-            app = TensileWorkbench(self.root)
+            app = self.make_workbench(self.root)
             with patch('tensile_workbench.save_sample_data_visibility', side_effect=OSError('test denied')):
                 app.sample_data_toggle.value = False
         self.assertTrue(app.sample_data_toggle.value)

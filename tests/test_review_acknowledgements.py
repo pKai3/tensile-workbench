@@ -5,20 +5,20 @@ import io
 from pathlib import Path
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 
 from selection_fixture import make_fixture
 from tensile_tables import review_fields, specimen_review_mask
-from tensile_workbench import TensileWorkbench
 from workbench_project import ProjectStore
 
 
-class ReviewAcknowledgementTests(unittest.TestCase):
+class ReviewAcknowledgementTests(WidgetTestCase):
     def test_review_reopen_persistence_and_source_change(self):
         with tempfile.TemporaryDirectory(prefix='review-ack-synthetic-') as folder:
             root = Path(folder)
             make_fixture(root)
             with redirect_stdout(io.StringIO()):
-                app = TensileWorkbench(root)
+                app = self.make_workbench(root)
                 ident = 'Alloy A/coupon_1.csv'
                 from tensile_locations import LOCATION
                 project = deepcopy(app.store.data)

@@ -2,6 +2,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 import sys
 import unittest
+from tests.widget_fixture import WidgetTestCase
 
 import numpy as np
 import pandas as pd
@@ -41,7 +42,7 @@ class Elements(HTMLParser):
             self.tail_text[-1] += text
 
 
-class PathCellTests(unittest.TestCase):
+class PathCellTests(WidgetTestCase):
     def test_long_paths_expand_exactly_without_changing_export_data(self):
         path = '/some/very long folder/' * 12 + 'coupon 1.csv'
         summary = 'C:\\Research\\A & B\\' * 10 + 'summary.csv'

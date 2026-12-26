@@ -1,5 +1,6 @@
 """Removing output choices preserves surviving gallery widgets and exploration."""
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 
 import ipywidgets as w
@@ -9,7 +10,7 @@ from tensile_plot_view import DualPlotView, PlotView
 from tensile_plotly import PlotlyView
 
 
-class PlotRemovalViewTests(unittest.TestCase):
+class PlotRemovalViewTests(WidgetTestCase):
     def controls(self):
         return w.Dropdown(options=[1, 2], value=1), w.IntSlider(value=640, min=300, max=1200)
 

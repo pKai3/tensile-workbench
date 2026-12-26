@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 
 import ipywidgets as w
 import numpy as np
@@ -16,7 +17,7 @@ from tensile_tables import PropertyTablesView
 from tensile_workbench import PreviewSession
 
 
-class ExclusionImpactTests(unittest.TestCase):
+class ExclusionImpactTests(WidgetTestCase):
     def test_baseline_includes_excluded_measurements_not_unresolved_duplicates(self):
         samples = pd.DataFrame({
             'Group': ['A'] * 4 + ['B'],

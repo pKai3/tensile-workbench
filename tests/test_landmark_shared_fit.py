@@ -5,6 +5,7 @@ import io
 from pathlib import Path
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 
 import numpy as np
@@ -31,7 +32,7 @@ def model(components, target=(0., 2., 6.), transforms=((1., 0.), (1., 0.))):
                 x=x, y=np.minimum(1150*x, 800.), mean_uts=800.)
 
 
-class LandmarkSharedFitTests(unittest.TestCase):
+class LandmarkSharedFitTests(WidgetTestCase):
     def test_identical_contributors_preserve_their_curve_and_derivative_without_refitting(self):
         source = specimen()
         mean = model([dict(fit=source, knots=(0., 2., 6.)) for _ in range(3)])

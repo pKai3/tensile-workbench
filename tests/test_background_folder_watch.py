@@ -1,12 +1,13 @@
 """Folder refreshes cannot orphan live jobs or recalculate unaffected ready plots."""
 
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 
 import test_background_workbench as fixture
 
 
-class BackgroundFolderWatchTests(unittest.TestCase):
+class BackgroundFolderWatchTests(WidgetTestCase):
     def setUp(self):
         self.fixture = fixture.BackgroundWorkbenchTests()
         self.fixture.setUp()

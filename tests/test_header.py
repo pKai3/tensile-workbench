@@ -2,11 +2,12 @@
 import shutil
 import subprocess
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from tensile_header import ConnectionStatus
 
 
 @unittest.skipUnless(shutil.which('node'), 'Node needed for connection-status checks')
-class HeaderTests(unittest.TestCase):
+class HeaderTests(WidgetTestCase):
     def test_connection_changes_busy_state_and_cleanup(self):
         script = """
         import assert from 'node:assert/strict';

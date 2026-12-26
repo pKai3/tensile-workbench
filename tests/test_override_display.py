@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import sys
 import unittest
+from tests.widget_fixture import WidgetTestCase
 
 import numpy as np
 import pandas as pd
@@ -22,7 +23,7 @@ class Markup(HTMLParser):
         self.tags.append((tag, dict(attrs)))
 
 
-class OverrideDisplayTests(unittest.TestCase):
+class OverrideDisplayTests(WidgetTestCase):
     def test_range_is_compact_collapsed_and_original_json_unchanged(self):
         saved = {'mode': 'range', 'strain_bounds': [.12, .5],
                  'reason': 'bad fit', 'saved_at': '2026-09-17T13:29:53.990293+10:00',

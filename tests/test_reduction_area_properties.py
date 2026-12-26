@@ -6,13 +6,14 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 
 import numpy as np
 from openpyxl import load_workbook
 
 from selection_fixture import make_fixture
-from tensile_workbench import PreviewSession, TensileWorkbench
+from tensile_workbench import PreviewSession
 from tensile_measured_properties import RA_FIELD, RA_VARIABLE, reduction_area_values
 from tensile_settings import GROUP_FAMILY, SPECIMEN_TREND_KEY
 from tensile_property_variants import SPECIMEN_FAMILY
@@ -24,7 +25,7 @@ from tensile_plotly import figure_to_plotly
 COLUMN = RA_FIELD + ' · Measured'
 
 
-class ReductionAreaPropertiesTests(unittest.TestCase):
+class ReductionAreaPropertiesTests(WidgetTestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix='ra-properties-synthetic-')
         self.addCleanup(temporary.cleanup)
@@ -214,7 +215,7 @@ class ReductionAreaPropertiesTests(unittest.TestCase):
 
     def test_workbench_controls_and_measurement_callback_refresh_tables(self):
         with redirect_stdout(io.StringIO()):
-            app = TensileWorkbench(self.root)
+            app = self.make_workbench(self.root)
         self.assertFalse(app.controls['properties_by_group_show_ra'].value)
         self.assertFalse(app.specimen_charts.controls['properties_by_group_show_ra'].value)
         project = deepcopy(app.store.data)

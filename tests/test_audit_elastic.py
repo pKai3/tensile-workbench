@@ -1,4 +1,5 @@
 import unittest
+from tests.widget_fixture import WidgetTestCase
 import numpy as np
 from tensile_properties import specimen_calculation
 
@@ -19,7 +20,7 @@ def noisy_loading_record(seed=0, *, seating=False, noise=.006, quantum=.0005):
             'stress_mpa': np.r_[stress, 400., 0.]}
 
 
-class ElasticWindowAuditTests(unittest.TestCase):
+class ElasticWindowAuditTests(WidgetTestCase):
     def test_measurement_noise_preserves_known_properties(self):
         for seed in range(20):
             with self.subTest(seed=seed):

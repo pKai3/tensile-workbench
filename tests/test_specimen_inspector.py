@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 
 import numpy as np
@@ -16,7 +17,6 @@ sys.path.insert(0, str(ROOT))
 from selection_fixture import make_fixture
 from tensile_properties import specimen_properties, specimen_calculation
 from tensile_inspector import inspection_figure, inspection_ranges, inspection_summary
-from tensile_workbench import TensileWorkbench
 
 
 def bilinear_record():
@@ -40,7 +40,7 @@ def assert_properties_equal(left, right):
     pd.testing.assert_series_equal(pd.Series(left), pd.Series(right))
 
 
-class CalculationTests(unittest.TestCase):
+class CalculationTests(WidgetTestCase):
     def test_automatic_description_reports_actual_window_not_starting_fractions(self):
         from test_audit_elastic import noisy_loading_record
         data = payload(noisy_loading_record(seating=True, noise=.001))
@@ -161,14 +161,14 @@ class CalculationTests(unittest.TestCase):
         self.assertIn('—', html)
 
 
-class InspectorIntegrationTests(unittest.TestCase):
+class InspectorIntegrationTests(WidgetTestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         make_fixture(self.root)
         with redirect_stdout(io.StringIO()):
-            self.app = TensileWorkbench(self.root)
+            self.app = self.make_workbench(self.root)
         self.inspector = self.app.tables.inspector
         self.addCleanup(self.inspector.clear)
 

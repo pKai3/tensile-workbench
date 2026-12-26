@@ -5,11 +5,12 @@ import io
 from pathlib import Path
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 import numpy as np
 import pandas as pd
 
 from selection_fixture import make_fixture
-from tensile_workbench import PreviewSession, TensileWorkbench
+from tensile_workbench import PreviewSession
 from tensile_selection import DATA_MODES, discover_sample_groups
 from tensile_tables import specimen_export_frame, property_column, property_table_sources, import_status_notice
 from tensile_locations import LOCATION, SPECIMEN_COUNT, location_details
@@ -17,7 +18,7 @@ from tensile_property_variants import SPECIMEN_FAMILY
 from tensile_fracture import prepared_points, fracture_curve
 
 
-class AuditIntegrityTests(unittest.TestCase):
+class AuditIntegrityTests(WidgetTestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='audit-integrity-synthetic-')
         self.addCleanup(self.temp.cleanup)
@@ -115,7 +116,7 @@ class AuditIntegrityTests(unittest.TestCase):
         issues = pd.read_excel(next(directory.glob('*results.xlsx')), sheet_name='Import issues')
         self.assertEqual(len(issues), 3)
         with redirect_stdout(io.StringIO()):
-            app = TensileWorkbench(self.root)
+            app = self.make_workbench(self.root)
         self.addCleanup(app.tables.clear)
         self.assertIn('3 import review items', app.fit_warning.value)
         self.assertFalse(app.table_export_button.disabled)

@@ -3,19 +3,19 @@ import io
 from pathlib import Path
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 
 from selection_fixture import make_fixture
 from tensile_considere import FAMILY, OVERLAY_FAMILY
-from tensile_workbench import TensileWorkbench
 
 
-class PlotGalleryTests(unittest.TestCase):
+class PlotGalleryTests(WidgetTestCase):
     def test_deselect_removes_all_variants_without_calculation_and_keeps_exports_current(self):
         with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):
             root = Path(directory)
             make_fixture(root)
-            app = TensileWorkbench(root)
+            app = self.make_workbench(root)
             for family in ('representative', 'uts_vs_el'):
                 app.family_boxes[family].value = True
             app.controls['show_both_versions'].value = True
@@ -55,7 +55,7 @@ class PlotGalleryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):
             root = Path(directory)
             make_fixture(root)
-            app = TensileWorkbench(root)
+            app = self.make_workbench(root)
             for family in ('representative', 'uts_vs_el'):
                 app.family_boxes[family].value = True
             app.update(save=False)
@@ -78,7 +78,7 @@ class PlotGalleryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):
             root = Path(directory)
             make_fixture(root)
-            app = TensileWorkbench(root)
+            app = self.make_workbench(root)
             for family in ('representative', 'uts_vs_el'):
                 app.family_boxes[family].value = True
             app.update(save=False)
@@ -93,7 +93,7 @@ class PlotGalleryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):
             root = Path(directory)
             make_fixture(root)
-            app = TensileWorkbench(root)
+            app = self.make_workbench(root)
             controls = app.analysis_ui.children
             self.assertLess(controls.index(app.plot_options), controls.index(app.plot_display_options))
             self.assertIs(app.plot_picker.ui.children[-2], app.plot_picker.status)

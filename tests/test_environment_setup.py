@@ -12,6 +12,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 import venv
 
@@ -32,7 +33,7 @@ sys.addaudithook(reject_heavy_import)
 '''
 
 
-class EnvironmentTests(unittest.TestCase):
+class EnvironmentTests(WidgetTestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='tensile setup test ')
         self.addCleanup(self.temp.cleanup)

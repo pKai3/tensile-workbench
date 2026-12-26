@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 from xml.etree import ElementTree
 from zipfile import ZipFile
@@ -18,7 +19,7 @@ from tensile_exports import write_workbook
 from tensile_fit import fit_display_places
 
 
-class ExportWriterTests(unittest.TestCase):
+class ExportWriterTests(WidgetTestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix='excel-writer-synthetic-')
         self.addCleanup(temp.cleanup)

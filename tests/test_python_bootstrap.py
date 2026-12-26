@@ -7,13 +7,14 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / 'tools'
 
 
-class InstallerMetadataTests(unittest.TestCase):
+class InstallerMetadataTests(WidgetTestCase):
     def test_release_metadata_has_official_urls_and_complete_checksums(self):
         values = dict(line.split('=', 1) for line in (TOOLS / 'python_installers.conf').read_text().splitlines()
                       if line and not line.startswith('#'))
@@ -27,7 +28,7 @@ class InstallerMetadataTests(unittest.TestCase):
 
 
 @unittest.skipUnless(sys.platform == 'win32', 'native Windows batch workflow')
-class WindowsPythonBootstrapTests(unittest.TestCase):
+class WindowsPythonBootstrapTests(WidgetTestCase):
     """Run the real wrappers with synthetic executables; never install Python.
 
     A native stub preserves all 32 exit-code bits, including the Python install
@@ -158,7 +159,7 @@ exit /b 0
 
 
 @unittest.skipUnless(sys.platform == 'darwin', 'macOS shell workflow')
-class MacPythonBootstrapTests(unittest.TestCase):
+class MacPythonBootstrapTests(WidgetTestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix='tensile bootstrap test ')
         self.addCleanup(temporary.cleanup)

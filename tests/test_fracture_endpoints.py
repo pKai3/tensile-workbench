@@ -2,6 +2,7 @@
 from pathlib import Path
 import sys
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 
 import numpy as np
@@ -64,7 +65,7 @@ def accelerating_ductile_record():
     return record
 
 
-class EndpointRegressionTests(unittest.TestCase):
+class EndpointRegressionTests(WidgetTestCase):
     def test_landmark_shape_ends_at_selected_brittle_or_ductile_endpoint(self):
         brittle = record_for(distributed_drop()[0])
         ductile = accelerating_ductile_record()

@@ -6,6 +6,7 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 
 import matplotlib
@@ -37,7 +38,7 @@ def synthetic_landmark(shape=2, ys=3, uts=3, el=2, uniform=2):
             'y': np.array([0., 600., 800., 450.]), 'knots': np.array([0., .7, 6., 18.])}
 
 
-class LandmarkCountTests(unittest.TestCase):
+class LandmarkCountTests(WidgetTestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix='landmark-counts-synthetic-')
         self.addCleanup(temp.cleanup)
@@ -276,7 +277,7 @@ class LandmarkCountTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):
             root = Path(directory)
             make_fixture(root)
-            app = TensileWorkbench(root)
+            app = self.make_workbench(root)
             wh = 'work_hardening_landmark'
             app.family_boxes['landmark'].value = True
             app.family_boxes[wh].value = True

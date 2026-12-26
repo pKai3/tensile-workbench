@@ -4,6 +4,7 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import Mock, patch
 
 import ipywidgets as w
@@ -36,7 +37,7 @@ def no_reference():
             'label': '', 'index': None, 'excluded': False, 'sha256': ''}
 
 
-class FitSensitivityTests(unittest.TestCase):
+class FitSensitivityTests(WidgetTestCase):
     def test_warning_retains_exact_fit_mask_yield_and_other_properties(self):
         record = sensitive_record()
         before = deepcopy(record)

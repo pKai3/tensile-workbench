@@ -41,6 +41,10 @@
   box-sizing: border-box;
   transition: border-color .12s, background-color .12s;
 }
+:is(.tw-webapp,.tw-workbench,.tw-launcher) .tw-folder-toggle.jupyter-button {
+  min-height:24px;line-height:1;padding:0;
+}
+.tw-folder-toggle > .fa {margin:0;line-height:1;}
 :is(.tw-webapp,.tw-workbench,.tw-launcher) .jupyter-button:where(:not(
   .mod-primary,.mod-info,.mod-success,.mod-warning,.mod-danger,.mod-active,.tw-plot-thumbnail,.tw-review-key)) {
   border: 1px solid var(--tw-control-border,#bac7d4);

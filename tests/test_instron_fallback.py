@@ -5,6 +5,7 @@ import io
 from pathlib import Path
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 
 import numpy as np
@@ -16,7 +17,6 @@ from tensile_instron_pdf import read_summary_pdf
 from tensile_selection import csv_files, discover_sample_groups
 from tensile_tables import summary_source_notice
 from tensile_inspector import inspection_summary
-from tensile_workbench import TensileWorkbench
 from selection_fixture import make_fixture
 from pdf_fixture import write_pdf
 
@@ -31,7 +31,7 @@ RESULTS = [['', 'Tensile stress at Yield\n(Offset 0.2 %)\n[MPa]', 'Tensile stres
            ['Mean', '425.00', '510.00', '13.45']]
 
 
-class SummaryFallbackTests(unittest.TestCase):
+class SummaryFallbackTests(WidgetTestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='tensile-summary-synthetic-')
         self.addCleanup(self.temp.cleanup)
@@ -200,13 +200,13 @@ class SummaryFallbackTests(unittest.TestCase):
             self.assertLess(stream.tell(), 100)
 
 
-class CSVOnlyWorkflowTests(unittest.TestCase):
+class CSVOnlyWorkflowTests(WidgetTestCase):
     def test_calculation_tables_inspector_reload_and_pdf_provenance(self):
         with tempfile.TemporaryDirectory(prefix='tensile-csv-only-synthetic-') as folder:
             root = Path(folder).resolve()
             make_fixture(root)
             with redirect_stdout(io.StringIO()):
-                app = TensileWorkbench(root)
+                app = self.make_workbench(root)
                 state = {**app.session.defaults(), **app.state()}
                 spec = app._current()['definition']
                 frames = app.session.property_tables(state, spec)

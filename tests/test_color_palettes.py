@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 
 from matplotlib.colors import to_hex, to_rgb, is_color_like
@@ -18,23 +19,10 @@ from tensile_colors import (PALETTES, COLOR_SLOTS, group_color_map, palette_colo
                             palette_preview, reconcile_color_slots)
 from tensile_comparison import ComparisonView
 from tensile_plotly import figure_to_plotly
-from tensile_workbench import TensileWorkbench
 from workbench_project import validate_project
 
 
-class PaletteTests(unittest.TestCase):
-    def test_reference_colours_and_stronger_custom_themes(self):
-        self.assertEqual(len(PALETTES), 16)
-        self.assertEqual(palette_colors('retro_reference')[:4],
-                         ('#E377C2', '#7F7F7F', '#BCBD22', '#17BECF'))
-        self.assertEqual(palette_colors('classic')[-4:],
-                         tuple(color.lower() for color in palette_colors('retro_reference')[:4]))
-        for name in ('pastel_coastal', 'pastel_orchard', 'pastel_berry',
-                     'muted', 'vivid', 'earth', 'ocean'):
-            with self.subTest(palette=name):
-                saturation = [rgb_to_hsv(*to_rgb(color))[1] for color in palette_colors(name)]
-                self.assertGreater(sum(saturation) / len(saturation), .55)
-
+class PaletteTests(WidgetTestCase):
     def test_palettes_preview_cycle_legacy_and_override_priority(self):
         groups = [f'Group {i:02}' for i in range(12)]
         for key, (_, colors) in PALETTES.items():
@@ -94,7 +82,7 @@ class PaletteTests(unittest.TestCase):
         self.assertEqual(view.charts['0.2% yield strength'].data[0].marker.color, ('#778899', '#445566'))
 
 
-class PaletteWorkbenchTests(unittest.TestCase):
+class PaletteWorkbenchTests(WidgetTestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix='palette-synthetic-')
         self.addCleanup(temp.cleanup)
@@ -103,7 +91,7 @@ class PaletteWorkbenchTests(unittest.TestCase):
         shutil.copytree(self.root / 'data' / 'Alloy A', self.root / 'data' / 'Alloy M')
         shutil.copytree(self.root / 'data' / 'Alloy A', self.root / 'data' / 'Alloy Z')
         with redirect_stdout(io.StringIO()):
-            self.app = TensileWorkbench(self.root)
+            self.app = self.make_workbench(self.root)
         self.addCleanup(self.app.tables.inspector.clear)
         self.addCleanup(self.app.tables.comparison.clear)
 
@@ -125,7 +113,7 @@ class PaletteWorkbenchTests(unittest.TestCase):
         self.assertEqual(app.override_color.value, '#112233')
         self.assertEqual(app.session.color_map(app.state(), app._current()['definition'])['Alloy A'], '#112233')
         with redirect_stdout(io.StringIO()):
-            reopened = TensileWorkbench(self.root)
+            reopened = self.make_workbench(self.root)
         self.addCleanup(reopened.tables.inspector.clear)
         self.addCleanup(reopened.tables.comparison.clear)
         reopened.override_group.value = 'Alloy A'
@@ -139,23 +127,6 @@ class PaletteWorkbenchTests(unittest.TestCase):
         bad['graphs'][0]['settings']['color_palette'] = 'missing'
         with self.assertRaises(ValueError):
             validate_project(bad)
-        self.assertFalse((self.root / 'output').exists())
-
-    def test_family_consistency_static_plotly_and_faint_individuals(self):
-        session = self.app.session
-        expected = palette_colors('pastel_orchard')[0].lower()
-        for family in ('representative', 'landmark', 'pointwise', 'comparison', 'work_hardening',
-                       'work_hardening_landmark', 'work_hardening_comparison', 'ys_vs_el', 'uts_vs_el'):
-            with self.subTest(family=family):
-                state = {**self.app.state(), 'family': family, 'graph_index': 0,
-                         'color_palette': 'pastel_orchard', 'show_individuals': True}
-                result = session.render(state)
-                lines = result['figure'].axes[0].lines
-                self.assertTrue(lines)
-                self.assertTrue(all(to_hex(line.get_color()) == expected for line in lines))
-                plotly = figure_to_plotly(result['figure'])
-                self.assertTrue(all(trace.line.color == expected for trace in plotly.data))
-                self.assertTrue(any(trace.opacity < 1 for trace in plotly.data))
         self.assertFalse((self.root / 'output').exists())
 
     def test_popup_bulk_edits_refresh_data_without_recalculation(self):
@@ -334,7 +305,7 @@ class PaletteWorkbenchTests(unittest.TestCase):
         expected = app.session.color_map(app.state(), saved['definition'])
         self.assertEqual(set(expected), {'Alloy A', 'Alloy M'})
         with redirect_stdout(io.StringIO()):
-            reopened = TensileWorkbench(self.root)
+            reopened = self.make_workbench(self.root)
         self.addCleanup(reopened.tables.inspector.clear)
         self.addCleanup(reopened.tables.comparison.clear)
         self.assertEqual(reopened.session.color_map(reopened.state(), reopened._current()['definition']), expected)

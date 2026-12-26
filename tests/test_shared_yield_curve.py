@@ -1,6 +1,7 @@
 """Synthetic parity of offset yield, raw elastic fits and the shared curve."""
 from unittest.mock import patch
 import unittest
+from tests.widget_fixture import WidgetTestCase
 
 import numpy as np
 
@@ -20,7 +21,7 @@ def synthetic_record(*, smooth=True):
             '_uts_processing': {'smooth': smooth}}
 
 
-class SharedYieldCurveTests(unittest.TestCase):
+class SharedYieldCurveTests(WidgetTestCase):
     def test_plastic_fit_excludes_elastic_reversals_before_filtering(self):
         from tensile_uts import true_plastic_strain_pct, _stress_filters
         record = synthetic_record()

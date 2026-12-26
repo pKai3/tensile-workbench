@@ -2,6 +2,54 @@
 
 ## Change notes — 2026-12-26
 
+### Application package organization — approved, next
+
+- User requested a TEM-style source organization without reinstalling. Finish
+  the filter/test batch first, then group application implementations by
+  responsibility. Preserve existing imports, launcher paths, external Python
+  environment pointers, saved settings and data locations.
+- Verify a normal update from the flat layout, worker imports and resource
+  resolution. Retain compatibility entry points where old installations or
+  scripts depend on them. No environment/dependency or numerical changes;
+  no architecture diagram refresh or release is requested.
+
+### Filter controls and test-suite cleanup — implemented 2026-12-26; real-data audit running
+
+- User-directed: centre the sample-folder disclosure carets and arrange shared
+  fit controls in their actual processing order: plastic support/modulus,
+  Hampel, rolling median, then SG/spline. Keep explanations in accessible help.
+  Numerical processing and saved filter settings are unchanged.
+- UTS zoom now changes axes only, retaining the recorded and supported fitted
+  traces through the window edges. Shared axes and manual zoom can reveal the
+  retained data; no extrapolation or fitted-value changes. Rename All values
+  to Show extreme values: this controls derivative-driven automatic Y limits.
+- Review the prefilters on the existing complete real-data cohort, comparing
+  no prefilter, Hampel, median and both with SG, spline and smoothing disabled.
+  Use read-only inputs and private results; do not change personal settings.
+- Isolate test-owned workbenches, widgets (including layout/style models) and
+  figures per case. Keep launcher-only checks independent of analysis imports.
+- Consolidate palette/order rendering and both-method fit-reuse assertions;
+  remove cosmetic constants and move pure order validation out of a specimen
+  fixture. Remove only identical zero-noise seed repetitions from fracture
+  sweeps; preserve the other scientific scenarios and edge cases. Retain and
+  explicitly identify historical spline compatibility coverage.
+- Reuse the full analysis workflow as the main/release gate instead of running
+  it twice. Fold standalone Windows-bootstrap checks into desktop checks with
+  the union of path triggers. The full macOS suite also owns the updater unit
+  checks on push/PR; standalone manual desktop checks remain self-contained.
+  Retain native launcher and release prerequisites.
+- Full local suite: 931 cases / 166.419 seconds before, 927 / 170.755 seconds
+  after (2.6% slower with resource cleanup and the expanded zoom display).
+  Registered widgets remaining after GC: 559,017 before, zero after. Fifteen
+  identical platform/host skips; the baseline template test initially lacked
+  the temporary environment’s Jupyter resource path and passes on corrected
+  rerun (0.084 seconds). The cleaned full run passes, including traitlets
+  deprecation-as-error checks. No claim of a single-pass speed improvement.
+  The CI reduction removes one duplicate full macOS suite on main, repeated
+  macOS updater tests, and the separate duplicate Windows bootstrap job.
+  Workflow validation passes actionlint; scientific cases remain in every
+  full run, including both-method noisy/clean sharing and fracture edge cases.
+
 ### CI runtime allowance and duplicate checks — implemented 2026-12-26
 
 - Investigated the cancelled PR analysis check at `e50e28b`: GitHub stopped it

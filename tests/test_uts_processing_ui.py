@@ -4,6 +4,7 @@ import io
 from pathlib import Path
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 
 import numpy as np
@@ -13,20 +14,25 @@ from tensile_considere import FAMILY
 from tensile_inspector import uts_inspection_figure
 from tensile_uts import evaluate_uts_fit
 from tensile_settings import UTS_DEFAULTS
-from tensile_workbench import TensileWorkbench
 from workbench_project import validate_project
 
 
-class UtsProcessingControlsTests(unittest.TestCase):
+class UtsProcessingControlsTests(WidgetTestCase):
     def test_method_controls_preview_save_and_propagate_to_plot_policy(self):
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
             root = Path(tmp)
             make_fixture(root)
-            app = TensileWorkbench(root)
+            app = self.make_workbench(root)
             self.addCleanup(app.tables.clear)
             app.tables.show_group_uts()
             view = app.tables.uts_review
             c = view.uts_controls
+            rows = view.uts_preprocessing.children[0].children
+            positions = {key: next(i for i, row in enumerate(rows) if control in getattr(row, 'children', ()))
+                         for key, control in c.items() if key in ('modulus_gpa', 'despike', 'median', 'smooth')}
+            self.assertLess(positions['modulus_gpa'], positions['despike'])
+            self.assertLess(positions['despike'], positions['median'])
+            self.assertLess(positions['median'], positions['smooth'])
             self.assertEqual(c['smoothing_method'].value, 'savgol')
             self.assertEqual(c['smoothing_strength'].layout.display, 'none')
             self.assertFalse(c['sg_window_pct'].disabled)
@@ -85,7 +91,7 @@ class UtsProcessingControlsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
             root = Path(tmp)
             make_fixture(root)
-            app = TensileWorkbench(root)
+            app = self.make_workbench(root)
             self.addCleanup(app.tables.clear)
             app.tables.show_group_uts()
             view = app.tables.uts_review
@@ -114,7 +120,7 @@ class UtsProcessingControlsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
             root = Path(tmp)
             make_fixture(root)
-            app = TensileWorkbench(root)
+            app = self.make_workbench(root)
             self.addCleanup(app.tables.clear)
             view = app.tables.uts_review
             def match(group, record):
@@ -173,7 +179,7 @@ class UtsProcessingControlsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
             root = Path(tmp)
             make_fixture(root)
-            app = TensileWorkbench(root)
+            app = self.make_workbench(root)
             self.addCleanup(app.tables.clear)
             app.tables.show_group_uts()
             view = app.tables.uts_review
@@ -184,6 +190,7 @@ class UtsProcessingControlsTests(unittest.TestCase):
             self.assertEqual(view.uts_extent.value, 'zoom')
             # Full numeric range is now an explicit display option.
             view.uts_all_values.value = True
+            zoom_bounds = view.entries[0]['figure'].layout.xaxis.range
             zoom_raw = view.entries[0]['figure'].data[0]
             zoom_cross = next(t for t in view.entries[0]['figure'].data if t.name == 'Calc UTS')
             zoom_rate = next(t for t in view.entries[0]['figure'].data if t.name == 'Fitted derivative')
@@ -197,15 +204,20 @@ class UtsProcessingControlsTests(unittest.TestCase):
             strain_grid = fit['curve'][0]
             self.assertAlmostEqual(full_rate.x[0], 100*np.log1p(strain_grid[0]/100))
             self.assertAlmostEqual(full_fit.x[-1], 100*np.log1p(strain_grid[-1]/100))
-            self.assertLess(min(full_rate.x), min(zoom_rate.x))
+            self.assertEqual(min(full_rate.x), min(zoom_rate.x))
+            self.assertEqual(max(full_rate.x), max(zoom_rate.x))
+            self.assertLess(min(zoom_rate.x), zoom_bounds[0])
+            self.assertGreater(max(zoom_rate.x), zoom_bounds[1])
             self.assertGreater(full_rate.x[-1], cross.x[0])
             self.assertAlmostEqual(full_rate.x[-1], full_fit.x[-1])
             self.assertGreaterEqual(full.layout.yaxis.range[1], max(full_rate.y))
             self.assertEqual(raw.mode, 'lines')
             self.assertFalse(raw.connectgaps)
             self.assertEqual(raw.x[0], 0)
-            self.assertGreater(raw.x[-1], max(zoom_raw.x))
-            self.assertLess(min(raw.x), min(zoom_raw.x))
+            np.testing.assert_allclose(raw.x, zoom_raw.x)
+            np.testing.assert_allclose(raw.y, zoom_raw.y)
+            self.assertLess(min(raw.x), zoom_bounds[0])
+            self.assertGreater(max(raw.x), zoom_bounds[1])
             np.testing.assert_allclose(cross.x, zoom_cross.x)
             np.testing.assert_allclose(cross.y, zoom_cross.y)
             self.assertGreaterEqual(full.layout.xaxis.range[1], raw.x[-1])
@@ -222,7 +234,10 @@ class UtsProcessingControlsTests(unittest.TestCase):
                 self.assertEqual(logarithmic.layout.yaxis.type, 'log')
                 for original, trace in zip(baseline, logarithmic.data):
                     np.testing.assert_allclose(trace.y, np.where(original > 0, original, np.nan))
-                highest = max(np.nanmax(v) for v in baseline)
+                xr = logarithmic.layout.xaxis.range
+                highest = max(np.nanmax(v[(np.asarray(t.x) >= xr[0]) &
+                                           (np.asarray(t.x) <= xr[1])])
+                              for t, v in zip(logarithmic.data, baseline))
                 view.shared_axes.value = False
                 view.reset.click()
                 self.assertGreaterEqual(10**logarithmic.layout.yaxis.range[1], highest)
@@ -236,7 +251,7 @@ class UtsProcessingControlsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
             root = Path(tmp)
             make_fixture(root)
-            app = TensileWorkbench(root)
+            app = self.make_workbench(root)
             self.addCleanup(app.tables.clear)
             app.tables.show_group_uts()
             view = app.tables.uts_review
@@ -284,7 +299,7 @@ class UtsProcessingControlsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
             root = Path(tmp)
             make_fixture(root)
-            app = TensileWorkbench(root)
+            app = self.make_workbench(root)
             self.addCleanup(app.tables.clear)
             app.tables.show_group_uts()
             view = app.tables.uts_review
@@ -309,7 +324,7 @@ class UtsProcessingControlsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
             root = Path(tmp)
             make_fixture(root)
-            app = TensileWorkbench(root)
+            app = self.make_workbench(root)
             self.addCleanup(app.tables.clear)
             app.tables.show_group_uts()
             view = app.tables.uts_review
@@ -353,7 +368,7 @@ class UtsProcessingControlsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
             root = Path(tmp)
             make_fixture(root)
-            app = TensileWorkbench(root)
+            app = self.make_workbench(root)
             self.addCleanup(app.tables.clear)
             self.assertNotIn('processing', app.workspace_tool_buttons)
             self.assertNotIn('poly_order', app.controls)
@@ -446,7 +461,7 @@ class UtsProcessingControlsTests(unittest.TestCase):
                 graph['settings']['groups'] = ['Alloy A', 'Alloy B']
             for name in ('tensile_workbench_defaults.json', 'tensile_workbench.project.json'):
                 (root / name).write_text(json.dumps(project))
-            app = TensileWorkbench(root)
+            app = self.make_workbench(root)
             self.addCleanup(app.tables.clear)
             app.tables.show_group_uts()
             view = app.tables.uts_review

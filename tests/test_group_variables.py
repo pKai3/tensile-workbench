@@ -5,6 +5,7 @@ import io
 import itertools
 import json
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 
 import numpy as np
@@ -16,12 +17,11 @@ from tensile_property_variants import VARIANTS_KEY, TITLE_KEY, validate_variants
 from tensile_group_plot import GROUP_FAMILY
 from tensile_moves import migrate_settings, forget_group, references
 from tensile_plotly import figure_to_plotly
-from tensile_workbench import TensileWorkbench
 from tensile_locations import SPECIMEN_COUNT
 from variable_fixture import column, cell, set_cell
 
 
-class GroupVariablesTests(unittest.TestCase):
+class GroupVariablesTests(WidgetTestCase):
     setUp = fixture.GroupPropertiesTests.setUp
     state = fixture.GroupPropertiesTests.state
     means = staticmethod(fixture.GroupPropertiesTests.means)
@@ -71,7 +71,7 @@ class GroupVariablesTests(unittest.TestCase):
         self.assertEqual(self.app.store.data['group_variables'][ident]['values'],
                          {'Alloy A': 0, 'Heat treated': 5.25, 'Alloy Z': 12.5})
         with redirect_stdout(io.StringIO()):
-            reopened = TensileWorkbench(self.root)
+            reopened = self.make_workbench(self.root)
         self.assertEqual(reopened.group_variables.table.groups, ['Heat treated', 'Alloy A'])
         reopened._apply_graph('1')
         self.assertEqual(reopened.group_variables.table.groups, ['Alloy A'])
@@ -163,7 +163,7 @@ class GroupVariablesTests(unittest.TestCase):
         self.app._apply_graph('1')
         self.assertIn(ident, dict((value, label) for label, value in self.app.controls['properties_by_group_x_variable'].options))
         with redirect_stdout(io.StringIO()):
-            reopened = TensileWorkbench(self.root)
+            reopened = self.make_workbench(self.root)
         self.assertEqual(reopened.store.data['group_variables'][ident]['values'], {'Alloy A': 2.5})
         before = deepcopy(reopened.store.data)
         set_cell(reopened.group_variables, ident, 'Alloy A', 'nan')
@@ -192,7 +192,7 @@ class GroupVariablesTests(unittest.TestCase):
         self.assertEqual(self.app.store.data['group_variables']['co2']['values']['Alloy A'], 2.5)
         self.assertEqual(self.app.controls['groups'].value, ('Alloy A',))
         with redirect_stdout(io.StringIO()):
-            reopened = TensileWorkbench(self.root)
+            reopened = self.make_workbench(self.root)
         self.assertEqual(reopened.store.data['group_variables'], self.app.store.data['group_variables'])
         # Invalid names or numeric entries reject the entire batch, not just one column.
         saved = deepcopy(self.app.store.data)
@@ -301,7 +301,7 @@ class GroupVariablesTests(unittest.TestCase):
             self.session.export([cached])
         self.assertFalse((self.root / 'output').exists())
         with redirect_stdout(io.StringIO()):
-            reopened = TensileWorkbench(self.root)
+            reopened = self.make_workbench(self.root)
         self.assertNotIn('co2', reopened.store.data['group_variables'])
         self.assertEqual(reopened.controls['properties_by_group_x_variable'].value, 'co2')
 
@@ -380,7 +380,7 @@ class GroupVariablesTests(unittest.TestCase):
         self.assertFalse(self.app.controls['properties_by_group_show_el'].value)
         self.assertEqual(self.app.group_label_fields['Alloy A'].value, '')
         with redirect_stdout(io.StringIO()):
-            reopened = TensileWorkbench(self.root)
+            reopened = self.make_workbench(self.root)
         self.assertEqual(len(reopened.state()[VARIANTS_KEY]), 2)
         reopened.property_variants.choice.value = second
         self.assertEqual(reopened.title_inputs[GROUP_FAMILY].value, 'Elongation by group')

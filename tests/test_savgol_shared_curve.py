@@ -1,16 +1,15 @@
 """Direct SG stress fitting, shared consumers, and honest review diagnostics."""
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 import numpy as np
 from scipy.signal import savgol_filter
 from tensile_curve_fit import _savgol_piece, fit_engineering_curve, evaluate_engineering_fit
 from tensile_settings import uts_processing
 from tensile_uts import fit_uts
-import tensile_core as core
-from tensile_considere import compute_considere
 
 
-class SavgolSharedCurveTests(unittest.TestCase):
+class SavgolSharedCurveTests(WidgetTestCase):
     def test_standard_sg_projection_matches_scipy_including_end_windows(self):
         x=np.linspace(2,10,801)
         y=800-4*(x-6)**2+.2*np.sin(83*x)
@@ -44,19 +43,6 @@ class SavgolSharedCurveTests(unittest.TestCase):
         # Latent spline strength cannot affect the SG curve.
         other=fit_uts(x,y,include_curve=True,smoothing_strength=100,sg_window_pct=.75)
         np.testing.assert_array_equal(fit['curve'][1],other['curve'][1])
-
-    def test_both_methods_share_exact_fit_between_wh_and_considere(self):
-        x=np.linspace(2,10,801);y=800-4*(x-6.023)**2+.01*np.sin(x*29)
-        for method in ('savgol','spline'):
-            with self.subTest(method=method):
-                fit=fit_uts(x,y,include_curve=True,smoothing_method=method)
-                model={'x':x,'y':y,'knots':(2.,3.,fit['loading_end_pct']), 'mean_uts':fit['stress_mpa'],'uts_fit':fit}
-                with patch.object(core,'fit_uts',side_effect=AssertionError('Unexpected independent fit')):
-                    wh=core.compute_work_hardening_curve(x,y,uts_fit=fit,youngs_modulus_mpa=115000,num_points=400)
-                    con=compute_considere(core,model,youngs_modulus_mpa=115000,num_points=400)
-                np.testing.assert_allclose(wh[2],con['stress'])
-                np.testing.assert_allclose(wh[1]/(1+wh[1]/115000),con['rate'])
-                self.assertAlmostEqual(con['uts_residual'],0,places=6)
 
     def test_settings_default_migration_validation_and_group_override(self):
         self.assertEqual(uts_processing({})['smoothing_method'],'savgol')

@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 
 import numpy as np
@@ -41,7 +42,7 @@ def recoil_record(direction='backward', *, acquisition=True):
     return record, end
 
 
-class LoadingPhaseTests(unittest.TestCase):
+class LoadingPhaseTests(WidgetTestCase):
     def test_tail_direction_cannot_change_fit_yield_or_landmark_shape(self):
         baseline = specimen_calculation(recoil_record('forward')[0])['properties']
         baseline_shape = landmark_specimen(recoil_record('forward')[0])
@@ -135,7 +136,7 @@ class LoadingPhaseTests(unittest.TestCase):
                 self.assertEqual(model['pointwise_diagnostic'], 'insufficient post-peak data for tail fit')
 
 
-class LoadingPreviewTests(unittest.TestCase):
+class LoadingPreviewTests(WidgetTestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix='loading-phase-synthetic-')
         self.addCleanup(temp.cleanup)

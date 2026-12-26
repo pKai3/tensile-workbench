@@ -865,6 +865,67 @@ def uts_fit_diagnostics_html(fit):
             + ''.join('<p>' + text + '</p>' for text in paragraphs) + '</details>')
 
 
+def uts_inspection_ranges(figure, *, stress_focus=False, all_values=False):
+    """Initial review axes, with bounded derivative contribution by default."""
+    # Zoom changes the viewport, never the trace arrays. Autoscale Y from
+    # values in that viewport, so distant elastic/fracture slopes cannot
+    # flatten the UTS detail.
+    zoom = (figure.layout.meta or {}).get('uts_zoom_range')
+    def visible(trace, field):
+        values = np.asarray(getattr(trace, field), float)
+        if zoom is not None and field == 'y':
+            x = np.asarray(trace.x, float)
+            values = values[(x >= zoom[0]) & (x <= zoom[1])]
+        return values
+    result = []
+    for field, fallback in (('x', [0., 10.]), ('y', [0., 1000.])):
+        if field == 'x' and zoom is not None:
+            result.append(list(zoom))
+            continue
+        values = [visible(trace, field) for trace in figure.data]
+        values = np.concatenate(values) if values else np.array([])
+        values = values[np.isfinite(values)]
+        if field == 'y' and stress_focus and not all_values:
+            # Keep full strain, but don't let the large early hardening
+            # rate flatten the part of the stress curve around necking.
+            anchors = [float(v) for trace in figure.data
+                       if trace.name in ('Calc UTS', 'Instron UTS')
+                       for v in trace.y if np.isfinite(v) and v > 0]
+            if not anchors:
+                stress = [float(v) for trace in figure.data if trace.name == 'Raw true stress'
+                          for v in trace.y if np.isfinite(v) and v > 0]
+                anchors = [max(stress)] if stress else []
+            if anchors:
+                bounds = [.75*min(anchors), 1.27*max(anchors)]
+                result.append(np.log10(bounds).tolist() if figure.layout.yaxis.type == 'log' else bounds)
+                continue
+        if field == 'y' and not all_values:
+            # A fracture drop over a tiny strain interval can produce a
+            # huge derivative. It must not flatten the entire group grid.
+            # Cap only its contribution to automatic limits, never data.
+            stress = [visible(trace, 'y') for trace in figure.data
+                      if 'derivative' not in (trace.name or '').lower()]
+            stress = np.concatenate(stress) if stress else np.array([])
+            stress = stress[np.isfinite(stress)]
+            if len(stress) and np.max(stress) > 0:
+                scale = float(np.max(stress))
+                bounded = [stress]
+                for trace in figure.data:
+                    if 'derivative' in (trace.name or '').lower():
+                        rate = visible(trace, 'y')
+                        bounded.append(np.clip(rate[np.isfinite(rate)], -scale, 5*scale))
+                values = np.concatenate(bounded)
+        if field == 'y' and figure.layout.yaxis.type == 'log':
+            values = np.log10(values[values > 0])
+            fallback = [0., 3.]
+        if len(values):
+            pad = max(.02, float(np.ptp(values)) * .06)
+            result.append([float(values.min()-pad), float(values.max()+pad)])
+        else:
+            result.append(fallback)
+    return result
+
+
 def uts_inspection_figure(record, fit, *, reported_uts=np.nan, reported_uniform=np.nan,
                           full_curve=False, log_y=False, show_engineering=False):
     """Inspect measured stress, the shared stress curve and its derivative."""
@@ -877,18 +938,15 @@ def uts_inspection_figure(record, fit, *, reported_uts=np.nan, reported_uniform=
     if not np.isfinite(centre):
         centre = instron_strain
     half_width = 1.5  # Display extent only; it does not control the fit.
-    if full_curve:
-        # Preserve acquisition order and gaps. After necking, this conversion
-        # describes the recorded curve but not the local stress in the neck.
-        valid = np.isfinite(x) & np.isfinite(y) & (x > -100.)
-        raw_x, raw_y = np.where(valid, x/100, np.nan), np.where(valid, y, np.nan)
-        fig.add_scatter(x=100*np.log1p(raw_x), y=(1+raw_x)*raw_y, mode='lines', name='Raw true stress',
-                        line={'color': FIT_REVIEW_COLORS['measured'], 'width': 1.5}, connectgaps=False)
-    else:
-        visible = np.isfinite(x) & np.isfinite(y) & (x >= max(0., centre-half_width)) & (x <= centre+half_width)
-        raw_x, raw_y = x[visible]/100, y[visible]
-        fig.add_scatter(x=100*np.log1p(raw_x), y=(1+raw_x)*raw_y, mode='markers', name='Raw true stress',
-                        marker={'color': FIT_REVIEW_COLORS['measured'], 'size': 4, 'opacity': .55})
+    # Preserve all acquisition points and gaps; viewport bounds supply zoom.
+    # The conversion after necking is nominal, not local neck stress.
+    valid = np.isfinite(x) & np.isfinite(y) & (x > -100.)
+    raw_x, raw_y = np.where(valid, x/100, np.nan), np.where(valid, y, np.nan)
+    fig.add_scatter(x=100*np.log1p(raw_x), y=(1+raw_x)*raw_y,
+                    mode='lines' if full_curve else 'markers', name='Raw true stress',
+                    line={'color': FIT_REVIEW_COLORS['measured'], 'width': 1.5},
+                    marker={'color': FIT_REVIEW_COLORS['measured'], 'size': 4, 'opacity': .55},
+                    connectgaps=False)
     if show_engineering:
         # A second stress ordinate, not a second strain coordinate: both
         # traces use the same recorded samples at the same true strain.
@@ -902,9 +960,11 @@ def uts_inspection_figure(record, fit, *, reported_uts=np.nan, reported_uniform=
                                       '<br>Total true strain: %{x:.3f}%<extra></extra>')
     if 'curve' in fit:
         knots = np.asarray(fit['engineering_fit']['x'], float)
-        lo, hi = (knots[0], knots[-1]) if full_curve else (
-            max(knots[0], centre-half_width), min(knots[-1], centre+half_width))
-        grid = np.linspace(lo, hi, 1200 if full_curve else 400)
+        lo, hi = knots[0], knots[-1]
+        grid = np.linspace(lo, hi, 1200)
+        if not full_curve and np.isfinite(centre):
+            grid = np.r_[grid, np.linspace(max(lo, centre-half_width),
+                                          min(hi, centre+half_width), 400)]
         visible_knots = knots[(knots >= lo) & (knots <= hi)]
         intervals = fit['engineering_fit'].get('support', ())
         gaps = [(left[1]+right[0])/2 for left, right in zip(intervals[:-1], intervals[1:])
@@ -960,6 +1020,15 @@ def uts_inspection_figure(record, fit, *, reported_uts=np.nan, reported_uniform=
                       yaxis_type='log' if log_y else 'linear',
                       height=400, margin={'l': 75, 'r': 20, 't': 25, 'b': 55},
                       legend={'orientation': 'h', 'y': 1.02}, hovermode='closest')
+    if not full_curve and np.isfinite(centre):
+        bounds = 100*np.log1p(np.array([max(0., centre-half_width), centre+half_width])/100)
+        markers = [float(v) for trace in fig.data if trace.name in ('Calc UTS', 'Instron UTS')
+                   for v in trace.x if np.isfinite(v)]
+        bounds = np.array([min([bounds[0], *markers]), max([bounds[1], *markers])])
+        pad = max(.02, float(np.ptp(bounds))*.06)
+        fig.update_layout(meta={'uts_zoom_range': [bounds[0]-pad, bounds[1]+pad]})
+    xr, yr = uts_inspection_ranges(fig)
+    fig.update_layout(xaxis_range=xr, yaxis_range=yr)
     return fig
 
 

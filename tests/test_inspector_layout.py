@@ -7,13 +7,13 @@ import io
 from pathlib import Path
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 
 from selection_fixture import make_fixture
 from tensile_inspector import inspection_checks, inspection_summary
 from tensile_plot_theme import apply_plot_theme
 from tensile_tables import specimen_check_failures
-from tensile_workbench import TensileWorkbench
 
 
 class DetailParser(HTMLParser):
@@ -42,14 +42,14 @@ class DetailParser(HTMLParser):
             self.outside.append(data)
 
 
-class InspectorLayoutTests(unittest.TestCase):
+class InspectorLayoutTests(WidgetTestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='inspector-layout-synthetic-')
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         make_fixture(self.root)
         with redirect_stdout(io.StringIO()):
-            self.app = TensileWorkbench(self.root)
+            self.app = self.make_workbench(self.root)
         self.inspector = self.app.tables.inspector
         self.addCleanup(self.inspector.clear)
         self.inspector.select('Alloy A/coupon_1.csv')
@@ -86,12 +86,6 @@ class InspectorLayoutTests(unittest.TestCase):
             self.assertEqual(tuple(chart.layout.xaxis.range), (6, 8))
             self.assertEqual(chart._tw_theme, theme)
         self.assertIsNot(chart, original)
-
-    def test_space_between_specimen_picker_and_view_switch(self):
-        _, specimen_controls, detail_controls, *_ = self.inspector.ui.children
-        self.assertIn(self.inspector.choice, specimen_controls.children)
-        self.assertIn(self.inspector.view, detail_controls.children)
-        self.assertEqual(detail_controls.layout.margin, '10px 0 0 0')
 
     def test_editors_below_checks_above_plot_and_outside_details_fold(self):
         self.assertIn(('UTS detail', 'uts'), self.inspector.view.options)

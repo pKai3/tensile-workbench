@@ -6,14 +6,15 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 
 from selection_fixture import make_fixture
 from test_background_workbench import ControlledWorker
-from tensile_workbench import PreviewSession, TensileWorkbench
+from tensile_workbench import PreviewSession
 
 
-class BackgroundStartupTests(unittest.TestCase):
+class BackgroundStartupTests(WidgetTestCase):
     def test_initial_plots_ignore_retired_pause_preference_and_never_fit_in_ui_kernel(self):
         for live in (False, True, None):
             with self.subTest(live=live), tempfile.TemporaryDirectory() as directory:
@@ -28,7 +29,7 @@ class BackgroundStartupTests(unittest.TestCase):
                 async def scenario():
                     with patch('tensile_background.BackgroundPlots', return_value=worker), \
                          patch.object(PreviewSession, '_load', side_effect=AssertionError('UI loaded curves')):
-                        app = TensileWorkbench(root)
+                        app = self.make_workbench(root)
                         try:
                             self.assertIsNotNone(app.ui)
                             self.assertFalse(app.tables.frames)
@@ -65,7 +66,7 @@ class BackgroundStartupTests(unittest.TestCase):
             (root / 'tensile_workbench.project.json').write_text(json.dumps(project))
 
             async def scenario():
-                app = TensileWorkbench(root)
+                app = self.make_workbench(root)
                 try:
                     # Constructor returned before fitting; synthetic records are
                     # loaded only by the spawned worker and returned with frames.

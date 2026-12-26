@@ -1,12 +1,13 @@
 """Noise-estimator controls with known signals and synthetic measurements only."""
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from statistics import NormalDist
 import numpy as np
 
 from tensile_fracture import _load_noise_estimate, detect_drop_onset, fracture_audit
 
 
-class FractureNoiseTests(unittest.TestCase):
+class FractureNoiseTests(WidgetTestCase):
     def test_gaussian_scale_with_regular_and_irregular_times(self):
         rng = np.random.default_rng(527)
         for irregular in (False, True):

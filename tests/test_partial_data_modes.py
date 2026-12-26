@@ -5,6 +5,7 @@ import io
 from pathlib import Path
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 import numpy as np
 from openpyxl import load_workbook
@@ -12,7 +13,7 @@ import ipywidgets as w
 import pandas as pd
 
 from selection_fixture import make_fixture
-from tensile_workbench import PreviewSession, TensileWorkbench
+from tensile_workbench import PreviewSession
 from tensile_selection import selection_state, property_allowed, curve_allowed, DATA_MODES
 from tensile_tables import specimen_table_data, specimen_export_frame
 from tensile_comparison import relative_comparison
@@ -23,7 +24,7 @@ from tensile_exports import export_curves
 from workbench_project import validate_project
 
 
-class PartialDataTests(unittest.TestCase):
+class PartialDataTests(WidgetTestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='partial-data-synthetic-')
         self.addCleanup(self.temp.cleanup)
@@ -385,7 +386,7 @@ class PartialDataTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_project(bad)
         with redirect_stdout(io.StringIO()):
-            app = TensileWorkbench(self.root)
+            app = self.make_workbench(self.root)
             app._specimen_changed('Alloy A/coupon_2.csv', True, 'Synthetic', mode='after_uts')
         self.addCleanup(app.tables.clear)
         self.assertEqual(app.store.data['specimen_data_modes']['Alloy A/coupon_2.csv']['mode'], 'after_uts')

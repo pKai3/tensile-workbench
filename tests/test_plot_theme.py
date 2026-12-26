@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 
 import ipywidgets as w
@@ -17,10 +18,9 @@ from selection_fixture import make_fixture
 from test_relative_comparison import frames
 from tensile_plot_theme import apply_plot_theme, dark_color, DARK_BACKGROUND, source_color
 from tensile_plotly import PlotlyView, figure_to_plotly, resize_chart
-from tensile_workbench import TensileWorkbench
 
 
-class PlotAppearanceTests(unittest.TestCase):
+class PlotAppearanceTests(WidgetTestCase):
     def test_dark_light_roundtrip_preserves_data_zoom_visibility_and_shape_geometry(self):
         fig = go.FigureWidget(go.Figure([
             go.Scatter(x=[0, 1, 2], y=[0, 2, 3], line_color='#334155',
@@ -84,7 +84,7 @@ class PlotAppearanceTests(unittest.TestCase):
             root = Path(temp)
             make_fixture(root)
             with redirect_stdout(io.StringIO()):
-                app = TensileWorkbench(root)
+                app = self.make_workbench(root)
             self.addCleanup(app.tables.clear)
             inspector = app.tables.inspector
             inspector.select('Alloy A/coupon_1.csv')

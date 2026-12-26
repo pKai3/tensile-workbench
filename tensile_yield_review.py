@@ -16,7 +16,7 @@ from tensile_activity import busy, loading_html
 from tensile_widget_lifecycle import close_owned_widget
 from tensile_inspector import (ENGINEERING_STRESS_COLOR, FIT_REVIEW_COLORS, INSTRON_UTS_COLOR,
                                inspection_figure, inspection_ranges,
-                               layer_swatch, uts_inspection_figure, instron_uts_summary)
+                               layer_swatch, uts_inspection_figure, uts_inspection_ranges, instron_uts_summary)
 from tensile_properties import DEFAULT_FIT_FRACTIONS, specimen_calculation, specimen_uts
 from tensile_settings import UTS_DEFAULTS, uts_processing
 from tensile_selection import DATA_MODES, property_allowed, specimen_id
@@ -140,9 +140,9 @@ class GroupYieldReview:
                                         layout=w.Layout(width='74px', flex='0 0 74px', margin='0'),
                                         tooltip='Use a logarithmic Y-axis. Zero and negative values are not shown.')
             self.uts_log_y.observe(self._extent_changed, names='value')
-            self.uts_all_values = w.Checkbox(description='All values', value=False, indent=False,
+            self.uts_all_values = w.Checkbox(description='Show extreme values', value=False, indent=False,
                 layout=w.Layout(width='auto'),
-                tooltip='Include every derivative value in automatic Y limits. By default, derivative-driven '
+                tooltip='Include every derivative value in the displayed strain range in automatic Y limits. By default, derivative-driven '
                         'expansion is limited to −1 to 5 times the peak stress; stress traces and UTS markers '
                         'remain included. This changes the view only. Manual axis limits take priority.')
             self.uts_all_values.observe(self._uts_range_changed, names='value')
@@ -374,10 +374,25 @@ class GroupYieldReview:
                 'With smoothing off, prepared samples are joined linearly; with all filters off, no stress filter is applied. '
                 'The modulus converts the shared curve to plastic-strain coordinates for hardening. '
                 'Hampel and median widths are in engineering-strain percentage points.')]),
-            control_row(w, [c['smooth'], c['smoothing_method'], c['modulus_gpa']]),
+            control_row(w, [c['modulus_gpa'], help_widget(w, 'Plastic region',
+                'Fit only supported measurements at or above 0.2% true plastic strain. '
+                'The modulus defines this boundary and the plastic-strain coordinates. '
+                'Elastic fitting and offset yield continue to use the raw measurements.')]),
+            control_row(w, [c['despike'], c['despike_window'], c['despike_sigma'],
+                help_widget(w, 'Hampel despiking',
+                    'First: replace only engineering-stress samples farther from their local median '
+                    'than the threshold times 1.4826 × the local median absolute deviation. '
+                    'Other samples are unchanged. Windows use a full engineering-strain span in percentage points. '
+                    'This detects isolated spikes; a sloping curve can make the threshold large.')]),
+            control_row(w, [c['median'], c['median_window'], help_widget(w, 'Rolling median',
+                'Second: replace every engineering-stress sample with its local median, after Hampel if enabled. '
+                'A monotonic interior is often unchanged; peaks, valleys and endpoints can shift. '
+                'A median can create flat steps, so it is not a substitute for derivative smoothing.')]),
+            control_row(w, [c['smooth'], c['smoothing_method'], help_widget(w, 'Stress smoothing',
+                'Last: fit the prepared engineering stress with SG or the spline. '
+                'UTS, work hardening and Considère share this fitted stress and its method’s slope estimates. '
+                'Prefilters can change the input yet have little additional effect after smoothing.')]),
             control_row(w, [c['sg_window_pct'], c['sg_poly_order'], c['spline_scale_pct'], c['spline_adaptive']]),
-            control_row(w, [c['despike'], c['despike_window'], c['despike_sigma']]),
-            control_row(w, [c['median'], c['median_window']]),
             control_row(w, [self.uts_preview, self.uts_apply, self.uts_reset, self.uts_clear]), self.uts_status],
             layout=w.Layout(width='100%', padding='8px 10px', grid_gap='5px'))
 
@@ -577,58 +592,15 @@ class GroupYieldReview:
                 lo, hi = 10**lo, 10**hi
             count += any(np.any(np.isfinite(values) & ((values < lo) | (values > hi)))
                          for trace in figure.data if 'derivative' in (trace.name or '').lower()
-                         for values in [np.asarray(trace.y, float)])
+                         for values in [np.asarray(trace.y, float)[
+                             (np.asarray(trace.x, float) >= figure.layout.xaxis.range[0]) &
+                             (np.asarray(trace.x, float) <= figure.layout.xaxis.range[1])]])
         self.uts_range_note.value = (
             f'<small>Derivative values extend beyond the displayed Y range in {count} of {len(self.entries)} plots. '
-            'Use <b>All values</b> or <b>Axis limits</b> to inspect them. Calculations are unchanged.</small>'
+            'Use <b>Show extreme values</b> or <b>Axis limits</b> to inspect them. Calculations are unchanged.</small>'
             if count else '')
 
-    @staticmethod
-    def _uts_ranges(figure, *, stress_focus=False, all_values=False):
-        result = []
-        for field, fallback in (('x', [0., 10.]), ('y', [0., 1000.])):
-            values = [np.asarray(getattr(trace, field), float) for trace in figure.data]
-            values = np.concatenate(values) if values else np.array([])
-            values = values[np.isfinite(values)]
-            if field == 'y' and stress_focus and not all_values:
-                # Keep full strain, but don't let the large early hardening
-                # rate flatten the part of the stress curve around necking.
-                anchors = [float(v) for trace in figure.data
-                           if trace.name in ('Calc UTS', 'Instron UTS')
-                           for v in trace.y if np.isfinite(v) and v > 0]
-                if not anchors:
-                    stress = [float(v) for trace in figure.data if trace.name == 'Raw true stress'
-                              for v in trace.y if np.isfinite(v) and v > 0]
-                    anchors = [max(stress)] if stress else []
-                if anchors:
-                    bounds = [.75*min(anchors), 1.27*max(anchors)]
-                    result.append(np.log10(bounds).tolist() if figure.layout.yaxis.type == 'log' else bounds)
-                    continue
-            if field == 'y' and not all_values:
-                # A fracture drop over a tiny strain interval can produce a
-                # huge derivative. It must not flatten the entire group grid.
-                # Cap only its contribution to automatic limits, never data.
-                stress = [np.asarray(trace.y, float) for trace in figure.data
-                          if 'derivative' not in (trace.name or '').lower()]
-                stress = np.concatenate(stress) if stress else np.array([])
-                stress = stress[np.isfinite(stress)]
-                if len(stress) and np.max(stress) > 0:
-                    scale = float(np.max(stress))
-                    bounded = [stress]
-                    for trace in figure.data:
-                        if 'derivative' in (trace.name or '').lower():
-                            rate = np.asarray(trace.y, float)
-                            bounded.append(np.clip(rate[np.isfinite(rate)], -scale, 5*scale))
-                    values = np.concatenate(bounded)
-            if field == 'y' and figure.layout.yaxis.type == 'log':
-                values = np.log10(values[values > 0])
-                fallback = [0., 3.]
-            if len(values):
-                pad = max(.02, float(np.ptp(values)) * .06)
-                result.append([float(values.min()-pad), float(values.max()+pad)])
-            else:
-                result.append(fallback)
-        return result
+    _uts_ranges = staticmethod(uts_inspection_ranges)
 
     @busy('Loading group fits…')
     def render(self):

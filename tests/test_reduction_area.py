@@ -5,6 +5,7 @@ import io
 import json
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 
 from PIL import Image
 from workbench_project import ProjectStore
@@ -21,7 +22,7 @@ def photo(colour='grey',size=(1200,800)):
 def rectangle(w,h,cx=600,cy=400):
     return dict(mode='rectangle',cx=cx,cy=cy,w=w,h=h,angle=0)
 
-class ReductionAreaTests(unittest.TestCase):
+class ReductionAreaTests(WidgetTestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
         self.root=Path(self.temp.name)
@@ -614,7 +615,7 @@ class ReductionAreaTests(unittest.TestCase):
 if __name__=='__main__':unittest.main()
 
 
-class UniqueAssignmentTests(unittest.TestCase):
+class UniqueAssignmentTests(WidgetTestCase):
     setUp = ReductionAreaTests.setUp
     prepared = ReductionAreaTests.prepared
 
@@ -685,7 +686,7 @@ class UniqueAssignmentTests(unittest.TestCase):
         self.assertEqual(self.repo.state['images'][second]['specimen_id'],'')
 
 
-class CalibrationAxesTests(unittest.TestCase):
+class CalibrationAxesTests(WidgetTestCase):
     setUp = ReductionAreaTests.setUp
     prepared = ReductionAreaTests.prepared
 

@@ -6,6 +6,7 @@ import shutil
 from pathlib import Path
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import Mock
 
 import numpy as np
@@ -15,10 +16,9 @@ from selection_fixture import make_fixture
 import tensile_core
 from tensile_considere import FAMILY, SPECIMEN_FAMILY, REPRESENTATIVE_FAMILY, OVERLAY_FAMILY, compute_considere, first_necking_crossing, prepeak_specimen_curve
 from tensile_plotly import figure_to_plotly
-from tensile_workbench import TensileWorkbench
 
 
-class ConsidereNumerics(unittest.TestCase):
+class ConsidereNumerics(WidgetTestCase):
     @staticmethod
     def landmark(end=.08):
         peak = 100 * np.expm1(end)
@@ -79,13 +79,13 @@ class ConsidereNumerics(unittest.TestCase):
         self.assertAlmostEqual(empty[0]+empty[2], crowded[0]+crowded[2])
 
 
-class ConsidereIntegration(unittest.TestCase):
+class ConsidereIntegration(WidgetTestCase):
     def test_landmark_context_derivative_only_log_inset_and_uts_bars(self):
         from tensile_exports import export_curves
         with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):
             root = Path(directory)
             make_fixture(root)
-            app = TensileWorkbench(root)
+            app = self.make_workbench(root)
             app.family_boxes[FAMILY].value = True
             app.controls['considere_layouts'].value = ('inset',)
             app.controls['considere_specimen_context'].value = 'rate'
@@ -145,7 +145,7 @@ class ConsidereIntegration(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):
             root = Path(directory)
             make_fixture(root)
-            app = TensileWorkbench(root)
+            app = self.make_workbench(root)
             app.family_boxes[FAMILY].value = True
             app.controls['considere_layouts'].value = ('side_by_side',)
             app.controls['considere_specimen_context'].value = 'rate'
@@ -184,7 +184,7 @@ class ConsidereIntegration(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):
             root = Path(directory)
             make_fixture(root)
-            app = TensileWorkbench(root)
+            app = self.make_workbench(root)
             app.family_boxes[FAMILY].value = True
             picker = app.plot_picker
             with patch.object(app, 'update') as update, patch.object(
@@ -212,7 +212,7 @@ class ConsidereIntegration(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):
             root = Path(directory)
             make_fixture(root)
-            app = TensileWorkbench(root)
+            app = self.make_workbench(root)
             picker = app.plot_picker
             group, individual = [app.family_boxes[key] for key in (FAMILY, SPECIMEN_FAMILY)]
             card = picker.cards[FAMILY]
@@ -242,7 +242,7 @@ class ConsidereIntegration(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):
             root = Path(directory)
             make_fixture(root)
-            app = TensileWorkbench(root)
+            app = self.make_workbench(root)
             group = 'Alloy A'
             app.family_boxes[FAMILY].value = True
             app.controls['show_both_versions'].value = True
@@ -398,7 +398,7 @@ class ConsidereIntegration(unittest.TestCase):
                 self.assertIn(group + ' · total true strain (%)', [cell.value for cell in next(sheet.rows)])
 
             self.assertTrue(app.save_current())
-            reopened = TensileWorkbench(root)
+            reopened = self.make_workbench(root)
             self.assertEqual(reopened.controls['considere_layouts'].value, ('inset',))
             self.assertEqual(reopened.controls['considere_min_true_strain'].value, 1)
             self.assertFalse(reopened.controls['considere_necking_auto'].value)
@@ -455,7 +455,7 @@ class ConsidereIntegration(unittest.TestCase):
             root = Path(directory)
             make_fixture(root)
             shutil.copytree(root / 'data/Alloy A', root / 'data/Alloy B')
-            app = TensileWorkbench(root)
+            app = self.make_workbench(root)
             app.controls['groups'].value = ('Alloy A', 'Alloy B')
             app.family_boxes[OVERLAY_FAMILY].value = True
             app.controls['considere_layouts'].value = ('full', 'inset')
@@ -514,7 +514,7 @@ class ConsidereIntegration(unittest.TestCase):
             root = Path(directory)
             make_fixture(root)
             shutil.copytree(root / 'data/Alloy A', root / 'data/Alloy B')
-            app = TensileWorkbench(root)
+            app = self.make_workbench(root)
             app.controls['groups'].value = ('Alloy A', 'Alloy B')
             app.family_boxes[SPECIMEN_FAMILY].value = True
             project = deepcopy(app.session.project)

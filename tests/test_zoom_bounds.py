@@ -1,10 +1,11 @@
 """Interactive zoom is bounded without changing trace values or exports."""
 import unittest
+from tests.widget_fixture import WidgetTestCase
 import plotly.graph_objects as go
 from tensile_plotly import limit_zoom, width_probe
 
 
-class ZoomBoundsTests(unittest.TestCase):
+class ZoomBoundsTests(WidgetTestCase):
     def test_explicit_limits_and_new_inspector_view(self):
         fig = go.FigureWidget(go.Figure(go.Scatter(x=[0, 1, 2], y=[0, 100, 80])))
         self.addCleanup(fig.close)

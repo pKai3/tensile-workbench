@@ -1,10 +1,11 @@
 from copy import deepcopy
 import unittest
+from tests.widget_fixture import WidgetTestCase
 import ipywidgets as w
 from tensile_variables import GroupVariablesView, merge_variable_drafts
 
 
-class VariableDraftAuditTests(unittest.TestCase):
+class VariableDraftAuditTests(WidgetTestCase):
     def setUp(self):
         self.saved = {'gas': {'name': 'Gas', 'unit': '%', 'values': {'A': 1., 'B': 2.}}}
         self.view = GroupVariablesView(w, lambda: self.saved, lambda: ['A', 'B'], self.save)

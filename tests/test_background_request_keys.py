@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 
 import numpy as np
@@ -15,7 +16,7 @@ from tensile_locations import LOCATION, SPECIMEN_COUNT
 from tensile_workbench import PreviewSession, SPECIMEN_FAMILY
 
 
-class BackgroundRequestKeyTests(unittest.TestCase):
+class BackgroundRequestKeyTests(WidgetTestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory(prefix='tensile-request-keys-')
         self.addCleanup(folder.cleanup)

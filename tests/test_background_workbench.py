@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 
 from pandas.testing import assert_frame_equal
@@ -15,7 +16,7 @@ from pandas.testing import assert_frame_equal
 from selection_fixture import make_fixture
 from tensile_background import BackgroundPlots
 from tensile_live_plots import LivePlotScheduler
-from tensile_workbench import PreviewSession, TensileWorkbench
+from tensile_workbench import PreviewSession
 
 
 class ControlledWorker:
@@ -35,7 +36,7 @@ class ControlledWorker:
         self.closed = True
 
 
-class BackgroundWorkbenchTests(unittest.TestCase):
+class BackgroundWorkbenchTests(WidgetTestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix='tensile-background-ui-')
         self.addCleanup(temporary.cleanup)
@@ -47,7 +48,7 @@ class BackgroundWorkbenchTests(unittest.TestCase):
         self.redirect = redirect_stdout(self.output)
         self.redirect.__enter__()
         self.addCleanup(self.redirect.__exit__, None, None, None)
-        self.app = TensileWorkbench(self.root)
+        self.app = self.make_workbench(self.root)
         self.addCleanup(self.app.close)
         self.app._paused = True
         for family in ('representative', 'uts_vs_el'):

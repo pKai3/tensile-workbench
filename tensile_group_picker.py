@@ -138,7 +138,9 @@ class GroupCheckboxes:
             checkbox.on_msg(lambda _, content, buffers, p=branch_path: self._folder_message(p, content))
             toggle = w.Button(icon='caret-down' if branch_path in self._expanded else 'caret-right',
                 tooltip='Expand/collapse folder', layout=w.Layout(width='22px', min_width='22px',
-                                                                  height='24px', margin='0', padding='0'))
+                    height='24px', margin='0', padding='0', display='flex',
+                    align_items='center', justify_content='center'))
+            toggle.add_class('tw-folder-toggle')
             toggle.on_click(lambda button, p=branch_path, b=body: self._toggle_folder(p, b, button))
             header = w.HBox([toggle, checkbox], layout=w.Layout(align_items='center', min_width='0', grid_gap='4px'))
             branch = w.VBox([header, body], layout=w.Layout(width='100%', min_width='0', margin='3px 0'))

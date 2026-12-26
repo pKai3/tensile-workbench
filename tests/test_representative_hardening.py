@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 
 import numpy as np
 from openpyxl import load_workbook
@@ -13,16 +14,15 @@ from openpyxl import load_workbook
 from selection_fixture import make_fixture
 from tensile_considere import FAMILY, REPRESENTATIVE_FAMILY, prepeak_specimen_curve
 from tensile_plotly import figure_to_plotly
-from tensile_workbench import TensileWorkbench
 
 
-class RepresentativeHardeningTests(unittest.TestCase):
+class RepresentativeHardeningTests(WidgetTestCase):
     def test_picker_render_shared_selection_and_export(self):
         with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):
             root = Path(directory)
             make_fixture(root)
             shutil.copytree(root / 'data/Alloy A', root / 'data/Alloy B')
-            app = TensileWorkbench(root)
+            app = self.make_workbench(root)
             app.controls['groups'].value = ('Alloy A', 'Alloy B')
             app.controls['show_both_versions'].value = True
             app.controls['considere_layouts'].value = ('full', 'necking', 'inset')

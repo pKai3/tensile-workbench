@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 
 from tools.prepare_release import prepare
 from tools.build_release import build
@@ -11,7 +12,7 @@ from workbench_updates import unpack_release
 
 
 @unittest.skipUnless(shutil.which('git'), 'Git needed for synthetic release repositories')
-class ReleasePreparationTests(unittest.TestCase):
+class ReleasePreparationTests(WidgetTestCase):
     def git(self, *args):
         return subprocess.check_output(['git', '-C', str(self.root), *args], text=True).strip()
 

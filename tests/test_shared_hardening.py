@@ -2,6 +2,7 @@
 from copy import deepcopy
 from pathlib import Path
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 
 import numpy as np
@@ -12,7 +13,7 @@ from tensile_curve_fit import fit_engineering_curve
 from tensile_uts import evaluate_uts_fit, fit_uts
 
 
-class SharedHardeningTests(unittest.TestCase):
+class SharedHardeningTests(WidgetTestCase):
     @staticmethod
     def parabola():
         x = np.linspace(2., 10., 401)
@@ -46,21 +47,27 @@ class SharedHardeningTests(unittest.TestCase):
                 self.assertAlmostEqual(response['stress'][-1], response['rate'][-1], places=7)
 
     def test_specimen_wh_and_considere_consume_the_identical_fit_without_refitting(self):
-        fit = self.fit()
-        x, y = self.parabola()
-        model = self.model(fit, x, y)
-        with patch.object(core, 'fit_uts', side_effect=AssertionError('The specimen was refitted')):
-            plastic_x, plastic_rate, stress = core.compute_work_hardening_curve(
-                x[:20], y[:20] + 1000, uts_fit=fit, youngs_modulus_mpa=115000,
-                min_plastic_strain_percent=.2, num_points=400,
-                processing={'smooth': False})
-            result = compute_considere(core, model, youngs_modulus_mpa=115000,
-                min_plastic_strain_percent=.2, num_points=400, processing={'smooth': False})
-        np.testing.assert_allclose(stress, result['stress'])
-        np.testing.assert_allclose(plastic_x, result['strain'] - 100 * stress / 115000)
-        np.testing.assert_allclose(plastic_rate / (1 + plastic_rate / 115000), result['rate'])
-        self.assertAlmostEqual(result['uts_residual'], 0., places=7)
-        self.assertLessEqual(result['strain'].max(), 100*np.log1p(fit['strain_pct']/100))
+        for method in ('savgol', 'spline'):
+            for noisy in (False, True):
+                with self.subTest(method=method, noisy=noisy):
+                    x, y = self.parabola()
+                    if noisy:
+                        x = np.linspace(2., 10., 801)
+                        y = 800 - 4*(x-6.023)**2 + .01*np.sin(x*29)
+                    fit = fit_uts(x, y, include_curve=True, smoothing_method=method)
+                    model = self.model(fit, x, y)
+                    with patch.object(core, 'fit_uts', side_effect=AssertionError('The specimen was refitted')):
+                        plastic_x, plastic_rate, stress = core.compute_work_hardening_curve(
+                            x[:20], y[:20] + 1000, uts_fit=fit, youngs_modulus_mpa=115000,
+                            min_plastic_strain_percent=.2, num_points=400,
+                            processing={'smooth': False})
+                        result = compute_considere(core, model, youngs_modulus_mpa=115000,
+                            min_plastic_strain_percent=.2, num_points=400, processing={'smooth': False})
+                    np.testing.assert_allclose(stress, result['stress'])
+                    np.testing.assert_allclose(plastic_x, result['strain'] - 100 * stress / 115000)
+                    np.testing.assert_allclose(plastic_rate / (1 + plastic_rate / 115000), result['rate'])
+                    self.assertAlmostEqual(result['uts_residual'], 0., places=7)
+                    self.assertLessEqual(result['strain'].max(), 100*np.log1p(fit['strain_pct']/100))
 
     def test_group_wh_and_considere_share_one_fit_and_do_not_force_mean_landmark(self):
         x, y = self.parabola()

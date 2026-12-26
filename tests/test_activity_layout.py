@@ -1,12 +1,13 @@
 """Busy-state and fixed-layout regressions; no tensile data needed."""
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from pathlib import Path
 
 from tensile_activity import BusyOverlay, busy
 from tensile_page_layout import ContentWidth
 
 
-class ActivityLayoutTests(unittest.TestCase):
+class ActivityLayoutTests(WidgetTestCase):
     def setUp(self):
         self.activity = BusyOverlay()
         self.addCleanup(self.activity.close)

@@ -4,6 +4,7 @@ from concurrent.futures import Future
 import heapq
 import threading
 import unittest
+from tests.widget_fixture import WidgetTestCase
 
 from tensile_live_plots import LivePlotScheduler
 
@@ -89,7 +90,7 @@ def job(key, value=1, **extra):
     return {'key': key, 'state': {'value': value}, 'kind': 'plot', **extra}
 
 
-class LivePlotTests(unittest.TestCase):
+class LivePlotTests(WidgetTestCase):
     def setUp(self):
         self.loop, self.worker = FakeLoop(), FakeWorker()
         self.scheduler = LivePlotScheduler(self.worker, loop=self.loop, debounce_seconds=.2)

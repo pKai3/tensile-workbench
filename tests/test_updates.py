@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 import zipfile
 
@@ -50,7 +51,7 @@ def archive(path, contents, number='1.1.0', value=None):
     return value
 
 
-class UpdateFixture(unittest.TestCase):
+class UpdateFixture(WidgetTestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix='tensile updates & spaces ')
         self.addCleanup(temporary.cleanup)
@@ -611,7 +612,7 @@ class UpdateTests(UpdateFixture):
             check.assert_not_called()
 
 
-class GitDiscoveryTests(unittest.TestCase):
+class GitDiscoveryTests(WidgetTestCase):
     def test_existing_path_is_preferred(self):
         with patch.object(updates.shutil, 'which', return_value='/existing/git'):
             self.assertEqual(updates.find_git('win32', {}), '/existing/git')

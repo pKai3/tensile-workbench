@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import Mock
 
 import ipywidgets as w
@@ -15,11 +16,10 @@ from selection_fixture import make_fixture
 from test_specimen_inspector import bilinear_record
 from tensile_inspector import inspection_figure
 from tensile_properties import specimen_calculation
-from tensile_workbench import TensileWorkbench
 from tensile_yield_review import FIT_LAYERS, GroupYieldReview, fit_review_exclusion_label, yield_fit_figure
 
 
-class YieldFigureTests(unittest.TestCase):
+class YieldFigureTests(WidgetTestCase):
     def test_current_fit_traces_and_r_squared_match_inspector_including_manual_fit(self):
         for manual in (False, True):
             with self.subTest(manual=manual):
@@ -86,7 +86,7 @@ class YieldFigureTests(unittest.TestCase):
         self.assertNotIn('elastic_fit', {t.meta['inspector_layer'] for t in figure.data})
 
 
-class YieldReviewTests(unittest.TestCase):
+class YieldReviewTests(WidgetTestCase):
     def test_uts_warning_stays_compact_and_complete_in_every_view(self):
         from tensile_settings import uts_processing
         x = np.linspace(0, 10, 1001)
@@ -179,7 +179,7 @@ class YieldReviewTests(unittest.TestCase):
             root = Path(directory)
             make_fixture(root)
             with redirect_stdout(io.StringIO()):
-                app = TensileWorkbench(root)
+                app = self.make_workbench(root)
                 before = (root / 'tensile_workbench.project.json').read_bytes()
                 self.addCleanup(app.tables.clear)
                 view = app.tables.yield_review

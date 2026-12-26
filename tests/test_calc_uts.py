@@ -1,4 +1,5 @@
 import unittest
+from tests.widget_fixture import WidgetTestCase
 import numpy as np
 
 from tensile_uts import fit_uts, evaluate_uts_fit, true_plastic_strain_pct
@@ -6,7 +7,7 @@ from tensile_properties import specimen_calculation, uniform_curve
 from tensile_filters import local_polynomial_derivative, uniform_polynomial_derivative
 
 
-class CalcUtsTests(unittest.TestCase):
+class CalcUtsTests(WidgetTestCase):
     def test_maximum_uses_the_shared_curve_and_exact_derivative(self):
         x = np.linspace(0, 12, 1201)
         vertex = 6.237

@@ -1,5 +1,11 @@
+"""Historical noise-budget spline compatibility and common curve invariants.
+
+Current application SG/spline policies are exercised in test_savgol_shared_curve
+and test_spline_strain_scale. Retain this API for comparison reproducibility.
+"""
 import pickle
 import unittest
+from tests.widget_fixture import WidgetTestCase
 import warnings
 from unittest.mock import patch
 
@@ -10,7 +16,7 @@ from tensile_curve_fit import (fit_engineering_curve, evaluate_engineering_fit,
                                engineering_fit_roots)
 
 
-class SharedEngineeringCurveTests(unittest.TestCase):
+class SharedEngineeringCurveTests(WidgetTestCase):
     def assert_available(self, fit):
         self.assertTrue(fit['available'], fit['reason'])
         self.assertTrue(np.isfinite(fit['y']).all())

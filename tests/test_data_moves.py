@@ -5,13 +5,14 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 
 from tensile_moves import scan_moves, migrate_settings, validate_tracking, automatic_move
 from tensile_selection import discover_sample_groups
 
 
-class DataMoveTests(unittest.TestCase):
+class DataMoveTests(WidgetTestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='tensile-moves-')
         self.addCleanup(self.temp.cleanup)

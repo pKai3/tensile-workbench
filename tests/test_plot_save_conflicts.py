@@ -5,21 +5,21 @@ import io
 from pathlib import Path
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 
 from selection_fixture import make_fixture
-from tensile_workbench import TensileWorkbench
 from workbench_project import ProjectStore
 
 
-class PlotSaveConflictTests(unittest.TestCase):
+class PlotSaveConflictTests(WidgetTestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         make_fixture(self.root)
         with redirect_stdout(io.StringIO()):
-            self.app = TensileWorkbench(self.root)
+            self.app = self.make_workbench(self.root)
         self.addCleanup(self.app.close)
         self.app._paused = True
         for family in ('representative', 'uts_vs_el'):

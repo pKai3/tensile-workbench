@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
+from tests.widget_fixture import WidgetTestCase
 
 from tensile_fit import fit_policy
 from tensile_moves import forget_group, migrate_settings, references
@@ -13,7 +14,7 @@ from tensile_selection import selection_state
 from workbench_project import validate_project
 
 
-class SavedOverrideTests(unittest.TestCase):
+class SavedOverrideTests(WidgetTestCase):
     def setUp(self):
         self.project = json.loads((Path(__file__).resolve().parents[1] / 'tensile_workbench_defaults.json').read_text())
         self.ident = 'Owner/Alloy/a.csv'

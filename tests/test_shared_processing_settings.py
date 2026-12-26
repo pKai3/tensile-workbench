@@ -1,11 +1,12 @@
 """Old projects load into one explicit, shared processing policy."""
 from copy import deepcopy
 import unittest
+from tests.widget_fixture import WidgetTestCase
 
 from tensile_settings import UTS_DEFAULTS, UTS_GROUP_OVERRIDES, uts_processing, uts_processing_group_overrides
 
 
-class SharedProcessingSettingsTests(unittest.TestCase):
+class SharedProcessingSettingsTests(WidgetTestCase):
     def test_legacy_domain_and_window_are_not_spline_controls(self):
         original = {'uts_processing': {'domain': 'plastic', 'window_pct': 1.4, 'poly_order': 4,
                     'smooth': False, 'despike': True, 'despike_window': .5, 'modulus_gpa': 110.}}

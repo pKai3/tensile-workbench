@@ -5,6 +5,7 @@ import gc
 import pickle
 import threading
 import unittest
+from tests.widget_fixture import WidgetTestCase, WidgetAsyncTestCase
 from unittest.mock import Mock
 import ipywidgets as w
 from ipywidgets.widgets.widget import _instances
@@ -31,7 +32,7 @@ def view():
     return result,loader
 
 
-class LocalProgressTests(unittest.TestCase):
+class LocalProgressTests(WidgetTestCase):
     def test_unchanged_group_retains_same_widgets_and_never_calls_loader(self):
         review,loader=view()
         self.addCleanup(review.clear)
@@ -96,7 +97,7 @@ class LocalProgressTests(unittest.TestCase):
         self.assertIn('prefers-reduced-motion',value)
 
 
-class AsyncReviewTests(unittest.IsolatedAsyncioTestCase):
+class AsyncReviewTests(WidgetAsyncTestCase):
     async def test_pending_cards_do_not_block_controls_and_stale_results_cannot_publish(self):
         review,_=view()
         started,release=threading.Event(),threading.Event()

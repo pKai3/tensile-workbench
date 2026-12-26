@@ -10,6 +10,7 @@ import struct
 import subprocess
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import Mock, patch
 
 import workbench_environment as environment
@@ -20,7 +21,7 @@ from tools import windows_server as server
 ROOT = Path(__file__).resolve().parents[1]
 
 
-class WindowsLauncherTests(unittest.TestCase):
+class WindowsLauncherTests(WidgetTestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix='tensile windows test ')
         self.addCleanup(temporary.cleanup)
@@ -176,7 +177,7 @@ class WindowsLauncherTests(unittest.TestCase):
         verify.assert_not_called()
 
 
-class WindowsInstallerTests(unittest.TestCase):
+class WindowsInstallerTests(WidgetTestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix='tensile app installer ')
         self.addCleanup(temporary.cleanup)

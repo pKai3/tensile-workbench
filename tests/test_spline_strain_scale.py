@@ -1,5 +1,6 @@
 """Strain-scale smoothing preserves broad structure and shared analytic slopes."""
 import unittest
+from tests.widget_fixture import WidgetTestCase
 import numpy as np
 from scipy.interpolate import make_smoothing_spline
 from tensile_curve_fit import fit_engineering_curve, evaluate_engineering_fit, engineering_fit_roots
@@ -7,7 +8,7 @@ from tensile_settings import uts_processing
 from tensile_uts import fit_uts
 
 
-class SplineStrainScaleTests(unittest.TestCase):
+class SplineStrainScaleTests(WidgetTestCase):
     def test_matches_weighted_natural_spline_and_analytic_derivative(self):
         x=np.linspace(1,9,1201);y=800-2*(x-5)**2+.2*np.sin(180*x)
         fit=fit_engineering_curve(x,y,spline_scale_pct=.5,spline_adaptive=False)

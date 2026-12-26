@@ -2,7 +2,13 @@ name: Desktop update checks
 
 on:
   push:
+    branches-ignore: [main]
     paths:
+      - '*.bat'
+      - 'tools/*windows.bat'
+      - 'tools/python_installers.conf'
+      - 'tests/test_python_bootstrap.py'
+      - 'tests/widget_fixture.py'
       - 'workbench_updates.py'
       - 'workbench_environment.py'
       - 'tools/update*.py'
@@ -17,6 +23,11 @@ on:
       - '.github/workflows/updates.yml'
   pull_request:
     paths:
+      - '*.bat'
+      - 'tools/*windows.bat'
+      - 'tools/python_installers.conf'
+      - 'tests/test_python_bootstrap.py'
+      - 'tests/widget_fixture.py'
       - 'workbench_updates.py'
       - 'workbench_environment.py'
       - 'tools/update*.py'
@@ -52,6 +63,9 @@ jobs:
         with:
           python-version: '3.14'
       - name: Exercise update, recovery and launcher workflows with synthetic files
+        # Push/PR and release analysis already exercise these on macOS.
+        # Keep the standalone manual workflow self-contained on both systems.
+        if: runner.os == 'Windows' || github.event_name == 'workflow_dispatch'
         run: python -m unittest -v tests.test_updates tests.test_dependency_repair tests.test_windows_app tests.test_macos_app tests.test_python_bootstrap
       - name: Compile the native Mac launcher
         if: runner.os == 'macOS'

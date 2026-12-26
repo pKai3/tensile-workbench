@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 
 import numpy as np
@@ -17,13 +18,12 @@ from selection_fixture import make_fixture
 from test_specimen_inspector import bilinear_record
 from tensile_fit import validate_threshold, validate_override
 from tensile_properties import specimen_calculation, specimen_properties
-from tensile_workbench import TensileWorkbench
 from workbench_project import validate_project, ProjectConflict
 
 IDENT = 'Alloy A/coupon_1.csv'
 
 
-class FitCalculationTests(unittest.TestCase):
+class FitCalculationTests(WidgetTestCase):
     def setUp(self):
         self.record = bilinear_record()
         self.record['source_sha256'] = 'a' * 64
@@ -99,14 +99,14 @@ class FitCalculationTests(unittest.TestCase):
         self.assertEqual(validate_threshold(1), 1.)
 
 
-class FitIntegrationTests(unittest.TestCase):
+class FitIntegrationTests(WidgetTestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         make_fixture(self.root)
         with redirect_stdout(io.StringIO()):
-            self.app = TensileWorkbench(self.root)
+            self.app = self.make_workbench(self.root)
         self.inspector = self.app.tables.inspector
         self.addCleanup(self.inspector.clear)
         self.inspector.select(IDENT)
@@ -164,7 +164,7 @@ class FitIntegrationTests(unittest.TestCase):
         self.app.graph.value = '1'
         self.assertEqual(self.frame().loc[IDENT, '0.2% Offset Yield Strength (MPa)'], after)
         with redirect_stdout(io.StringIO()):
-            reopened = TensileWorkbench(self.root)
+            reopened = self.make_workbench(self.root)
         self.addCleanup(reopened.tables.inspector.clear)
         self.assertEqual(reopened._inspect_specimen(IDENT)['calculation']['properties']['Yield (MPa)'], after)
         self.app._apply_specimen_fit(IDENT, saved['source_sha256'], None, '')
@@ -239,7 +239,7 @@ class FitIntegrationTests(unittest.TestCase):
         source = self.root / 'data' / IDENT
         source.write_text(source.read_text() + '\n')
         with redirect_stdout(io.StringIO()):
-            reopened = TensileWorkbench(self.root)
+            reopened = self.make_workbench(self.root)
         self.addCleanup(reopened.tables.inspector.clear)
         p = reopened._inspect_specimen(IDENT)['calculation']['properties']
         self.assertEqual(p['Fit method'], 'Automatic')

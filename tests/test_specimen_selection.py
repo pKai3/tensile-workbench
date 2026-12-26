@@ -7,6 +7,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 
 import numpy as np
@@ -15,21 +16,21 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from selection_fixture import make_fixture
-from tensile_workbench import TensileWorkbench, FAMILIES
+from tensile_workbench import FAMILIES
 from tensile_selection import csv_files
 from tensile_tables import METRICS, summary_html
 from tensile_instron import InstronSummaries
 from workbench_project import ProjectStore, ProjectConflict, validate_project
 
 
-class FixtureTests(unittest.TestCase):
+class FixtureTests(WidgetTestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name).resolve()
         make_fixture(self.root)
         with redirect_stdout(io.StringIO()):
-            self.app = TensileWorkbench(self.root)
+            self.app = self.make_workbench(self.root)
 
     def frames(self):
         return self.app.session.property_tables(self.app.state(), self.app._current()['definition'])
@@ -89,7 +90,7 @@ class SelectionTests(FixtureTests):
         self.app.graph.value = '0'
         self.assertEqual(self.frames()['tensile_summary']['Included n'].iloc[0], 2)
         with redirect_stdout(io.StringIO()):
-            reopened = TensileWorkbench(self.root)
+            reopened = self.make_workbench(self.root)
         self.assertIn('Alloy A/coupon_2.csv', reopened.store.data['specimen_exclusions'])
         reopened.graph.value = '1'
         reopened.new_graph(duplicate=True)

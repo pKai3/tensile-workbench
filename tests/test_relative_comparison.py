@@ -4,6 +4,7 @@ import io
 from pathlib import Path
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 
 import numpy as np
@@ -12,7 +13,6 @@ import ipywidgets as widgets
 
 from selection_fixture import make_fixture
 from tensile_comparison import relative_comparison, comparison_figure, comparison_properties, spread_table, ComparisonView
-from tensile_workbench import TensileWorkbench
 
 
 def frames():
@@ -37,7 +37,7 @@ def frames():
     return {'instron_comparison': comparisons, 'tensile_samples': samples}
 
 
-class RelativeComparisonTests(unittest.TestCase):
+class RelativeComparisonTests(WidgetTestCase):
     def test_paired_percentage_mean_not_ratio_of_means_with_sample_sd(self):
         summary = relative_comparison(frames()).set_index(['Group', 'Property'])
         row = summary.loc[('A', '0.2% yield strength')]
@@ -179,7 +179,7 @@ class RelativeComparisonTests(unittest.TestCase):
             root = Path(temp)
             make_fixture(root)
             with redirect_stdout(io.StringIO()):
-                app = TensileWorkbench(root)
+                app = self.make_workbench(root)
             raw_match = app.session.instron.match
             def with_values(group, record):
                 reference = raw_match(group, record)

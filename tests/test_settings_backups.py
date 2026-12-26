@@ -9,6 +9,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import Mock, patch
 
 import ipywidgets as w
@@ -32,7 +33,7 @@ class DummyWorkbench:
         return True
 
 
-class BackupTests(unittest.TestCase):
+class BackupTests(WidgetTestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix='tensile-backups-test-')
         self.addCleanup(temporary.cleanup)

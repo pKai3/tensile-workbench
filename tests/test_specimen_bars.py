@@ -3,6 +3,7 @@ from contextlib import redirect_stdout
 from copy import deepcopy
 import io
 import unittest
+from tests.widget_fixture import WidgetTestCase
 from unittest.mock import patch
 
 import numpy as np
@@ -12,10 +13,9 @@ from tensile_moves import migrate_settings, forget_group, references
 from tensile_plotly import figure_to_plotly
 from tensile_property_variants import SPECIMEN_FAMILY, SPECIMEN_VARIANTS_KEY
 from tensile_settings import SPECIMEN_TREND_KEY, SPECIMEN_GROUPS_KEY, validate_group_display
-from tensile_workbench import TensileWorkbench
 
 
-class SpecimenBarTests(unittest.TestCase):
+class SpecimenBarTests(WidgetTestCase):
     setUp = fixture.SpecimenVariablesTests.setUp
     state = fixture.SpecimenVariablesTests.state
     bars = staticmethod(fixture.SpecimenVariablesTests.bars)
@@ -124,7 +124,7 @@ class SpecimenBarTests(unittest.TestCase):
         app.controls['groups'].value = ('Alloy A', 'Heat treated')
         self.assertTrue(view.group_boxes['Heat treated'].value)
         with redirect_stdout(io.StringIO()):
-            reopened = TensileWorkbench(self.root)
+            reopened = self.make_workbench(self.root)
         saved = reopened.store.data['graphs'][0]['settings'][SPECIMEN_VARIANTS_KEY]
         self.assertEqual(saved[0]['settings'][SPECIMEN_GROUPS_KEY], ['Heat treated'])
         self.assertEqual(saved[0]['settings'][SPECIMEN_TREND_KEY], 'none')

@@ -1,6 +1,7 @@
 """Summary display alignment; synthetic values only, no data loading or plots."""
 from xml.etree import ElementTree
 import unittest
+from tests.widget_fixture import WidgetTestCase
 
 import numpy as np
 import pandas as pd
@@ -34,7 +35,7 @@ def table_rows(html):
     return ElementTree.fromstring('<root>' + html + '</root>').findall('.//tbody/tr')
 
 
-class SummaryAlignmentTests(unittest.TestCase):
+class SummaryAlignmentTests(WidgetTestCase):
     def test_same_three_tracks_down_each_property_source_column(self):
         html = summary_html(summary_fixture())
         rows = table_rows(html)

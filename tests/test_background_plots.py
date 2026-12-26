@@ -8,6 +8,7 @@ import multiprocessing
 import tempfile
 import threading
 import unittest
+from tests.widget_fixture import WidgetTestCase
 
 import numpy as np
 from pandas.testing import assert_frame_equal
@@ -17,7 +18,7 @@ from tensile_background import BackgroundPlots, SessionSnapshot, capture_session
 from tensile_workbench import PreviewSession
 
 
-class BackgroundPlotTests(unittest.TestCase):
+class BackgroundPlotTests(WidgetTestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory(prefix='tensile-background-')
         self.addCleanup(folder.cleanup)
