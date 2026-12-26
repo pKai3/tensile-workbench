@@ -6,8 +6,8 @@ through SG-filtered stress. Source measurements, identities, hashes, comparison
 figures and per-specimen results remain private; no research data are bundled.
 
 The application spline has since moved from a noise budget to a strain scale;
-see [the spline revision](strain-scale-spline.md). The SG contract below is
-unchanged. Strength-20 comparisons below are explicitly historical.
+see [the spline revision](strain-scale-spline.md). The SG polynomial/slope contract below is unchanged; its default window
+is now 0.75 pp, and selection uses the highest crossing. Strength-20 comparisons below are explicitly historical.
 
 ## Calculation contract
 
@@ -16,7 +16,7 @@ unchanged. Strength-20 comparisons below are explicitly historical.
    Confirmed strain recoil trims the returning branch from its actual high-water
    point. Missing support remains missing.
 2. Apply optional Hampel and then rolling median to engineering stress.
-3. Choose SG or the retained smoothing spline. SG defaults to a full **0.40
+3. Choose SG or the retained smoothing spline. SG defaults to a full **0.75
    engineering-strain percentage-point window**, order **2**. Each supported
    section is linearly resampled on a uniform grid based on median measured
    spacing, capped at 50,001 points. Requested/effective width and spacing are
@@ -32,9 +32,9 @@ unchanged. Strength-20 comparisons below are explicitly historical.
    values is a different estimator and is never substituted for the SG slope.
    The spline option continues to use its analytic derivative.
 6. Identify supported positive-to-negative engineering-slope crossings. Select
-   the latest within **0.1% of the highest crossing stress**, by default. Preserve
-   that crossing's stress/strain pair. Audit highest crossing, selected loss
-   and eligible strain span. Zero tolerance selects the highest (latest if tied).
+   the **highest-stress crossing**, with latest strain used only for exactly
+   equal stresses. Preserve that crossing's stress/strain pair. The former
+   tolerance control is removed; saved tolerances cannot reactivate it.
    There is no nearest-crossing fallback or manufactured boundary UTS.
 7. UTS inspection, specimen WH and Considère use that same stress/slope pair.
    Landmark averaging transforms and averages both fields with the established
@@ -88,11 +88,12 @@ against the recorded maximum, independently of the selected slope crossing.
 | 0.75 | 206 | 34 | 4 |
 | 1.00 | 206 | 20 | 6 |
 
-The 0.40 pp default balances these observed trade-offs. Start comparisons at
-0.30–0.50 pp; wider group windows can help broad rippled peaks. It does not
-eliminate every fluctuation or certify a unique crossing. A 0.75 pp SG window
-can overshoot before a sharp drop even without any subsequent interpolation
-fit; the independent SciPy reproduction confirms this is window behaviour.
+The initial 0.40 pp recommendation was rejected after direct derivative review:
+residual fluctuations were unacceptable for the intended WH plots. The default
+is now 0.75 pp. The sweep also shows why that is not a universal solution: four
+eligible records had more than 1 MPa fitted-stress overshoot at sharp falls.
+Those cases remain explicit review items. The direct SG local slopes are
+unchanged; no extra fit or derivative smoothing has been added.
 Second-derivative sign changes are diagnostic, not an automatic monotonicity
 constraint or a universal smoothing-success condition.
 
@@ -119,7 +120,7 @@ maximum); this differs intentionally from the fixed 1 MPa reporting column.
 View bounds crop derivative extremes only; full arrays and All values remain
 available. No output is forced to look smooth or meet its marker.
 
-## Default tolerance revision — 2026-12-26
+## Historical tolerance revision — superseded by highest-crossing selection
 
 The default allowance was reduced from 1% to 0.1% following inspection of
 late ripple crossings on declining traces. Explicit saved values are retained.
@@ -165,3 +166,53 @@ drops, a brittle end-window crossing, recoil, bad extensometer data and the
 largest method disagreements. Historical old-LP comparisons retain that old
 method's original highest-peak rule and plastic-domain window, so those deltas
 must not be interpreted as a smoothing-method-only experiment.
+
+
+## Highest crossing and wider SG default — 2026-12-26
+
+The latest-within-0.1% convention still selected separate, lower secondary
+maxima and late bumps on shallow declines. Paired real-data plots separated
+highest-crossing changes from this selection effect and exposed the old LP
+post-peak search cutoff. At the user's direction, the allowance is removed
+entirely, including existing saved analysis/group allowances. Highest supported
+crossing selection applies identically to SG and spline. UTS method identity
+changes to invalidate cached older selections. Raw plateaus retain their last
+point only at the exact maximum stress.
+
+The SG default is 0.75 engineering-strain pp, order 2; explicitly saved custom
+windows are preserved. Both methods are rechecked on the frozen real-data
+inventory with highest-crossing selection, shared-consumer checks, landmark
+composition, elastic prefixes and bounded axes. Private figures compare the
+0.40 and 0.75 pp derivatives and expose the sharp-drop overshoot cases instead
+of treating lower crossing counts as proof of adequate smoothing. Historical
+figures and their selection rules remain labelled rather than overwritten.
+
+Final verification used all 222 real records in 32 groups with unchanged
+source-file and parsed-array hashes. Counts below exclude the nine records
+already ineligible for UTS; those records were still exercised diagnostically.
+
+| Current method | UTS resolved / eligible | Multiple descending crossings | Maximum crossing count | Fitted-stress overshoot >1 MPa |
+| --- | ---: | ---: | ---: | ---: |
+| SG 0.75 pp, order 2 | 206 / 213 | 34 | 6 | 4 |
+| Spline 0.50 pp, sharp-peak protection | 206 / 213 | 50 | 7 | 0 |
+
+Every resolved result equals its highest supported crossing. All 444 specimen
+checks passed for shared WH/Considère stress and coordinate-converted rates,
+along with bounded Group UTS axes. Both methods' 31 supported landmark groups
+match independent specimen composition and retain measured elastic stress.
+The brittle group remains unsupported; no fallback result was invented.
+
+SG's four flagged fitted-stress overshoots are 1.87–2.35 MPa. Their selected UTS
+values are instead 0.16–0.44 MPa below the recorded peak. The distinction matters:
+SG's central stress estimates and own-polynomial slope estimates are shared,
+but the derivative of the connected central-stress line is not the SG slope.
+Private plots explicitly show both fields near each sharp drop, alongside the
+0.40 pp comparison and retained spline. Neither fewer crossings nor a small
+stress residual certifies derivative quality or makes 0.75 pp universally safe.
+
+The final local suite discovered 920 tests: 905 passed and 15 skipped, including
+unavailable native-desktop/platform checks. Regression tests exercise ignored
+saved analysis/group allowances, highest selection even for a secondary peak
+less than 0.1% lower, preserved explicit SG windows, and the removed control's
+absence from worker policies and newly saved settings. No real-data test server
+was started. Research identities, inputs and generated figures remain private.

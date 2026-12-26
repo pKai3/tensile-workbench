@@ -379,7 +379,7 @@ def _aggregate(x, y, weights):
 
 def fit_engineering_curve(x_pct, y_mpa, *, smooth=True, smoothing_strength=1.1,
                           weights=None, segments=None, smoothing_method='spline',
-                          sg_window_pct=.40, sg_poly_order=2,
+                          sg_window_pct=.75, sg_poly_order=2,
                           spline_scale_pct=None, spline_adaptive=True):
     """Fit engineering stress with SG or a cubic smoothing spline.
 

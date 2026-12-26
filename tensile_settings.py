@@ -10,15 +10,14 @@ import re
 # legacy strength is retained for old-file compatibility, not applied by the
 # strain-scale spline. Elastic and offset-yield fits use raw data.
 UTS_DEFAULTS = {'smooth': True, 'smoothing_method': 'savgol',
-                'sg_window_pct': .40, 'sg_poly_order': 2, 'smoothing_strength': 20.,
+                'sg_window_pct': .75, 'sg_poly_order': 2, 'smoothing_strength': 20.,
                 'spline_scale_pct': .50, 'spline_adaptive': True,
-                'peak_tolerance_pct': .1,
                 'despike': False, 'despike_window': .30, 'despike_sigma': 4.,
                 'median': False, 'median_window': .30, 'modulus_gpa': 115.}
 
-# Older projects remain readable. These controls belonged to the two retired
-# polynomial pipelines and are not reinterpreted as the engineering-strain SG controls.
-LEGACY_UTS_KEYS = {'window_pct', 'poly_order', 'domain'}
+# Older projects remain readable. Retired polynomial controls are not
+# reinterpreted as SG controls, and retired peak allowances cannot affect selection.
+LEGACY_UTS_KEYS = {'window_pct', 'poly_order', 'domain', 'peak_tolerance_pct'}
 
 
 UTS_GROUP_OVERRIDES = 'uts_processing_group_overrides'
@@ -58,7 +57,7 @@ def uts_processing(project, group=None):
             raise ValueError('Smoothing filters must be on or off.')
     for name, low, high in (('despike_window', .05, 5), ('median_window', .05, 5),
                             ('despike_sigma', 1, 10), ('modulus_gpa', 1, 1000),
-                            ('sg_window_pct', .05, 5), ('peak_tolerance_pct', 0., 5.),
+                            ('sg_window_pct', .05, 5),
                             ('spline_scale_pct', .05, 5.)):
         v = values[name]
         if (isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not low <= v <= high):

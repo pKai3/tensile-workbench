@@ -320,7 +320,6 @@ class GroupYieldReview:
             'spline_scale_pct': value('spline_scale_pct', 'Spline scale (pp):', (.05, 5), .05),
             'spline_adaptive': w.Checkbox(description='Protect sharp peaks',
                 value=UTS_DEFAULTS['spline_adaptive'], indent=False, layout=w.Layout(width='auto')),
-            'peak_tolerance_pct': value('peak_tolerance_pct', 'Peak tolerance (%):', (0, 5), .1),
             'modulus_gpa': value('modulus_gpa', 'Modulus (GPa):', (1, 1000), 1.),
             'despike': w.Checkbox(description='Hampel despiking', indent=False, layout=w.Layout(width='auto')),
             'despike_window': value('despike_window', 'Hampel window (pp):', (.05, 5), .05),
@@ -353,7 +352,7 @@ class GroupYieldReview:
                 'Order: measured engineering stress → plastic support (true plastic strain ≥0.2%) → optional Hampel → optional median → selected smoother. '
                 'SG fits overlapping local polynomials on an evenly spaced engineering-strain grid. Each window supplies its central stress and its own slope. Windows advance one grid point. The plotted stress line is not differentiated. '
                 'SG window is the full width in engineering-strain percentage points; it uses no noise estimate. '
-                'UTS, WH and Considère reuse those same stress/slope estimates. Linear interpolation locates a crossing between adjacent estimates; no extra cubic is fitted. Peak tolerance selects the latest supported descending crossing within that percentage of the highest crossing stress. The selected stress and strain are reported together. Elastic modulus and offset yield use raw measurements. '
+                'UTS, WH and Considère reuse those same stress/slope estimates. Linear interpolation locates a crossing between adjacent estimates; no extra cubic is fitted. UTS selects the highest-stress supported descending crossing, choosing the latest only when stresses are exactly equal. There is no allowance for a lower later peak. The selected stress and strain are reported together. Elastic modulus and offset yield use raw measurements. '
                 'The spline fits measured engineering stress directly with a curvature penalty and strain-cell weights. '
                 'Its scale is an approximate half-amplitude wavelength in engineering-strain percentage points, not an SG window. '
                 'Larger scales suppress longer fluctuations. The default is 0.5 pp. '
@@ -366,7 +365,6 @@ class GroupYieldReview:
                 'The modulus converts the shared curve to plastic-strain coordinates for hardening. '
                 'Hampel and median widths are in engineering-strain percentage points.')]),
             control_row(w, [c['smooth'], c['smoothing_method'], c['modulus_gpa']]),
-            control_row(w, [c['peak_tolerance_pct']]),
             control_row(w, [c['sg_window_pct'], c['sg_poly_order'], c['spline_scale_pct'], c['spline_adaptive']]),
             control_row(w, [c['despike'], c['despike_window'], c['despike_sigma']]),
             control_row(w, [c['median'], c['median_window']]),

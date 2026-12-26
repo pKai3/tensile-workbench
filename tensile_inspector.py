@@ -758,14 +758,12 @@ ENGINEERING_STRESS_COLOR = '#8b5cf6'
 def uts_fit_diagnostics_html(fit):
     """Keep estimator detail inspectable without crowding the active controls."""
     paragraphs = []
-    tolerance = fit.get('settings', {}).get('peak_tolerance_pct', UTS_DEFAULTS['peak_tolerance_pct'])
     if np.isfinite(fit.get('highest_crossing_stress_mpa', np.nan)):
-        paragraphs.append(f"Latest supported crossing within {tolerance:g}% of the highest crossing stress. "
+        paragraphs.append("The highest-stress supported descending crossing is selected. "
             f"Highest crossing: {fit['highest_crossing_stress_mpa']:.4g} MPa at "
             f"{fit['highest_crossing_strain_pct']:.4g}% engineering strain. "
-            f"Selected stress is {fit.get('selected_peak_loss_pct', np.nan):.4g}% lower; "
-            f"eligible crossing span {fit.get('near_peak_span_pct', np.nan):.4g} strain percentage points. "
-            'Stress and strain are taken together from the selected crossing. The tolerance is a selection convention, not measured uncertainty.')
+            'Stress and strain are taken together from that crossing. Only exactly equal stresses '
+            'use the latest-crossing tie-break; lower later peaks have no allowance.')
     pieces = fit.get('engineering_fit', {}).get('segments', ())
     if pieces and fit['settings']['smooth'] and fit['settings'].get('smoothing_method') == 'savgol':
         paragraphs.append('Savitzky–Golay filters engineering stress on a uniform strain grid. '

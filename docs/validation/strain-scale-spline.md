@@ -1,6 +1,6 @@
 # Strain-scale spline
 
-Implemented and checked 2026-12-26. SG remains the default method (0.40
+Implemented and checked 2026-12-26. SG remains the default method (now 0.75
 engineering-strain pp, order 2). This revision changes the selectable spline,
 whose adjacent-point noise budget could retain dense correlated ripples even
 at strength 20. Source data, identities, plots and specimen results remain
@@ -35,9 +35,10 @@ private. No source measurements or saved analysis settings were rewritten.
    Considère. No downstream fit, integration anchor or curve adjustment is
    introduced. Existing landmark composition carries the same functions and
    stage transformations through to group outputs.
-6. Keep the approved latest-within-**0.1%** crossing selection. This selection
-   tolerance is separate from the **0.02%** local overshoot guard. Competing
-   broad peaks, unsupported brittle maxima and reversals remain review cases.
+6. Select the **highest supported descending crossing**. The former
+   latest-within-0.1% allowance has been retired, including saved overrides.
+   This does not change the **0.02%** local overshoot guard. Competing broad
+   peaks, unsupported brittle maxima and reversals remain review cases.
    No single-crossing, monotonic-hardening or curvature-sign constraint applies.
 
 The old strength setting is preserved but inactive in application fits; it is
@@ -63,8 +64,9 @@ independent evaluation of their aligned specimen functions; raw elastic
 prefixes and bounded Group UTS axes were verified. No test server was started
 on real data. The brittle group remains without a supported landmark mean.
 
-SG was recomputed on the same records at its current defaults and 0.1% peak
-tolerance. Private group comparison figures use paired eligible specimens and
+For the original comparison in this note, SG was recomputed at the then
+current 0.40 pp default and 0.1% peak tolerance. Those comparisons are historical;
+see the SG validation note for the subsequent highest-crossing/0.75 pp revision. Private group comparison figures use paired eligible specimens and
 table units (engineering stress and uniform engineering elongation). They show
 mean, median, interquartile and full ranges, plus paired/eligible counts.
 Unsupported results are missing, never zero. Comparisons against old LP retain

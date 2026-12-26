@@ -5,7 +5,7 @@ from tensile_settings import uts_processing
 from tensile_curve_fit import (fit_engineering_curve, evaluate_engineering_fit,
                                engineering_fit_roots)
 
-UTS_METHOD = 'Latest supported stress-slope crossing within peak tolerance (v5)'
+UTS_METHOD = 'Highest supported stress-slope crossing (v6)'
 UTS_GRID_STEP_PCT = .01
 MAX_STRAIN_RECOIL_PCT = .10
 MIN_FIT_PLASTIC_STRAIN_PCT = .20
@@ -84,7 +84,7 @@ def fit_uts(strain_pct, stress_mpa, *, last_row=None, include_curve=False, **pro
               'method': settings['smoothing_method'] if settings['smooth'] else 'piecewise_linear',
               'review_reasons': [], 'downward_crossing_count': 0, 'reversal_count': 0,
               'highest_crossing_stress_mpa': np.nan, 'highest_crossing_strain_pct': np.nan,
-              'selected_peak_loss_pct': np.nan, 'near_peak_span_pct': np.nan, 'crossings': []}
+              'crossings': []}
     if x.ndim != 1 or x.shape != y.shape or not len(x):
         return {**result, 'reason': 'No matching one-dimensional stress and strain measurements'}
     candidates = np.flatnonzero(np.isfinite(y) & (y > 0))
@@ -213,7 +213,7 @@ def fit_uts(strain_pct, stress_mpa, *, last_row=None, include_curve=False, **pro
         yy = evaluate_engineering_fit(fitted, knots)[0]
         top = np.flatnonzero(yy == np.max(yy))
         # The last reading on a supported maximum plateau implements the
-        # latest-peak rule. Raw-corner derivatives remain undefined.
+        # exact-tie rule. Raw-corner derivatives remain undefined.
         for plateau in np.split(top, np.flatnonzero(np.diff(top) > 1)+1):
             first, last = int(plateau[0]), int(plateau[-1])
             if 0 < first and last < len(knots)-1 and yy[first-1] < yy[first] and yy[last+1] < yy[last]:
@@ -222,26 +222,22 @@ def fit_uts(strain_pct, stress_mpa, *, last_row=None, include_curve=False, **pro
     if result['reversal_count']:
         result['review_reasons'].append('Strain reversal: returning measurements omitted from the fitted branch')
     if len(maxima) > 1:
-        result['review_reasons'].append(f'{len(maxima)} descending crossings; the latest within {settings["peak_tolerance_pct"]:g}% of the highest is selected')
+        result['review_reasons'].append(f'{len(maxima)} descending crossings; the highest-stress crossing is selected')
     if not maxima:
         return {**result, 'reason': 'No supported descending slope crossing; the shared response remains available'}
     heights = evaluate_engineering_fit(fitted, np.asarray(maxima))[0]
-    highest = int(np.argmax(heights))
+    # Only exactly equal stresses tie. A nearby lower maximum must never
+    # displace the highest crossing merely because it occurs later.
+    highest = max(range(len(maxima)), key=lambda j: (heights[j], maxima[j]))
     highest_stress = float(heights[highest])
-    threshold = highest_stress * (1-settings['peak_tolerance_pct']/100)
-    near = np.flatnonzero(heights >= threshold - 64*np.finfo(float).eps*abs(highest_stress))
-    chosen = int(near[np.argmax(np.asarray(maxima)[near])])
+    chosen = highest
     strain, stress = maxima[chosen], float(heights[chosen])
     result.update(highest_crossing_stress_mpa=highest_stress, highest_crossing_strain_pct=maxima[highest],
-                  selected_peak_loss_pct=100*(highest_stress-stress)/highest_stress,
-                  near_peak_span_pct=float(np.ptp(np.asarray(maxima)[near])),
                   crossings=[{'strain_pct': q, 'stress_mpa': float(h), 'selected': j == chosen}
                              for j, (q, h) in enumerate(zip(maxima, heights))])
     result['peak_overshoot_mpa'] = stress - float(np.max(y[lo:hi]))
     if result['peak_overshoot_mpa'] > max(1., .001*float(np.max(y[lo:hi]))):
         result['review_reasons'].append('Fitted peak exceeds the measured maximum by more than 1 MPa or 0.1% (whichever is larger)')
-    if result['near_peak_span_pct'] > .1:
-        result['review_reasons'].append('Near-equal peaks span more than 0.1 strain percentage points; latest-crossing convention determines uniform elongation')
     if settings['smooth'] and settings['smoothing_method'] == 'savgol':
         half_window = peak_piece['sg_effective_window_pct']/2
         if min(strain-knots[0], knots[-1]-strain) < half_window:

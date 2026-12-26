@@ -32,7 +32,7 @@ class UtsProcessingControlsTests(unittest.TestCase):
             self.assertFalse(c['sg_window_pct'].disabled)
             c['sg_window_pct'].value = 1.1
             c['sg_poly_order'].value = 3
-            c['peak_tolerance_pct'].value = .5
+            self.assertNotIn('peak_tolerance_pct', c)
             view.uts_preview.click()
             self.assertNotIn('uts_processing', app.store.data)
             self.assertTrue(all(e['calculation']['fit']['settings']['sg_window_pct'] == 1.1 for e in view.entries))
@@ -42,7 +42,7 @@ class UtsProcessingControlsTests(unittest.TestCase):
             self.assertEqual(policy['smoothing_method'], 'savgol')
             self.assertEqual(policy['sg_window_pct'], 1.1)
             self.assertEqual(policy['sg_poly_order'], 3)
-            self.assertEqual(policy['peak_tolerance_pct'], .5)
+            self.assertNotIn('peak_tolerance_pct', policy)
             c['smoothing_method'].value = 'spline'
             self.assertEqual(c['sg_window_pct'].layout.display, 'none')
             self.assertTrue(c['smoothing_strength'].disabled)
@@ -55,7 +55,7 @@ class UtsProcessingControlsTests(unittest.TestCase):
             self.assertEqual(app.store.data['uts_processing']['spline_scale_pct'], .75)
             self.assertFalse(app.store.data['uts_processing']['spline_adaptive'])
             self.assertEqual(app.session._wh_settings(state, spec)['wh_filter_settings']['processing']['spline_scale_pct'], .75)
-            self.assertEqual(app.store.data['uts_processing']['peak_tolerance_pct'], .5)
+            self.assertNotIn('peak_tolerance_pct', app.store.data['uts_processing'])
 
     def test_derivative_outlier_does_not_control_default_display_bounds(self):
         import plotly.graph_objects as go
