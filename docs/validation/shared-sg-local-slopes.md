@@ -117,7 +117,7 @@ Review flags cover zero/multiple crossings, confirmed recoil, competing peaks
 spanning more than 0.1 strain pp, substantial stress overshoot and SG end-window
 influence. The overshoot review threshold is max(1 MPa, 0.1% of the measured
 maximum); this differs intentionally from the fixed 1 MPa reporting column.
-View bounds crop derivative extremes only; full arrays and All values remain
+View bounds crop derivative extremes only; full arrays and Show extreme values remain
 available. No output is forced to look smooth or meet its marker.
 
 ## Historical tolerance revision — superseded by highest-crossing selection

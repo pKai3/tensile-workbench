@@ -40,6 +40,8 @@ class EnvironmentTests(WidgetTestCase):
         self.base = Path(self.temp.name).resolve()
         self.root = self.base / 'code with spaces'
         self.root.mkdir()
+        shutil.copytree(ROOT / 'tensile', self.root / 'tensile',
+                        ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
         for source in ROOT.glob('*.py'):
             shutil.copy2(source, self.root / source.name)
         for name in ('requirements.txt', 'requirements-windows.txt',

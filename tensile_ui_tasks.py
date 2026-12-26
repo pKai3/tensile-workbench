@@ -1,4 +1,3 @@
-"""One bounded background lane for review calculations; widgets stay on the UI loop."""
-from concurrent.futures import ThreadPoolExecutor
-
-REVIEW_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix='tensile-review')
+"""Compatibility import; implementation lives in tensile.runtime.ui_tasks."""
+from tensile._compat import expose as _expose
+_expose(__name__, 'tensile.runtime.ui_tasks', globals())

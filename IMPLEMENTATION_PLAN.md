@@ -2,18 +2,30 @@
 
 ## Change notes — 2026-12-26
 
-### Application package organization — approved, next
+### Application package organization — completed 2026-12-26
 
 - User requested a TEM-style source organization without reinstalling. Finish
   the filter/test batch first, then group application implementations by
   responsibility. Preserve existing imports, launcher paths, external Python
   environment pointers, saved settings and data locations.
-- Verify a normal update from the flat layout, worker imports and resource
-  resolution. Retain compatibility entry points where old installations or
-  scripts depend on them. No environment/dependency or numerical changes;
-  no architecture diagram refresh or release is requested.
+- Grouped 68 implementation modules into `tensile/app`, `analysis`, `data`,
+  `storage`, `plotting`, `ui` and `runtime`. Legacy root files alias canonical
+  modules; internal imports use package paths. Resource/default-root resolution
+  uses one application root. Keep private engine globals for both packaged and
+  copied legacy project folders. No dependency, numerical, launcher or updater
+  implementation changes; no architecture diagram refresh or release.
+- Real update rehearsal from copied flat commit `830e8c7` to a private candidate
+  passes actual preflight/import checks, reuses the existing environment without
+  setup, preserves synthetic personal/data/output files and verifies rollback.
+  Old/new import identity, historical worker pickle lookup, alternate working
+  directory resources and isolated engine loaders pass focused checks.
+- Full suite passes: 930 cases in 170.573 seconds, 15 platform/host skips,
+  zero failures/errors and zero retained widgets after collection. Three
+  compatibility tests cover legacy imports/pickles, resources and isolated
+  workspace engines. AST comparison confirms numerical implementations are
+  unchanged apart from imports. The real-data prefilter audit also completed.
 
-### Filter controls and test-suite cleanup — implemented 2026-12-26; real-data audit running
+### Filter controls and test-suite cleanup — completed 2026-12-26 (`830e8c7`)
 
 - User-directed: centre the sample-folder disclosure carets and arrange shared
   fit controls in their actual processing order: plastic support/modulus,
@@ -26,6 +38,14 @@
 - Review the prefilters on the existing complete real-data cohort, comparing
   no prefilter, Hampel, median and both with SG, spline and smoothing disabled.
   Use read-only inputs and private results; do not change personal settings.
+- Completed 1,998 comparisons over all 222 curves / 32 groups without errors;
+  all source hashes are unchanged. With SG 0.75 pp/order 2, Hampel changes
+  input points for 66/213 eligible specimens (median/max absolute UTS change
+  0/0.110 MPa); median changes 213/213 (0.0083/0.294 MPa). Maximum absolute
+  uniform-elongation changes are 0.158 and 0.222 engineering-strain pp. Spline
+  and unsmoothed comparisons are retained in private results. These measure
+  sensitivity, not improved accuracy; neither prefilter replaces stress
+  smoothing. Keep both optional and disabled by default.
 - Isolate test-owned workbenches, widgets (including layout/style models) and
   figures per case. Keep launcher-only checks independent of analysis imports.
 - Consolidate palette/order rendering and both-method fit-reuse assertions;

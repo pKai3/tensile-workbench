@@ -274,7 +274,7 @@ manually updating a development checkout:
 
 1. Use **Back up now**, then close the app and stop its launcher. Keep an additional off-device copy of important settings.
 2. Pull the new code, or copy the extracted ZIP contents over the existing application folder. **Do not delete the old folder first**; preserve local settings, data and outputs.
-3. Open the launcher and choose **Repair dependencies…** to install the current code's packages and refresh the launcher. If the installed launcher has no repair button, open **Check for updates** and use the repair button in that window. Use the app installer if the launcher/update window cannot open, or Python itself needs upgrading. Routine numbered updates handle dependencies automatically.
+3. Open the launcher normally. Code-only changes, including the package-folder reorganization, reuse the existing environment. If the app reports missing or incompatible packages, choose **Repair dependencies…** in the launcher or **Check for updates** window. Use the app installer if the launcher/update window cannot open, or Python itself needs upgrading. Routine numbered updates handle dependencies automatically.
 
 The Mac app points to the checkout/downloaded folder it was built from; it does not contain another copy of the workbench or Python. If you move that folder, rerun **Install Tensile Workbench - macOS.command** from its new location. The launcher source and icon are shared in Git, but installed app bundles, logs, environments and machine-specific paths are not.
 
@@ -294,6 +294,10 @@ For very old installations where personal definitions were tracked by Git, back 
 | Settings report a save conflict | Close other sessions editing the same project; retain your settings backup |
 
 The service runs locally on **127.0.0.1**. Keep one editing session per project and do not expose the local server directly to the internet. Advanced setup and optional notebook access are covered in [SETUP.md](SETUP.md) and the [Workbench Guide](WORKBENCH_GUIDE.md#advanced-notebook-mode).
+
+## Development
+
+Application implementations are grouped under `tensile/`. See the [source-layout and compatibility guide](docs/development.md); the [implementation plan](IMPLEMENTATION_PLAN.md) remains the record of agreed work.
 
 ## Licence and copyright
 
